@@ -27,6 +27,7 @@ using PFN_Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using PFN_ResizeBuffers = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
 using PFN_CreateSwapChain = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**);
 using PFN_CreatePixelShader = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const void*, SIZE_T, ID3D11ClassLinkage*, ID3D11PixelShader**);
+using PFN_CreateVertexShader = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const void*, SIZE_T, ID3D11ClassLinkage*, ID3D11VertexShader**);
 using PFN_PSSetShader = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11PixelShader*, ID3D11ClassInstance* const*, UINT);
 using PFN_Draw = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT);
 using PFN_DrawIndexed = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, INT);
@@ -55,6 +56,7 @@ PFN_Present oPresent{};
 PFN_ResizeBuffers oResizeBuffers{};
 PFN_CreateSwapChain oCreateSwapChain{};
 PFN_CreatePixelShader oCreatePixelShader{};
+PFN_CreateVertexShader oCreateVertexShader{};
 PFN_PSSetShader oPSSetShader{};
 PFN_Draw oDraw{};
 PFN_DrawIndexed oDrawIndexed{};
@@ -216,6 +218,21 @@ struct Bisect {
 };
 Bisect gBisect;
 std::mutex gPsIdMutex; std::unordered_map<const void*, uint32_t> gPsId; // first bytes of each pixel shader's SHA-256
+// Pass 227 (DLSS Quality ghost-shadow capture): bytecode of the pixel shaders
+// under study and of every vertex shader (bounded), dumped into the log once
+// at their first scene draw so they can be disassembled offline.
+constexpr uint32_t kCaptureIds[]{0xcef26076u, 0x678abf14u, 0xed344c53u, 0xb096b322u};
+bool captureId(uint32_t id) noexcept { for (uint32_t c : kCaptureIds) if (c == id) return true; return false; }
+struct ShaderCode { uint32_t id{}; std::vector<unsigned char> code; };
+std::unordered_map<const void*, ShaderCode> gShaderCode; size_t gShaderCodeBytes = 0; // guarded by gPsIdMutex
+void keepCode(const void* shader, uint32_t id, const void* code, size_t size) noexcept {
+    try {
+        std::lock_guard<std::mutex> lock(gPsIdMutex);
+        if (gShaderCodeBytes + size > (64u << 20)) return;
+        auto& e = gShaderCode[shader]; e.id = id; e.code.assign(static_cast<const unsigned char*>(code), static_cast<const unsigned char*>(code) + size);
+        gShaderCodeBytes += size;
+    } catch (...) {}
+}
 double gLatencyMs{}; // average PC latency from the Reflex markers (simulation start to end of GPU work), 0 when unknown
 void markSmallDirty(ID3D11Resource* r) noexcept;
 void markSmallDirtyView(ID3D11View* v) noexcept;
@@ -434,6 +451,15 @@ bool hexToBytes(const char* hex, unsigned char (&out)[32]) noexcept {
     return true;
 }
 
+HRESULT STDMETHODCALLTYPE hkCreateVertexShader(ID3D11Device* d, const void* code, SIZE_T size,
+    ID3D11ClassLinkage* linkage, ID3D11VertexShader** out) {
+    const HRESULT hr = oCreateVertexShader(d, code, size, linkage, out);
+    if (FAILED(hr) || !out || !*out || !code || !size || size > ULONG_MAX || gDead.load() || tInside || !gCfg.quality) return hr;
+    unsigned char digest[32]{};
+    if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
+    keepCode(*out, (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3], code, size);
+    return hr;
+}
 HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code, SIZE_T size,
     ID3D11ClassLinkage* linkage, ID3D11PixelShader** out) {
     const HRESULT hr = oCreatePixelShader(d, code, size, linkage, out);
@@ -442,6 +468,7 @@ HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code,
     if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
     notePixelShader(*out, code, size, digest);
     try { std::lock_guard<std::mutex> lock(gPsIdMutex); if (gPsId.size() < 65536) gPsId[*out] = (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3]; } catch (...) {}
+    if (gCfg.quality) { const uint32_t id = (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3]; if (captureId(id)) keepCode(*out, id, code, size); }
     for (int r = 0; r < roleCount; ++r) {
         if (std::memcmp(digest, gRoleHash[r], 32)) continue;
         bool known = false;
@@ -1842,10 +1869,131 @@ int bisectStepsLeft() noexcept {
     while (n > 1) { n = (n + 1) / 2; ++steps; }
     return steps > 9 ? 9 : steps;
 }
+// ---- Pass 227: capture of the lighting draws (ghost shadows, DLSS Quality).
+// For each shader of kCaptureIds, at its first scene draws (state as drawn,
+// after the runtime's swaps): call and counts, viewport, scissor, targets,
+// every bound view (real and game size, format), every constant buffer of
+// both stages (offsets from the D3D11.1 getters, contents), and the PS and VS
+// bytecode in hex. One time per shader; a few short lines for later draws.
+void logHex(const char* head, const unsigned char* p, size_t n) noexcept {
+    static const char* const kHex = "0123456789abcdef";
+    char line[2200];
+    for (size_t off = 0; off < n; off += 1024) {
+        const size_t m = n - off < 1024 ? n - off : 1024;
+        int k = std::snprintf(line, sizeof(line), "%s off=%zu hex=", head, off);
+        if (k < 0) return;
+        for (size_t i = 0; i < m; ++i) { line[k++] = kHex[p[off + i] >> 4]; line[k++] = kHex[p[off + i] & 15]; }
+        line[k++] = '\r'; line[k++] = '\n'; line[k] = 0;
+        logRaw(line);
+    }
+}
+void logShaderCode(const char* stage, const void* shader) noexcept {
+    std::vector<unsigned char> code; uint32_t id = 0;
+    try {
+        std::lock_guard<std::mutex> lock(gPsIdMutex);
+        auto it = gShaderCode.find(shader);
+        if (it == gShaderCode.end()) return;
+        code = it->second.code; id = it->second.id;
+    } catch (...) { return; }
+    char head[96]; std::snprintf(head, sizeof(head), "capture_code stage=%s id=%08x bytes=%zu", stage, id, code.size());
+    logHex(head, code.data(), code.size());
+}
+void logViews(ID3D11View* const* views, UINT n, const char* kind) noexcept {
+    for (UINT i = 0; i < n; ++i) {
+        if (!views[i]) continue;
+        ComPtr<ID3D11Resource> r; views[i]->GetResource(r.GetAddressOf());
+        D3D11_RESOURCE_DIMENSION dim{}; r->GetType(&dim);
+        char line[256];
+        if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
+            ComPtr<ID3D11Texture2D> t; r.As(&t); D3D11_TEXTURE2D_DESC d{}; realDesc(t.Get(), &d);
+            uint32_t logical = 0; UINT size = sizeof(logical);
+            if (FAILED(t->GetPrivateData(kRenderScaled, &size, &logical)) || size != sizeof(logical)) logical = (d.Width & 0xffff) | (d.Height << 16);
+            std::snprintf(line, sizeof(line), "capture_view %s slot=%u tex=%ux%u game=%ux%u fmt=%d mips=%u array=%u bind=0x%x res=%p\r\n", kind, i,
+                d.Width, d.Height, logical & 0xffff, logical >> 16, int(d.Format), d.MipLevels, d.ArraySize, d.BindFlags, static_cast<void*>(r.Get()));
+        } else if (dim == D3D11_RESOURCE_DIMENSION_BUFFER) {
+            D3D11_BUFFER_DESC d{}; static_cast<ID3D11Buffer*>(r.Get())->GetDesc(&d);
+            std::snprintf(line, sizeof(line), "capture_view %s slot=%u buffer=%u stride=%u misc=0x%x bind=0x%x\r\n", kind, i, d.ByteWidth, d.StructureByteStride, d.MiscFlags, d.BindFlags);
+        } else {
+            std::snprintf(line, sizeof(line), "capture_view %s slot=%u dim=%d\r\n", kind, i, int(dim));
+        }
+        logRaw(line);
+    }
+}
+void logConstants(int stage) noexcept {
+    ID3D11Buffer* cbs[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{};
+    UINT first[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{}, num[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{};
+    ComPtr<ID3D11DeviceContext1> c1; gR->ctx.As(&c1);
+    const UINT n = D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT;
+    if (c1) { if (stage) c1->VSGetConstantBuffers1(0, n, cbs, first, num); else c1->PSGetConstantBuffers1(0, n, cbs, first, num); }
+    else if (stage) gR->ctx->VSGetConstantBuffers(0, n, cbs); else gR->ctx->PSGetConstantBuffers(0, n, cbs);
+    for (UINT i = 0; i < n; ++i) {
+        if (!cbs[i]) continue;
+        D3D11_BUFFER_DESC d{}; cbs[i]->GetDesc(&d);
+        const bool patched = (gR->cbMask[stage] >> i) & 1u;
+        bool mirrored = false; { auto it = gCb.find(patched ? gR->cbOriginal[stage][i] : cbs[i]); mirrored = it != gCb.end(); }
+        char line[200]; std::snprintf(line, sizeof(line), "capture_cb stage=%s slot=%u bytes=%u usage=%d cpu=0x%x first=%u num=%u patched=%d mirrored=%d\r\n",
+            stage ? "vs" : "ps", i, d.ByteWidth, int(d.Usage), d.CPUAccessFlags, first[i], num[i], patched ? 1 : 0, mirrored ? 1 : 0);
+        logRaw(line);
+        D3D11_BUFFER_DESC sd{}; sd.ByteWidth = d.ByteWidth; sd.Usage = D3D11_USAGE_STAGING; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Buffer> staging;
+        if (d.ByteWidth <= 65536 && SUCCEEDED(gR->device->CreateBuffer(&sd, nullptr, staging.GetAddressOf()))) {
+            gR->ctx->CopyResource(staging.Get(), cbs[i]);
+            D3D11_MAPPED_SUBRESOURCE m{};
+            if (SUCCEEDED(gR->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) {
+                size_t from = size_t(first[i]) * 16, len = num[i] ? size_t(num[i]) * 16 : d.ByteWidth;
+                if (from > d.ByteWidth) from = d.ByteWidth;
+                if (from + len > d.ByteWidth) len = d.ByteWidth - from;
+                if (len > 8192) len = 8192;
+                char head[96]; std::snprintf(head, sizeof(head), "capture_cbdata stage=%s slot=%u", stage ? "vs" : "ps", i);
+                logHex(head, static_cast<const unsigned char*>(m.pData) + from, len);
+                gR->ctx->Unmap(staging.Get(), 0);
+            }
+        }
+        cbs[i]->Release();
+    }
+}
+void captureDraw(const char* call, UINT count, UINT instances, UINT start) noexcept {
+    if (!gCfg.quality || !gR->sceneStarted || gR->fullPhase || !gR->currentPS) return;
+    uint32_t id = 0;
+    { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(gR->currentPS); if (it != gPsId.end()) id = it->second; }
+    if (!captureId(id)) return;
+    static std::unordered_map<uint32_t, unsigned> seen;
+    unsigned& k = seen[id];
+    if (k >= 6) return;
+    ++k;
+    Inside inside;
+    D3D11_VIEWPORT vp[2]{}; UINT nvp = 2; gR->ctx->RSGetViewports(&nvp, vp);
+    D3D11_RECT sc[2]{}; UINT nsc = 2; gR->ctx->RSGetScissorRects(&nsc, sc);
+    ComPtr<ID3D11RasterizerState> rs; gR->ctx->RSGetState(rs.GetAddressOf());
+    D3D11_RASTERIZER_DESC rd{}; if (rs) rs->GetDesc(&rd); else rd.ScissorEnable = FALSE;
+    char line[400];
+    std::snprintf(line, sizeof(line), "capture_draw ps=%08x n=%u call=%s count=%u instances=%u start=%u frame=%llu vp=%.1f,%.1f,%.1fx%.1f scissor_on=%d sc=%ld,%ld,%ld,%ld game_sc=%ld,%ld,%ld,%ld scaled_target=%d target=%ux%u cb_patched=0x%x/0x%x\r\n",
+        id, k, call, count, instances, start, (unsigned long long)gR->frameNo, nvp ? vp[0].TopLeftX : 0.f, nvp ? vp[0].TopLeftY : 0.f, nvp ? vp[0].Width : 0.f, nvp ? vp[0].Height : 0.f,
+        rd.ScissorEnable ? 1 : 0, nsc ? long(sc[0].left) : 0L, nsc ? long(sc[0].top) : 0L, nsc ? long(sc[0].right) : 0L, nsc ? long(sc[0].bottom) : 0L,
+        gR->scissorCount ? long(gR->scissors[0].left) : 0L, gR->scissorCount ? long(gR->scissors[0].top) : 0L, gR->scissorCount ? long(gR->scissors[0].right) : 0L, gR->scissorCount ? long(gR->scissors[0].bottom) : 0L,
+        gR->targetScaled ? 1 : 0, gR->targetW, gR->targetH, gR->cbMask[0], gR->cbMask[1]);
+    logRaw(line);
+    if (k > 1) return;
+    ID3D11ShaderResourceView* srv[16]{}; gR->ctx->PSGetShaderResources(0, 16, srv);
+    logViews(reinterpret_cast<ID3D11View* const*>(srv), 16, "ps_srv");
+    for (auto* v : srv) if (v) v->Release();
+    ID3D11ShaderResourceView* vsrv[8]{}; gR->ctx->VSGetShaderResources(0, 8, vsrv);
+    logViews(reinterpret_cast<ID3D11View* const*>(vsrv), 8, "vs_srv");
+    for (auto* v : vsrv) if (v) v->Release();
+    ID3D11RenderTargetView* rtv[8]{}; ID3D11DepthStencilView* dsv = nullptr; gR->ctx->OMGetRenderTargets(8, rtv, &dsv);
+    logViews(reinterpret_cast<ID3D11View* const*>(rtv), 8, "rtv");
+    if (dsv) { ID3D11View* dv = dsv; logViews(&dv, 1, "dsv"); dsv->Release(); }
+    for (auto* v : rtv) if (v) v->Release();
+    logConstants(0); logConstants(1);
+    logShaderCode("ps", gR->currentPS);
+    ComPtr<ID3D11VertexShader> vs; gR->ctx->VSGetShader(vs.GetAddressOf(), nullptr, nullptr);
+    if (vs) logShaderCode("vs", vs.Get());
+}
 void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     if (!onRender(c)) { oDraw(c, a, b); return; }
     beforeDraw();
     probeBeforeDraw();
+    captureDraw("draw", a, 1, b);
     if (!diagSkip()) oDraw(c, a, b);
     afterDraw();
 }
@@ -1853,6 +2001,7 @@ void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT
     if (!onRender(c)) { oDrawIndexed(c, a, b, v); return; }
     beforeDraw();
     probeBeforeDraw();
+    captureDraw("indexed", a, 1, b);
     if (!diagSkip()) oDrawIndexed(c, a, b, v);
     afterDraw();
 }
@@ -1860,6 +2009,7 @@ void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, U
     if (!onRender(c)) { oDrawInstanced(c, a, b, d, e); return; }
     beforeDraw();
     probeBeforeDraw();
+    captureDraw("instanced", a, b, d);
     if (!diagSkip()) oDrawInstanced(c, a, b, d, e);
     afterDraw();
 }
@@ -1867,6 +2017,7 @@ void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UI
     if (!onRender(c)) { oDrawIndexedInstanced(c, a, b, d, v, e); return; }
     beforeDraw();
     probeBeforeDraw();
+    captureDraw("indexed_instanced", a, b, d);
     if (!diagSkip()) oDrawIndexedInstanced(c, a, b, d, v, e);
     afterDraw();
 }
@@ -2177,7 +2328,7 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
     void** cv = *reinterpret_cast<void***>(ctx.Get());
     void** fv = *reinterpret_cast<void***>(factory.Get());
     struct H { void* target; void* detour; void** original; };
-    // ID3D11Device: 15 CreatePixelShader. ID3D11DeviceContext: 9 PSSetShader,
+    // ID3D11Device: 12 CreateVertexShader, 15 CreatePixelShader. ID3D11DeviceContext: 9 PSSetShader,
     // 12 DrawIndexed, 13 Draw, 20 DrawIndexedInstanced, 21 DrawInstanced,
     // 33 OMSetRenderTargets, 34 OMSetRenderTargetsAndUnorderedAccessViews,
     // 44 RSSetViewports, 110 ClearState, 46 CopySubresourceRegion, 47 CopyResource,
@@ -2186,6 +2337,7 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
     // CreateShaderResourceView. IDXGIFactory: 10 CreateSwapChain.
     const H hooks[]{
         {dv[15], reinterpret_cast<void*>(&hkCreatePixelShader), reinterpret_cast<void**>(&oCreatePixelShader)},
+        {dv[12], reinterpret_cast<void*>(&hkCreateVertexShader), reinterpret_cast<void**>(&oCreateVertexShader)},
         {cv[9], reinterpret_cast<void*>(&hkPSSetShader), reinterpret_cast<void**>(&oPSSetShader)},
         {cv[12], reinterpret_cast<void*>(&hkDrawIndexed), reinterpret_cast<void**>(&oDrawIndexed)},
         {cv[13], reinterpret_cast<void*>(&hkDraw), reinterpret_cast<void**>(&oDraw)},

@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 227 (2026-12-12) — capture du bytecode et de l'état des dessins d'éclairage (cef26076…) pour désassemblage hors ligne ; ombres fantômes toujours là après Pass 226.
+
 Pass 226 (2026-12-12) — scissors/viewports des cibles réduites toujours mis à l'échelle (lumières ombrées découpées 1,5x à côté : ombres fantômes).
 
 Pass 225 (2026-12-12) — cheveux corrigés par Pass 224 ; ombres : paires entières et constantes VS corrigées aussi.
