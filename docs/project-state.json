@@ -788,7 +788,14 @@
       "ui_consumer_verified": false,
       "mrt1_complete_consumers_verified": false,
       "pre_exposure_verified": false,
-      "scene_encoding_verified": false
+      "scene_encoding_verified": false,
+      "integration_candidate": "producer-boundary shadow draw: same bound VS/IA/viewport/scissor/raster/depth/predication and t0..t4/s0/s1/CB0, separate FP16 RTV; original producer draw, RT0/RT1 and e1be resolve unchanged",
+      "current_hook_boundary": "hkDraw* calls beforeDraw/probes then original draw; candidate insertion after view/constant substitutions and before original draw; not wired",
+      "query_safety": "no Begin/End query tracker in current runtime; required fail-closed guard for occlusion/pipeline-statistics queries; timestamp overhead expected and must be measured",
+      "fp16_target_contract": "must match live RT0 dimensions/sample count/quality; historical 2x only, not current proof",
+      "random_dither": "compiled hash path multiplied by zero; remaining constant -_VignetteNoiseParams.y",
+      "automatic_exposure": "not established; _LuminanceParams and _ExposureZoom unused in producer PS",
+      "next": "finish already-running CI1000; then design exact SHA producer registration and query guard; keep HDR disabled until t4/CB0, scene encoding/pre-exposure, LUT/color grade, UI and FP16 presentation contracts are resolved"
     },
     "motion_vectors": {
       "status": "experimental hybrid with same-frame audited MRT4 producer identity gate; camera-only default",
