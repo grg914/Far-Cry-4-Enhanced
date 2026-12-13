@@ -6,6 +6,7 @@ param(
     [string]$NeuralRuntimeDir,
     [string]$NrRuntimeDir,
     [string]$LatewarpRuntimeDir,
+    [switch]$NrOnly,
     [switch]$ConfirmPrivateLicense
 )
 Set-StrictMode -Version Latest
@@ -16,6 +17,7 @@ if (Get-Process -Name FarCry4 -ErrorAction SilentlyContinue) { throw 'Close Far 
 Get-Command git -ErrorAction Stop | Out-Null
 . (Join-Path $PSScriptRoot 'fc4_paths.ps1')
 . (Join-Path $PSScriptRoot 'neural_runtime_pairs.ps1')
+. (Join-Path $PSScriptRoot 'neural_process.ps1')
 function OrdinaryDirectory([string]$Path) {
     $item = Get-Item -LiteralPath $Path
     if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.FullName.Length -le 3) {
@@ -109,21 +111,14 @@ function BuildChecked([string]$Stage,[string[]]$Arguments) {
 function ExecuteProbe([string]$Name,[string]$Exe,[string[]]$Arguments,[string]$Expected) {
     $stdout = Join-Path $root "$Name.stdout"
     $stderr = Join-Path $root "$Name.stderr"
-    $quoted = @($Arguments | ForEach-Object { '"' + $_ + '"' })
-    $proc = Start-Process -FilePath $Exe -ArgumentList $quoted -WorkingDirectory (Split-Path -Parent $Exe) -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
-    $timeout = -not $proc.WaitForExit(240000)
-    if ($timeout) {
-        try { $proc.Kill() } catch { Write-Warning 'Probe termination could not be confirmed.' }
-        $null = $proc.WaitForExit(5000)
-    }
-    $proc.Refresh()
-    $code = if ($proc.HasExited) { $proc.ExitCode } else { $null }
-    # Do not block on a log file still held by an unretired process.
-    $out = ''; $err = ''
-    if ($proc.HasExited) {
-        if (Test-Path -LiteralPath $stdout) { $out = [string](Get-Content -LiteralPath $stdout -Raw) }
-        if (Test-Path -LiteralPath $stderr) { $err = [string](Get-Content -LiteralPath $stderr -Raw) }
-    }
+    $result=Invoke-FC4NeuralProcess $Exe $Arguments (Split-Path -Parent $Exe)
+    $timeout=$result.TimedOut
+    $code=$result.ExitCode
+    $out=$result.Stdout
+    $err=$result.Stderr
+    # Preserve the raw captured text privately as well as the redacted report.
+    $out | Set-Content -LiteralPath $stdout -Encoding UTF8
+    $err | Set-Content -LiteralPath $stderr -Encoding UTF8
     SaveReportText (Join-Path $report "$Name.txt") ($out + [Environment]::NewLine + '--- stderr ---' + [Environment]::NewLine + $err)
     $combined = $out + [Environment]::NewLine + $err
     # Exit 9 means a parameter/shutdown/ownership cleanup failure. An
@@ -131,9 +126,9 @@ function ExecuteProbe([string]$Name,[string]$Exe,[string[]]$Arguments,[string]$E
     # but does not suppress unrelated modes. Never continue on GPU reset,
     # uncertain ownership, failed GPU retirement or failed release.
     $unsafe = $combined -match 'retir(e|ement)_[^\s]*(failed|timeout|unproven)|modules?_changed|device_(removed|failure|reset|hung)|ownership_unconfirmed|refused_or_alias|refused_or_partial|release_failed|destroy(_map)?_failed|0x887a000[567]'
-    $stop = $timeout -or $null -eq $code -or $code -lt 0 -or $code -eq 9 -or $unsafe
+    $stop = $timeout -or -not $result.Exited -or -not $result.OutputComplete -or $null -eq $code -or $code -lt 0 -or $code -eq 9 -or $unsafe
     $positive = -not $stop -and $code -eq 0 -and $out.Contains($Expected)
-    $results.Add([ordered]@{ name=$Name; exit_code=$code; timed_out=$timeout; expected_marker_observed=$out.Contains($Expected); positive=$positive; stop_remaining=$stop; unsafe_marker_observed=[bool]$unsafe })
+    $results.Add([ordered]@{ name=$Name; exit_code=$code; timed_out=$timeout; process_exited=$result.Exited; output_complete=$result.OutputComplete; expected_marker_observed=$out.Contains($Expected); positive=$positive; stop_remaining=$stop; unsafe_marker_observed=[bool]$unsafe })
     Write-Host "$Name exit=$code positive=$positive timeout=$timeout stop_remaining=$stop"
     return [bool]$stop
 }
@@ -156,28 +151,39 @@ try {
     }
     if (-not $srSource) { throw 'Exact reviewed nvngx_dlss.dll not found in mod/SDK. Specify -ModDir containing the original reviewed SR DLL.' }
     $nrSource=Find-FC4PinnedRuntime @($NrRuntimeDir) 'nvngx_dlssnr.dll' 266424944 $nrHash
-    $warpSource=Find-FC4PinnedRuntime @($LatewarpRuntimeDir) 'nvngx_latewarp.dll' 931952 $warpHash
-    if (-not $nrSource -or -not $warpSource) { throw 'Exact reviewed NR or Latewarp DLL not found in the Streamline folder. Specify -NeuralRuntimeDir for the correct folder.' }
-    $privateStrings+=@($srSource,$nrSource,$warpSource)
+    if (-not $nrSource) { throw 'Exact reviewed NR DLL not found. Specify -NeuralRuntimeDir.' }
+    $privateStrings+=@($srSource,$nrSource)
     New-FC4RuntimePair $nr $srSource $nrSource 'nvngx_dlssnr.dll' 58956912 $srHash 266424944 $nrHash
-    New-FC4RuntimePair $warp $srSource $warpSource 'nvngx_latewarp.dll' 58956912 $srHash 931952 $warpHash
+    if (-not $NrOnly) {
+        $warpSource=Find-FC4PinnedRuntime @($LatewarpRuntimeDir) 'nvngx_latewarp.dll' 931952 $warpHash
+        if (-not $warpSource) { throw 'Exact reviewed Latewarp DLL not found. Specify -NeuralRuntimeDir.' }
+        $privateStrings+=@($warpSource)
+        New-FC4RuntimePair $warp $srSource $warpSource 'nvngx_latewarp.dll' 58956912 $srHash 931952 $warpHash
+    }
     $runtimeStaged=$true
-    Write-Host 'Three pinned source DLLs verified; two isolated runtime pairs prepared.'
+    Write-Host 'Requested pinned runtime pairs prepared.'
     BuildChecked 'configure' @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
         '-DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON',"-DFC4_NGX_SDK_ROOT=$sdk",
         '-DFC4_NGX_NR_DISCOVERY=ON','-DFC4_NGX_NR_NATIVE11_ONLY=ON','-DFC4_NGX_NR_PUBLIC_EXECUTION=ON',
         '-DFC4_NGX_LATEWARP_DISCOVERY=ON','-DFC4_NGX_LATEWARP_PUBLIC_EXECUTION=ON')
-    BuildChecked 'compile' @('--build',$build,'--config','Release','--target','fc4_private_nr_discovery','fc4_private_latewarp_discovery','--parallel','4')
+    $targets=@('fc4_private_nr_discovery')
+    if (-not $NrOnly) { $targets+= 'fc4_private_latewarp_discovery' }
+    BuildChecked 'compile' (@('--build',$build,'--config','Release','--target')+$targets+@('--parallel','4'))
     if ((GitText @('rev-parse','HEAD')) -ne $commit -or (GitText @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during build.' }
     $nrExe = Join-Path $build 'nr-discovery\Release\fc4_private_nr_discovery.exe'
     $warpExe = Join-Path $build 'latewarp-discovery\Release\fc4_private_latewarp_discovery.exe'
-    foreach ($exe in @($nrExe,$warpExe)) {
+    $executables=@($nrExe)
+    if (-not $NrOnly) { $executables+=$warpExe }
+    foreach ($exe in $executables) {
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Expected private executable not produced.' }
     }
     $built = $true
-    $data = Join-Path $root 'data-latewarp'
-    $null = New-Item -ItemType Directory -Path $data
-    $stop = ExecuteProbe 'latewarp' $warpExe @('--confirm-authorized-latewarp-use',$guid.ToString(),$warp,$data,'--evaluate-public-d3d11') 'latewarp_public_synthetic_camera_response_positive_only'
+    $stop=$false
+    if (-not $NrOnly) {
+        $data = Join-Path $root 'data-latewarp'
+        $null = New-Item -ItemType Directory -Path $data
+        $stop = ExecuteProbe 'latewarp' $warpExe @('--confirm-authorized-latewarp-use',$guid.ToString(),$warp,$data,'--evaluate-public-d3d11') 'latewarp_public_synthetic_camera_response_positive_only'
+    } else { Write-Host 'NR-only continuation: Latewarp not repeated.' }
     $cases = @(
         @{ name='nr-independent'; mode='--evaluate-nr-sr-public-d3d11'; marker='nr_sr_d3d11_same_session_synthetic_coexistence_observed' },
         @{ name='nr-pre-hdr'; mode='--chain-pre-hdr-d3d11'; marker='nr_sr_d3d11_chain=pre_hdr synthetic=positive' },
@@ -195,7 +201,7 @@ try {
     $failure = Redact $_.Exception.Message
     Write-Warning $failure
 } finally {
-    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; compiled=$built; game_verified=$false;
+    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; nr_only=[bool]$NrOnly; compiled=$built; game_verified=$false;
         scope='isolated synthetic native D3D11 execution only'; failure=$failure; tests=@($results.ToArray()) }
     $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $report 'neural-execution-report.json') -Encoding UTF8
     # Only text and report files; raw driver data, DLLs, executables, game
@@ -208,4 +214,5 @@ try {
     Write-Host 'No game launched or game files modified. Synthetic positives do not enable the game backend.'
 }
 if ($failure) { throw $failure }
-if ($results.Count -ne 6 -or @($results | Where-Object { -not $_.positive }).Count) { throw 'Campaign incomplete or inconclusive; preserve and return the report.' }
+$expectedCount=if ($NrOnly) { 5 } else { 6 }
+if ($results.Count -ne $expectedCount -or @($results | Where-Object { -not $_.positive }).Count) { throw 'Campaign incomplete or inconclusive; preserve and return the report.' }

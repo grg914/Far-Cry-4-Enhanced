@@ -180,3 +180,7 @@ From a clean gpt-test checkout, run `private-ngx/run_neural_execution.ps1 -Confi
 ### T15 automatic runtime staging
 
 The launcher now searches for the exact reviewed SR DLL in the mod or local SDK/work directory, and NR/Latewarp in the owner's Desktop/GAME/app/dlss/streamline-runtime new. Existing source folders may contain additional files. It copies only the three pinned DLLs into two fresh isolated pairs, preserving originals; only the GUID is requested. Override paths with `-ModDir` and `-NeuralRuntimeDir` if necessary. Return the ZIP even on staging failure. No new game activation.
+
+### T16 NR-only continuation
+
+After T15 real positive synthetic Latewarp execution (exit status unavailable in launcher), run `run_neural_execution.ps1 -ConfirmPrivateLicense -NrOnly` for the five NR cases only. This does not repeat Latewarp or count it as a new pass. The new process runner uses an owned .NET process handle with bounded waits and concurrent pipe drains; actual exit code and complete output are required. Report both archives for provenance. No game activation.
