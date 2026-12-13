@@ -10,10 +10,12 @@ param(
     [switch]$NrD3D12,
     [switch]$NrSharedReturn,
     [switch]$NrSharedRoundTrip,
+    [switch]$NrHybridCampaign,
     [switch]$ConfirmPrivateLicense
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($NrHybridCampaign) { $NrD3D12=$true }
 if ($NrSharedRoundTrip) { $NrSharedReturn=$true }
 if ($NrSharedReturn) { $NrD3D12=$true }
 if ($NrD3D12) { $NrOnly=$true }
@@ -194,7 +196,15 @@ try {
         $null = New-Item -ItemType Directory -Path $data
         $stop = ExecuteProbe 'latewarp' $warpExe @('--confirm-authorized-latewarp-use',$guid.ToString(),$warp,$data,'--evaluate-public-d3d11') 'latewarp_public_synthetic_camera_response_positive_only'
     } else { Write-Host 'NR-only continuation: Latewarp not repeated.' }
-    $cases = if ($NrSharedRoundTrip) {
+    $cases = if ($NrHybridCampaign) {
+        @(
+            @{ name='nr-shared-roundtrip'; mode='--nr-shared-roundtrip-d3d12'; marker='nr_d3d12_shared_roundtrip_positive_only' },
+            @{ name='nr12-pre-hdr'; mode='--chain-pre-hdr-d3d12'; marker='nr_sr_d3d12_chain=pre_hdr synthetic=positive' },
+            @{ name='nr12-post-hdr'; mode='--chain-post-hdr-d3d12'; marker='nr_sr_d3d12_chain=post_hdr synthetic=positive' },
+            @{ name='nr12-pre-ldr'; mode='--chain-pre-ldr-d3d12'; marker='nr_sr_d3d12_chain=pre_ldr synthetic=positive' },
+            @{ name='nr12-post-ldr'; mode='--chain-post-ldr-d3d12'; marker='nr_sr_d3d12_chain=post_ldr synthetic=positive' }
+        )
+    } elseif ($NrSharedRoundTrip) {
         @(@{ name='nr-shared-roundtrip'; mode='--nr-shared-roundtrip-d3d12'; marker='nr_d3d12_shared_roundtrip_positive_only' })
     } elseif ($NrSharedReturn) {
         @(@{ name='nr-shared-return'; mode='--nr-shared-return-d3d12'; marker='nr_d3d12_shared_return_positive_only' })
@@ -218,8 +228,8 @@ try {
     $failure = Redact $_.Exception.Message
     Write-Warning $failure
 } finally {
-    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; nr_only=[bool]$NrOnly; nr_d3d12_comparison=[bool]($NrD3D12 -and -not $NrSharedReturn); nr_shared_return=[bool]($NrSharedReturn -and -not $NrSharedRoundTrip); nr_shared_roundtrip=[bool]$NrSharedRoundTrip; compiled=$built; game_verified=$false;
-        scope=$(if ($NrSharedRoundTrip) { 'synthetic D3D11 inputs -> D3D12 NR -> D3D11 shared readback; no SR or game' } elseif ($NrSharedReturn) { 'synthetic NR D3D12 direct shared output readback under D3D11; no SR or game' } elseif ($NrD3D12) { 'isolated synthetic D3D12 comparison only; no interop' } else { 'isolated synthetic native D3D11 execution only' }); failure=$failure; tests=@($results.ToArray()) }
+    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; nr_only=[bool]$NrOnly; nr_d3d12_comparison=[bool]($NrD3D12 -and -not $NrSharedReturn -and -not $NrHybridCampaign); nr_hybrid_campaign=[bool]$NrHybridCampaign; nr_shared_return=[bool]($NrSharedReturn -and -not $NrSharedRoundTrip); nr_shared_roundtrip=[bool]$NrSharedRoundTrip; compiled=$built; game_verified=$false;
+        scope=$(if ($NrHybridCampaign) { 'grouped synthetic shared roundtrip and isolated NR/SR D3D12 chains; no combined live bridge+SR or game' } elseif ($NrSharedRoundTrip) { 'synthetic D3D11 inputs -> D3D12 NR -> D3D11 shared readback; no SR or game' } elseif ($NrSharedReturn) { 'synthetic NR D3D12 direct shared output readback under D3D11; no SR or game' } elseif ($NrD3D12) { 'isolated synthetic D3D12 comparison only; no interop' } else { 'isolated synthetic native D3D11 execution only' }); failure=$failure; tests=@($results.ToArray()) }
     $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $report 'neural-execution-report.json') -Encoding UTF8
     # Only text and report files; raw driver data, DLLs, executables, game
     # resources and settings remain local. Review the ZIP before sharing.
@@ -231,5 +241,5 @@ try {
     Write-Host 'No game launched or game files modified. Synthetic positives do not enable the game backend.'
 }
 if ($failure) { throw $failure }
-$expectedCount=if ($NrD3D12) { 1 } elseif ($NrOnly) { 5 } else { 6 }
+$expectedCount=if ($NrHybridCampaign) { 5 } elseif ($NrD3D12) { 1 } elseif ($NrOnly) { 5 } else { 6 }
 if ($results.Count -ne $expectedCount -or @($results | Where-Object { -not $_.positive }).Count) { throw 'Campaign incomplete or inconclusive; preserve and return the report.' }
