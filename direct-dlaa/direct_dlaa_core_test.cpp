@@ -1,5 +1,8 @@
 // Portable tests for the direct DLAA decision logic.
 #include "direct_dlaa_core.hpp"
+#include "dxbc_rdef.hpp"
+#include <cstring>
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 
@@ -138,7 +141,46 @@ static void non_present_decisions_keep_the_frame_offset() {
     CHECK(b.x == expected.x && b.y == expected.y);
 }
 
+// Pass 255: a minimal DXBC with an RDEF chunk (SM 5.0 layout): a texture at t0
+// and cbuffer "Terrain" at b3 holding Dither (offset 0) and _VTextureMipBias (offset 20).
+static void put32(std::vector<unsigned char>& v, size_t at, uint32_t x) { if (v.size() < at + 4) v.resize(at + 4); std::memcpy(v.data() + at, &x, 4); }
+static std::vector<unsigned char> fakeShader(uint32_t target, uint32_t cbSlot) {
+    std::vector<unsigned char> r(400, 0);
+    const size_t varStride = (target & 0xffff) >= 0x500 ? 40 : 24;
+    const uint32_t cbOff = 28, bindOff = 52, varOff = 116, str = uint32_t(varOff + 2 * varStride);
+    const char* names[] = {"Tex", "Terrain", "Dither", "_VTextureMipBias"};
+    uint32_t at[4]; uint32_t p = str;
+    for (int i = 0; i < 4; ++i) { at[i] = p; std::memcpy(r.data() + p, names[i], std::strlen(names[i]) + 1); p += uint32_t(std::strlen(names[i]) + 1); }
+    put32(r, 0, 1); put32(r, 4, cbOff); put32(r, 8, 2); put32(r, 12, bindOff); put32(r, 16, target);
+    put32(r, cbOff, at[1]); put32(r, cbOff + 4, 2); put32(r, cbOff + 8, varOff); put32(r, cbOff + 12, 32); put32(r, cbOff + 20, 0);
+    put32(r, bindOff, at[0]); put32(r, bindOff + 4, 2); put32(r, bindOff + 20, 0);           // texture t0
+    put32(r, bindOff + 32, at[1]); put32(r, bindOff + 36, 0); put32(r, bindOff + 52, cbSlot); // cbuffer
+    put32(r, varOff, at[2]); put32(r, varOff + 4, 0); put32(r, varOff + 8, 16);
+    put32(r, varOff + varStride, at[3]); put32(r, varOff + varStride + 4, 20); put32(r, varOff + varStride + 8, 4);
+    std::vector<unsigned char> d(36, 0);
+    std::memcpy(d.data(), "DXBC", 4); put32(d, 28, 1); put32(d, 32, 36);
+    d.insert(d.end(), {'R', 'D', 'E', 'F'}); put32(d, 40, uint32_t(r.size())); d.insert(d.end(), r.begin(), r.end());
+    put32(d, 24, uint32_t(d.size()));
+    return d;
+}
+static void rdef_variable() {
+    CbVariable v{};
+    auto sm5 = fakeShader(0xffff0500u, 3);
+    CHECK(findCbVariable(sm5.data(), sm5.size(), "VTextureMipBias", &v));
+    CHECK(v.slot == 3 && v.offset == 20 && v.size == 4 && v.cbSize == 32);
+    auto sm4 = fakeShader(0xffff0400u, 5);
+    CHECK(findCbVariable(sm4.data(), sm4.size(), "VTextureMipBias", &v) && v.slot == 5 && v.offset == 20);
+    CHECK(!findCbVariable(sm5.data(), sm5.size(), "Missing", &v));
+    CHECK(!findCbVariable(sm5.data(), sm5.size(), "TextureMipBiasX", &v));
+    auto cut = sm5; cut.resize(cut.size() - 40); // truncated chunk: refused, no read past the end
+    CHECK(!findCbVariable(cut.data(), cut.size(), "VTextureMipBias", &v));
+    auto bad = fakeShader(0xffff0500u, 20); // bind point out of range
+    CHECK(!findCbVariable(bad.data(), bad.size(), "VTextureMipBias", &v));
+    CHECK(!findCbVariable(nullptr, 0, "VTextureMipBias", &v));
+}
+
 int main() {
+    rdef_variable();
     halton_sequence();
     viewport_policy();
     learning_requires_backend_and_streak();

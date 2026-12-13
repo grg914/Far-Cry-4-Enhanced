@@ -1,6 +1,7 @@
 // Direct DLAA route — Windows runtime. See direct_dlaa_runtime.hpp.
 #include "direct_dlaa_runtime.hpp"
 #include "af16_scope.hpp"
+#include "dxbc_rdef.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
@@ -98,6 +99,46 @@ using PFN_CreateSamplerState = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const 
 PFN_CreateSamplerState oCreateSamplerState{};
 std::atomic<unsigned> gBiasedSamplers{0};
 std::atomic<unsigned> gAf16Samplers{0};
+
+// Pass 255: ground and road sharpness. Terrain pixel shaders read
+// _VTextureMipBias (cbuffer CTerrainSectorVTextureParameterProvider) to pick the
+// virtual texture level, where the roads are painted; the same value drives the
+// page requests, so a lower bias asks the engine for finer pages further away.
+// The shaders keep their reflection data: the slot and offset are read from it
+// at creation, and the menu's bias is added to the game's value when the game
+// writes that buffer. Lock-free table keyed by shader (creation threads write,
+// the render thread reads): bit 63 valid, cbuffer size << 32, slot << 16, offset.
+std::atomic<float> gVtBias{0.f};
+constexpr unsigned kVtTable = 4096;
+struct VtEntry { std::atomic<const void*> key{}; std::atomic<uint64_t> info{}; };
+VtEntry gVtTable[kVtTable];
+std::atomic<unsigned> gVtShaders{0}, gVtVsShaders{0};
+inline unsigned vtHash(const void* p) noexcept {
+    uint64_t v = reinterpret_cast<uintptr_t>(p); v ^= v >> 17; v *= 0x9E3779B97F4A7C15ull; return unsigned(v >> 40) & (kVtTable - 1);
+}
+void vtStore(const void* key, uint64_t info) noexcept {
+    const unsigned h = vtHash(key);
+    for (unsigned i = 0; i < 64; ++i) {
+        VtEntry& e = gVtTable[(h + i) & (kVtTable - 1)];
+        const void* cur = e.key.load(std::memory_order_acquire);
+        if (!cur) {
+            if (!info) return; // nothing to forget
+            if (e.key.compare_exchange_strong(cur, key)) { e.info.store(info, std::memory_order_release); return; }
+        }
+        if (cur == key) { e.info.store(info, std::memory_order_release); return; }
+    }
+}
+uint64_t vtLookup(const void* key) noexcept {
+    if (!key || !gVtShaders.load(std::memory_order_relaxed)) return 0;
+    const unsigned h = vtHash(key);
+    for (unsigned i = 0; i < 64; ++i) {
+        const VtEntry& e = gVtTable[(h + i) & (kVtTable - 1)];
+        const void* cur = e.key.load(std::memory_order_acquire);
+        if (!cur) return 0;
+        if (cur == key) return e.info.load(std::memory_order_acquire);
+    }
+    return 0;
+}
 
 // ---------------------------------------------------------------- global state
 std::atomic<bool> gInstalled{false}, gDead{false}, gChainHooked{false};
@@ -294,7 +335,7 @@ struct Render {
     ID3D11Resource* publishedScene{};      // identity only, valid until Present
     ComPtr<ID3D11ShaderResourceView> outputSrv;
     ID3D11ShaderResourceView* swappedOriginal[16]{}; UINT swappedMask{};
-    ID3D11Buffer* cbOriginal[2][D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{}; UINT cbMask[2]{}; unsigned cbLines{}; // Pass 224: [0] PS, [1] VS (Pass 225)
+    ID3D11Buffer* cbOriginal[2][D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{}; UINT cbMask[2]{}; unsigned cbLines{}; uint64_t currentVt{}; // Pass 255: _VTextureMipBias location of currentPS. Pass 224: [0] PS, [1] VS (Pass 225)
     bool postAnchor{}; // the scene is resolved: the rest of the frame (post, UI) is never shifted
     Jitter vpOffset{};
     // private resources
@@ -686,9 +727,27 @@ bool hexToBytes(const char* hex, unsigned char (&out)[32]) noexcept {
     return true;
 }
 
+// Pass 255: records (or forgets, for a reused address) the shader's _VTextureMipBias location.
+void noteVtShader(const void* sh, const void* code, size_t size, bool vertex) noexcept {
+    fc4direct::CbVariable v{};
+    const bool has = fc4direct::findCbVariable(code, size, "VTextureMipBias", &v) && v.size >= 4 && v.offset % 4 == 0 && v.offset + 4 <= v.cbSize;
+    if (vertex) {
+        if (has && gVtVsShaders.fetch_add(1, std::memory_order_relaxed) < 2) {
+            char line[128]; std::snprintf(line, sizeof(line), "vt_shader stage=vs slot=%u off=%u cb_size=%u\r\n", v.slot, v.offset, v.cbSize); logRaw(line);
+        }
+        return;
+    }
+    if (!has) { if (gVtShaders.load(std::memory_order_relaxed)) vtStore(sh, 0); return; }
+    vtStore(sh, (1ull << 63) | (uint64_t(v.cbSize) << 32) | (uint64_t(v.slot) << 16) | v.offset);
+    const unsigned n = gVtShaders.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n <= 4 || (n & (n - 1)) == 0) {
+        char line[128]; std::snprintf(line, sizeof(line), "vt_shader stage=ps n=%u slot=%u off=%u cb_size=%u\r\n", n, v.slot, v.offset, v.cbSize); logRaw(line);
+    }
+}
 HRESULT STDMETHODCALLTYPE hkCreateVertexShader(ID3D11Device* d, const void* code, SIZE_T size,
     ID3D11ClassLinkage* linkage, ID3D11VertexShader** out) {
     const HRESULT hr = oCreateVertexShader(d, code, size, linkage, out);
+    if (SUCCEEDED(hr) && out && *out && code && size && !tInside) noteVtShader(*out, code, size, true);
     if (FAILED(hr) || !out || !*out || !code || !size || size > ULONG_MAX || gDead.load() || tInside || !gCfg.quality) return hr;
     unsigned char digest[32]{};
     if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
@@ -698,6 +757,7 @@ HRESULT STDMETHODCALLTYPE hkCreateVertexShader(ID3D11Device* d, const void* code
 HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code, SIZE_T size,
     ID3D11ClassLinkage* linkage, ID3D11PixelShader** out) {
     const HRESULT hr = oCreatePixelShader(d, code, size, linkage, out);
+    if (SUCCEEDED(hr) && out && *out && code && size && !tInside) noteVtShader(*out, code, size, false);
     if (FAILED(hr) || !out || !*out || !code || !size || size > ULONG_MAX || gDead.load() || tInside) return hr;
     unsigned char digest[32]{};
     if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
@@ -1758,7 +1818,7 @@ void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
     oClearState(c);
     if (gR && c == gR->ctx.Get()) std::memset(gBoundCb, 0, sizeof(gBoundCb)); // Pass 239: every slot unbound
     if (!onRender(c)) return;
-    gR->vpValid = gR->mainBound = gR->vpJittered = false; gR->vpCount = 0; gR->currentPS = nullptr; gR->currentRole = roleNone;
+    gR->vpValid = gR->mainBound = gR->vpJittered = false; gR->vpCount = 0; gR->currentPS = nullptr; gR->currentRole = roleNone; gR->currentVt = 0;
     gR->targetScaled = gR->vpScaledSubmitted = gR->scissorValid = gR->scissorScaledSubmitted = false; gR->targetW = gR->targetH = 0;
     gR->fullSizeSlots = 0;
 }
@@ -1768,7 +1828,7 @@ void STDMETHODCALLTYPE hkPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* 
     // Pass 238: no more locked lookup of the Pass 222 flag here (its routing
     // was removed by Pass 224; nothing read it).
     if (onRender(c)) {
-        gR->currentPS = ps; gR->currentRole = roleOf(ps);
+        gR->currentPS = ps; gR->currentRole = roleOf(ps); gR->currentVt = vtLookup(ps);
         if (gR->currentRole == roleMotion) gR->roleMotionBound = true; else if (gR->currentRole != roleNone) gR->roleAnchorBound = true;
     }
 }
@@ -2078,6 +2138,63 @@ void noteConstants(ID3D11Buffer* b, const void* data, UINT width) noexcept {
         sh.data.swap(gCbScratch); sh.width = width; ++sh.gen;
     } catch (...) {}
 }
+// ---- Pass 255: ground/road virtual texture bias (render thread only).
+// A constant buffer bound at a terrain shader's _VTextureMipBias slot is
+// remembered with the variable's offset; the bias is added each time the game
+// fills that buffer (Map WRITE_DISCARD/Unmap or a full UpdateSubresource).
+// A buffer seen with two different offsets, or a game value that is not a
+// plausible bias, is never changed.
+struct VtBuffer { UINT offset{}; UINT width{}; bool mixed{}; };
+std::unordered_map<ID3D11Resource*, VtBuffer> gVtBuffers;
+std::unordered_map<ID3D11Resource*, void*> gVtMapped;
+std::vector<unsigned char> gVtScratch;
+uint64_t gVtPatches = 0, gVtDraws = 0; unsigned gVtLines = 0; bool gVtFull = false;
+constexpr size_t kVtBuffersMax = 1024;
+void vtNoteDraw() noexcept {
+    const uint64_t info = gR->currentVt;
+    const UINT slot = UINT(info >> 16) & 0xffff, offset = UINT(info) & 0xffff, cbSize = UINT(info >> 32) & 0x7fffffff;
+    ++gVtDraws;
+    if (gVtFull || slot >= D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT) return;
+    ID3D11Buffer* b = nullptr; gR->ctx->PSGetConstantBuffers(slot, 1, &b);
+    if (!b) return;
+    UINT w = 0;
+    if (constantBuffer(b, &w) && w >= offset + 4) {
+        try {
+            auto found = gVtBuffers.find(b);
+            if (found == gVtBuffers.end()) {
+                if (gVtBuffers.size() >= kVtBuffersMax) { gVtFull = true; logRaw("vt_bias buffers_full\r\n"); }
+                else {
+                    gVtBuffers.emplace(b, VtBuffer{offset, w, false});
+                    if (gVtLines < 6) { ++gVtLines; char line[128]; std::snprintf(line, sizeof(line), "vt_buffer n=%zu width=%u off=%u cb_size=%u\r\n", gVtBuffers.size(), w, offset, cbSize); logRaw(line); }
+                }
+            } else if (found->second.offset != offset || found->second.width != w) {
+                if (!found->second.mixed && gVtLines < 12) { ++gVtLines; char line[96]; std::snprintf(line, sizeof(line), "vt_buffer_mixed off=%u/%u\r\n", found->second.offset, offset); logRaw(line); }
+                found->second.mixed = true;
+            }
+        } catch (...) {}
+    }
+    b->Release();
+}
+inline void vtBeforeDraw() noexcept { if (gR->currentVt) vtNoteDraw(); }
+const VtBuffer* vtBuffer(ID3D11Resource* r) noexcept {
+    if (gVtBuffers.empty() || gVtBias.load(std::memory_order_relaxed) == 0.f) return nullptr;
+    auto it = gVtBuffers.find(r);
+    if (it == gVtBuffers.end() || it->second.mixed) return nullptr;
+    UINT w = 0;
+    if (!constantBuffer(r, &w) || w != it->second.width) { it->second.mixed = true; return nullptr; } // another buffer at a reused address
+    return &it->second;
+}
+void vtPatch(void* data, UINT offset, UINT width) noexcept {
+    auto* at = static_cast<unsigned char*>(data) + offset;
+    float game; std::memcpy(&game, at, 4);
+    if (!(std::fabs(game) <= 8.f)) return; // not a mip bias (NaN fails too)
+    const float bias = gVtBias.load(std::memory_order_relaxed), v = game + bias;
+    if (gVtPatches++ < 4) { // the whole float4 once, to see what the game keeps next to the bias
+        float w[4]{}; std::memcpy(w, at, offset + 16 <= width ? 16 : 4);
+        char line[160]; std::snprintf(line, sizeof(line), "vt_bias_patch game=%.3f new=%.3f next=%.3f,%.3f,%.3f\r\n", double(game), double(v), double(w[1]), double(w[2]), double(w[3])); logRaw(line);
+    }
+    std::memcpy(at, &v, 4);
+}
 HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub, D3D11_MAP type, UINT flags, D3D11_MAPPED_SUBRESOURCE* m) {
     CpuHook cpu(cpuConst);
     HRESULT hr;
@@ -2097,10 +2214,20 @@ HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT 
             } catch (...) {}
         }
     }
+    if (SUCCEEDED(hr) && m && m->pData && type == D3D11_MAP_WRITE_DISCARD && !sub && !gVtBuffers.empty() && onRender(c) && vtBuffer(r)) {
+        try { gVtMapped[r] = m->pData; } catch (...) {} // what the game writes: the driver's mapping or the Pass 238 copy
+    }
     return hr;
 }
 void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub) {
     CpuHook cpu(cpuConst);
+    if (!gVtMapped.empty() && gR && owner() && c == gR->ctx.Get()) {
+        auto it = gVtMapped.find(r);
+        if (it != gVtMapped.end()) {
+            if (const VtBuffer* vb = vtBuffer(r)) vtPatch(it->second, vb->offset, vb->width);
+            gVtMapped.erase(it);
+        }
+    }
     // Not onRender(): a shadow handed out at Map must reach the driver even
     // if the runtime died or is inside its own work in between.
     if (gCfg.quality && gR && owner() && c == gR->ctx.Get() && !gCbMapped.empty()) {
@@ -2115,6 +2242,15 @@ void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s
 }
 void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub, const D3D11_BOX* box, const void* data, UINT pitch, UINT depth) {
     CpuHook cpu(cpuConst);
+    if (!box && !sub && data && !gVtBuffers.empty() && onRender(c)) {
+        if (const VtBuffer* vb = vtBuffer(r)) {
+            try {
+                gVtScratch.assign(static_cast<const unsigned char*>(data), static_cast<const unsigned char*>(data) + vb->width);
+                vtPatch(gVtScratch.data(), vb->offset, vb->width);
+                data = gVtScratch.data();
+            } catch (...) {}
+        }
+    }
     { CpuOrig o; oUpdateSubresource(c, r, sub, box, data, pitch, depth); }
     if (!box && data && gCfg.quality && onRender(c)) {
         UINT w = 0;
@@ -2285,7 +2421,7 @@ void roleDraw() noexcept {
     }
     // Defend against a stale cache (state swapped by a third party).
     ComPtr<ID3D11PixelShader> bound; gR->ctx->PSGetShader(bound.GetAddressOf(), nullptr, nullptr);
-    if (bound.Get() != ps) { gR->currentPS = bound.Get(); gR->currentRole = roleOf(bound.Get()); return; }
+    if (bound.Get() != ps) { gR->currentPS = bound.Get(); gR->currentRole = roleOf(bound.Get()); gR->currentVt = vtLookup(bound.Get()); return; }
     const bool motion = gR->currentRole == roleMotion;
     if (motion) { if (!gR->motionSeen) captureMotion(); }
     else if (!gR->anchorSeen) { gR->anchorByHash = true; onAnchor(); }
@@ -2628,6 +2764,7 @@ void captureDraw(const char* call, UINT count, UINT instances, UINT start) noexc
 void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     if (!onRender(c)) { oDraw(c, a, b); return; }
     CpuHook cpu(cpuDraw);
+    vtBeforeDraw();
     // Pass 251: fullscreen-like draws (a few vertices), distinct pixel shaders in order.
     if (a <= 6 && gR->currentPS && gR->framePsCount < 24) {
         bool known = false;
@@ -2643,6 +2780,7 @@ void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
     if (!onRender(c)) { oDrawIndexed(c, a, b, v); return; }
     CpuHook cpu(cpuDraw);
+    vtBeforeDraw();
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed", a, 1, b);
@@ -2652,6 +2790,7 @@ void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
     if (!onRender(c)) { oDrawInstanced(c, a, b, d, e); return; }
     CpuHook cpu(cpuDraw);
+    vtBeforeDraw();
     beforeDraw();
     probeBeforeDraw();
     captureDraw("instanced", a, b, d);
@@ -2661,6 +2800,7 @@ void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, U
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
     if (!onRender(c)) { oDrawIndexedInstanced(c, a, b, d, v, e); return; }
     CpuHook cpu(cpuDraw);
+    vtBeforeDraw();
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed_instanced", a, b, d);
@@ -2891,6 +3031,11 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     }
     if (gR->controller.mode() != before) logLine(modeName(gR->controller.mode()));
     else if (gCfg.logInterval && gR->controller.stats().presents % gCfg.logInterval == 0) logLine("tick");
+    if (gCfg.logInterval && gR->controller.stats().presents % (gCfg.logInterval * 20) == 0) { // Pass 255 summary, every ~20 s
+        char line[192]; std::snprintf(line, sizeof(line), "vt_bias bias=%.1f shaders=%u vs_shaders=%u buffers=%zu draws=%llu patches=%llu full=%d\r\n",
+            double(gVtBias.load()), gVtShaders.load(), gVtVsShaders.load(), gVtBuffers.size(), (unsigned long long)gVtDraws, (unsigned long long)gVtPatches, gVtFull ? 1 : 0);
+        logRaw(line);
+    }
     refreshViewports();
 }
 
@@ -3148,6 +3293,7 @@ bool installed() noexcept { return gInstalled.load() && !gDead.load(); }
 void setReflexLevel(int level) noexcept { gReflexLevel = level < 0 ? 0 : level > 2 ? 2 : level; }
 void setCounterMode(int mode) noexcept { gCounterMode = mode < 0 ? 0 : mode > 3 ? 3 : mode; }
 void requestFeatureRecreate() noexcept { gRecreateFeature = true; }
+void setTerrainMipBias(float levels) noexcept { gVtBias = levels < -4.f ? -4.f : levels > 0.f ? 0.f : levels; }
 
 RuntimeStats stats() noexcept {
     RuntimeStats s{};

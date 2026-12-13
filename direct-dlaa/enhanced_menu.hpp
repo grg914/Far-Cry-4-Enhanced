@@ -22,6 +22,7 @@ struct Settings {
     int stream{0};   // ground/road virtual texture budget per frame: 0 game (2 ms), 1 6 ms, 2 12 ms (live)
     int mip0{0};     // 0 game, 1 AlwaysMip0Loading: full-resolution texture files always loaded (textures loaded afterwards)
     int detail{0};   // terrain detail texture distances: 0 game (200 m), 1 x2, 2 x3 (live)
+    int sharp{0};    // Pass 255: ground/road virtual texture mip bias: 0 game, 1 -1 level, 2 -2 levels (live)
 };
 
 // %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini. False: no file or no valid key.
@@ -37,8 +38,8 @@ HRESULT install(const Settings& active) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 8;
-// Row 0..7 of an entry index, false for the game's own entries.
+constexpr int kRows = 9;
+// Row 0..8 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
 Settings withValue(Settings s, int row, int value) noexcept;
@@ -46,6 +47,8 @@ Settings withValue(Settings s, int row, int value) noexcept;
 float streamBudget(int stream) noexcept;
 // Factor applied to the game's terrain detail distances.
 int detailScale(int detail) noexcept;
+// Mip levels added to the game's ground/road virtual texture bias (0: keep the game's).
+float sharpBias(int sharp) noexcept;
 } // namespace detail
 
 } // namespace fc4menu
