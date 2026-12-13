@@ -5,6 +5,7 @@
 #include "enhanced_menu.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include "../native-runtime/final_post.hpp"
+#include "../native-runtime/dx12_present.hpp"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <bcrypt.h>
@@ -118,6 +119,18 @@ std::atomic<bool> gLite{false};                          // Pass 262: mode "Desa
 fc4native::FinalPost* gFinalPost = nullptr;              // Pass 262, created at the first use, never freed
 ComPtr<ID3D11Device> gLiteDevice;                        // Pass 262: device of the light install
 unsigned gFinalLogs = 0;
+// Pass 269: "affichage DX12" and HDR (native-runtime/dx12_present.cpp). The
+// compose pass (tone mapping) inputs and output are copied while HDR runs, so
+// the HDR pass knows the scene's range and where the interface is.
+std::atomic<bool> gDx12{false}, gHdrOn{false};
+std::atomic<float> gHdrPaper{0.f};
+fc4native::Dx12Presenter* gPresenter = nullptr;          // created at the first use, never freed
+bool gHdrCapture = false;                                // render thread: copy the compose pass this frame
+uint64_t gDx12Presents = 0; unsigned gDx12Fails = 0; const char* gDx12Why = nullptr;
+struct HdrCapture {
+    ComPtr<ID3D11Texture2D> tex[3]; ComPtr<ID3D11ShaderResourceView> srv[3]; D3D11_TEXTURE2D_DESC desc[3]{};
+    bool fresh[3]{}, pending{}; unsigned logs{};
+} gHdrCap; // slots: 0 scene (compose t0), 1 bloom (t2), 2 compose output (RT0)
 // Pass 262: depth of field off. The DOF pixel shaders keep cbuffer
 // CPostFxDepthOfFieldParameterProvider with _BlurScale; the same table and
 // buffer patch as the terrain bias carry it, tagged with kVtKindDof (bit 61),
@@ -490,7 +503,7 @@ struct Render {
     ComPtr<ID3D11ComputeShader> postCs; ComPtr<ID3D11Buffer> postCb; bool postFailed{}; unsigned postLogs{};
     UINT sizedW{}, sizedH{};
     UINT prepareFailures{};
-    // Pass 269: engine SubResolution route (gCfg.subres). Per frame: motion and
+    // Pass 271: engine SubResolution route (gCfg.subres). Per frame: motion and
     // depth prepared at the motion pass, the game's last small LDR target, the
     // display-size target it enlarges it into, and whether DLSS replaced it.
     bool subresPrepared{}, subresEnlarged{}, subresRan{}, subresSmallSrgb{}, subresLargeSrgb{};
@@ -1922,7 +1935,7 @@ void endFullPhase(ID3D11DeviceContext* c) noexcept {
         if (!t.depth) scaledCopy(c, t.game.Get(), 0, 0, 0, t.tex.Get(), 0, nullptr, false);
     }
 }
-void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) noexcept; // Pass 269
+void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) noexcept; // Pass 271
 void subresDraw() noexcept;
 void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) {
     CpuHook cpu(cpuBind);
@@ -2371,7 +2384,7 @@ void forgetScene() noexcept {
     gR->lastScene.Reset(); gR->preReaderCount = gR->adoptedCount = gR->missCandidateCount = 0;
     for (auto& rt : gR->anchorRts) rt.Reset();
     gR->anchorRtCount = gR->anchorRtNext = 0;
-    gR->subresSmall.Reset(); gR->subresLarge.Reset(); gR->subresResult.Reset(); gR->subresResultUav.Reset(); // Pass 269
+    gR->subresSmall.Reset(); gR->subresLarge.Reset(); gR->subresResult.Reset(); gR->subresResultUav.Reset(); // Pass 271
     gR->subresSmallViewTex.Reset(); gR->subresSmallView.Reset(); gR->subresLargeViewTex.Reset(); gR->subresLargeView.Reset();
     gR->depthSrv.Reset(); gR->mainDepth.Reset(); gR->mainBound = false;
     gR->width = gR->height = 0;
@@ -2382,7 +2395,7 @@ void forgetScene() noexcept {
     refreshViewports(); // never leave the rest of the frame shifted
 }
 
-void subresPrepare() noexcept; // Pass 269
+void subresPrepare() noexcept; // Pass 271
 // Engine motion pass: capture depth SRV + reprojection constants (GPU copy).
 void captureMotion() noexcept {
     auto* c = gR->ctx.Get();
@@ -2459,7 +2472,7 @@ void onAnchor() noexcept {
         sd.MipLevels != 1 || sd.ArraySize != 1 || sd.SampleDesc.Count != 1 || sd.Usage != D3D11_USAGE_DEFAULT ||
         res.Get() == gR->mainDepth.Get()) return;
     gR->lastScene = res;
-    if (gCfg.subres) return; // Pass 269: DLSS runs on the game's final small picture (subresRun)
+    if (gCfg.subres) return; // Pass 271: DLSS runs on the game's final small picture (subresRun)
     if (FAILED(ensureProgram()) || FAILED(ensureSized()) || !gR->colorCopy) return;
     Inside inside;
     SegScope seg(segDlss); // motion/depth preparation, DLSS, publication
@@ -2501,7 +2514,7 @@ void onAnchor() noexcept {
     gR->published = true; ++gR->st.copies;
 }
 
-// ---------------------------------------------------------------- Pass 269: engine SubResolution route
+// ---------------------------------------------------------------- Pass 271: engine SubResolution route
 // Idea, structure offsets and code pattern from FarCry4-DLSS by s1910238061
 // (MIT, github.com/s1910238061/FarCry4-DLSS, src/low_resolution.cpp and
 // src/scene_finder.cpp); written again here. FC64 keeps a console-only
@@ -3071,6 +3084,8 @@ void restoreConstants() noexcept {
 void roleDraw() noexcept;
 void swapScaledConstants() noexcept;
 void stencilForDraw() noexcept;
+void hdrBeforeCompose() noexcept;
+void hdrAfterCompose() noexcept;
 void beforeDraw() noexcept {
     ++gR->frameDraws;
     if (gCfg.subres) subresDraw();
@@ -3080,6 +3095,7 @@ void beforeDraw() noexcept {
     if (gR->fullPhase) swapPublishedScene();
     else if (gR->fullSizeSlots && gR->targetScaled && gDiag != 1) swapSmallViews();
     else if (gR->targetFull && gR->sceneStarted && gDiag != 3) swapFullViews();
+    if (gHdrCapture && gR->currentRole == roleCompose) hdrBeforeCompose();
 }
 bool inList(ID3D11PixelShader* const* list, UINT n, ID3D11PixelShader* ps) noexcept {
     for (UINT i = 0; i < n; ++i) if (list[i] == ps) return true;
@@ -3390,6 +3406,7 @@ void swapPublishedScene() noexcept {
 }
 void restoreConstants() noexcept;
 void afterDraw() noexcept {
+    if (gHdrCap.pending) hdrAfterCompose();
     if (gR->cbMask[0] | gR->cbMask[1]) restoreConstants();
     if (!gR->swappedMask) return;
     for (UINT i = 0; i < 16; ++i) {
@@ -3793,9 +3810,9 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         }
     }
     gR->lastPresent = now;
-    if (gCfg.subres && gR->subresLarge && !gR->subresRan) subresRun("present"); // Pass 269
+    if (gCfg.subres && gR->subresLarge && !gR->subresRan) subresRun("present"); // Pass 271
     FrameReport report{};
-    // Pass 269: with the engine's SubResolution the frame's structure is the enlarge, not the anchor shader.
+    // Pass 271: with the engine's SubResolution the frame's structure is the enlarge, not the anchor shader.
     report.motionSeen = gR->motionSeen; report.anchorSeen = gCfg.subres ? gR->subresEnlarged : gR->anchorSeen;
     report.published = gR->published; report.backendFailed = gR->backendFailed;
     gR->st.deviceRemoved = gR->device->GetDeviceRemovedReason();
@@ -3877,7 +3894,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = gR->sceneStarted = false;
     gR->publishedScene = nullptr;
     gR->depthSrv.Reset();
-    gR->subresPrepared = gR->subresEnlarged = gR->subresRan = false; gR->subresLargeDraws = 0; // Pass 269
+    gR->subresPrepared = gR->subresEnlarged = gR->subresRan = false; gR->subresLargeDraws = 0; // Pass 271
     gR->subresSmall.Reset(); gR->subresLarge.Reset();
     if (gCfg.subres) subresApply();
     if (gR->decision.wantBackend && gBackend && gR->width && gR->height) {
@@ -3905,7 +3922,8 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (gProbeOpen.load(std::memory_order_relaxed) && gR->controller.mode() == Mode::armed &&
         (++gProbeFrames >= kProbeFrames || gProbeLogged >= 96)) { closeProbe(); logLine("scene_probe_closed"); }
     if (gDiagKeys) bisectKeys();
-    if (gPostFinal.load(std::memory_order_relaxed)) finalPost(chain, gR->device.Get(), gR->ctx.Get());
+    // Pass 269: not with HDR, whose pass finds the interface where the final image differs from the composed scene.
+    if (gPostFinal.load(std::memory_order_relaxed) && !gHdrCapture) finalPost(chain, gR->device.Get(), gR->ctx.Get());
     if (const int counter = gCounterMode.load(std::memory_order_relaxed)) {
         // At the Present boundary, on the game's back buffer, state restored.
         // Counter: 1 FPS only, 2 latency only, 3 FPS + latency (frame time while no latency is measured).
@@ -3925,7 +3943,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
             double(gVtBias.load()), gVtShaders.load(), gVtVsShaders.load(), gVtBuffers.load(), (unsigned long long)gVtDrawsImmediate.load(),
             (unsigned long long)gVtDrawsDeferred.load(), gVtContexts.load(), (unsigned long long)gVtPatches.load(), gVtFull.load() ? 1 : 0);
         logRaw(line);
-        if (gCfg.subres) { // Pass 269
+        if (gCfg.subres) { // Pass 271
             std::snprintf(line, sizeof(line), "subres_summary runs=%llu enlarged=%llu prepared=%llu scene=%ux%u display=%ux%u failed=%d\r\n",
                 (unsigned long long)gR->subresRuns, (unsigned long long)gR->subresEnlargedFrames, (unsigned long long)gR->subresPreparedFrames,
                 gR->width, gR->height, gDisplayW.load(), gDisplayH.load(), gR->subresFailed ? 1 : 0);
@@ -4067,6 +4085,97 @@ void finalPost(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c) n
         logRaw(line);
     }
 }
+// ---- Pass 269: compose copies for the HDR pass (copies only, mid-frame)
+DXGI_FORMAT noSrgb(DXGI_FORMAT f) noexcept {
+    return f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ? DXGI_FORMAT_B8G8R8A8_UNORM : f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? DXGI_FORMAT_R8G8B8A8_UNORM : f;
+}
+bool hdrCopy(int i, ID3D11Resource* src, DXGI_FORMAT view) noexcept {
+    ComPtr<ID3D11Texture2D> t;
+    if (!src || FAILED(src->QueryInterface(IID_PPV_ARGS(t.GetAddressOf())))) return false;
+    D3D11_TEXTURE2D_DESC d{}; realDesc(t.Get(), &d);
+    if (d.SampleDesc.Count != 1 || !d.Width || !d.Height) return false;
+    if (view == DXGI_FORMAT_UNKNOWN) view = d.Format;
+    auto& c = gHdrCap;
+    if (!c.tex[i] || c.desc[i].Width != d.Width || c.desc[i].Height != d.Height || c.desc[i].Format != d.Format) {
+        c.srv[i].Reset(); c.tex[i].Reset(); c.desc[i] = {};
+        D3D11_TEXTURE2D_DESC n{}; n.Width = d.Width; n.Height = d.Height; n.MipLevels = n.ArraySize = n.SampleDesc.Count = 1;
+        n.Format = d.Format; n.Usage = D3D11_USAGE_DEFAULT; n.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SHADER_RESOURCE_VIEW_DESC v{}; v.Format = view; v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; v.Texture2D.MipLevels = 1;
+        const bool ok = SUCCEEDED(gR->device->CreateTexture2D(&n, nullptr, c.tex[i].GetAddressOf())) &&
+            SUCCEEDED(gR->device->CreateShaderResourceView(c.tex[i].Get(), &v, c.srv[i].GetAddressOf()));
+        if (c.logs < 12) {
+            ++c.logs;
+            char line[160]; std::snprintf(line, sizeof(line), "hdr_capture slot=%d size=%ux%u format=%d view=%d mips=%u ok=%d\r\n", i, d.Width, d.Height,
+                int(d.Format), int(view), d.MipLevels, ok ? 1 : 0);
+            logRaw(line);
+        }
+        if (!ok) { c.srv[i].Reset(); c.tex[i].Reset(); return false; }
+        c.desc[i] = d;
+    }
+    oCopySubresourceRegion(gR->ctx.Get(), c.tex[i].Get(), 0, 0, 0, 0, src, 0, nullptr);
+    c.fresh[i] = true;
+    return true;
+}
+void hdrBeforeCompose() noexcept { // after the runtime's view swaps: t0 is what the compose pass reads
+    Inside inside;
+    ID3D11ShaderResourceView* v[3]{}; gR->ctx->PSGetShaderResources(0, 3, v);
+    for (int k = 0; k < 3; k += 2) {
+        if (!v[k]) continue;
+        D3D11_SHADER_RESOURCE_VIEW_DESC vd{}; v[k]->GetDesc(&vd);
+        ComPtr<ID3D11Resource> r; v[k]->GetResource(r.GetAddressOf());
+        hdrCopy(k ? 1 : 0, r.Get(), vd.Format);
+    }
+    for (auto* x : v) if (x) x->Release();
+    gHdrCap.pending = true;
+}
+void hdrAfterCompose() noexcept {
+    gHdrCap.pending = false;
+    Inside inside;
+    ComPtr<ID3D11RenderTargetView> rtv; gR->ctx->OMGetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+    if (!rtv) return;
+    D3D11_RENDER_TARGET_VIEW_DESC rd{}; rtv->GetDesc(&rd);
+    ComPtr<ID3D11Resource> r; rtv->GetResource(r.GetAddressOf());
+    hdrCopy(2, r.Get(), noSrgb(rd.Format)); // encoded values, like the back buffer the HDR pass compares with
+}
+// Our Direct3D 12 chain instead of the game's Present. false: present the game's chain.
+bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c, UINT sync, UINT flags, HRESULT& hr) noexcept {
+    if (!gDx12.load(std::memory_order_relaxed) || (flags & DXGI_PRESENT_TEST) || !chain || !d || !c) return false;
+    if (!gPresenter) gPresenter = new (std::nothrow) fc4native::Dx12Presenter();
+    if (!gPresenter) return false;
+    fc4native::DisplayOptions o{}; o.hdr = gHdrOn.load(std::memory_order_relaxed); o.paperNits = gHdrPaper.load(std::memory_order_relaxed);
+    auto& cap = gHdrCap;
+    fc4native::HdrSources s{};
+    const bool have = cap.fresh[0] && cap.fresh[2];
+    if (have) { s.scene = cap.srv[0].Get(); s.sdr = cap.srv[2].Get(); if (cap.fresh[1]) s.bloom = cap.srv[1].Get(); }
+    cap.fresh[0] = cap.fresh[1] = cap.fresh[2] = false; cap.pending = false;
+    HRESULT r;
+    { Inside inside; r = gPresenter->present(chain, d, c, sync, flags, o, have ? &s : nullptr); }
+    const bool used = r != S_FALSE;
+    gHdrCapture = used && o.hdr && !gLite.load(std::memory_order_relaxed);
+    char line[320];
+    if (!used) {
+        const char* why = gPresenter->reason();
+        if (why && why[0] && why != gDx12Why) { gDx12Why = why; std::snprintf(line, sizeof(line), "dx12_not_used why=%s\r\n", why); logRaw(line); }
+        return false;
+    }
+    if (FAILED(r) && gDx12Fails < 4) { ++gDx12Fails; std::snprintf(line, sizeof(line), "dx12_present_failed hr=0x%08lx\r\n", (unsigned long)r); logRaw(line); }
+    if (gDx12Presents++ % 1200 == 0) {
+        const auto st = gPresenter->stats();
+        std::snprintf(line, sizeof(line), "dx12 frames=%llu size=%ux%u format=%d tearing=%d display_hdr=%d hdr=%d paper=%.0f peak=%.0f max_lum=%.0f hdr_frames=%llu expanded=%llu sources=%d present_ms=%.2f lite=%d\r\n",
+            st.frames, st.width, st.height, st.format, st.tearing ? 1 : 0, st.displayHdr ? 1 : 0, o.hdr ? 1 : 0, double(st.paperNits), double(st.peakNits),
+            double(st.maxLuminance), st.hdrFrames, st.expandedFrames, have ? 1 : 0, st.copyMs, gLite.load() ? 1 : 0);
+        logRaw(line);
+    }
+    hr = r;
+    return true;
+}
+bool litePresentOurs(IDXGISwapChain* chain, UINT sync, UINT flags, HRESULT& hr) noexcept {
+    if (!gDx12.load(std::memory_order_relaxed)) return false;
+    ComPtr<ID3D11Device> d;
+    if (!gLiteDevice || FAILED(chain->GetDevice(IID_PPV_ARGS(d.GetAddressOf()))) || d.Get() != gLiteDevice.Get()) return false;
+    ComPtr<ID3D11DeviceContext> c; d->GetImmediateContext(c.GetAddressOf());
+    return c && presentOurs(chain, d.Get(), c.Get(), sync, flags, hr);
+}
 void litePresent(IDXGISwapChain* chain) noexcept {
     ComPtr<ID3D11Device> d;
     if (!gLiteDevice || FAILED(chain->GetDevice(IID_PPV_ARGS(d.GetAddressOf()))) || d.Get() != gLiteDevice.Get()) return;
@@ -4074,9 +4183,12 @@ void litePresent(IDXGISwapChain* chain) noexcept {
     if (c) finalPost(chain, d.Get(), c.Get());
 }
 HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags) {
+    const bool outer = !tInside;
     if (gLite.load(std::memory_order_relaxed)) {
-        if (!tInside && !(flags & DXGI_PRESENT_TEST)) litePresent(chain);
+        if (outer && !(flags & DXGI_PRESENT_TEST)) litePresent(chain);
         Inside inside;
+        HRESULT ours;
+        if (outer && litePresentOurs(chain, sync, flags, ours)) return ours;
         return oPresent(chain, sync, flags);
     }
     if (!tInside && !gDead.load(std::memory_order_relaxed) && !(flags & DXGI_PRESENT_TEST)) onPresent(chain);
@@ -4086,7 +4198,11 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
     if (lowLatency && !reflex::tried) reflex::start(chain);
     const bool marks = lowLatency && reflex::active;
     if (marks) { reflex::mark(reflex::submitEnd); reflex::mark(reflex::presentStart); }
-    const HRESULT hr = oPresent(chain, sync, flags);
+    // Pass 269: our Direct3D 12 chain (menu "affichage DX12") for the bound device's chain.
+    HRESULT hr;
+    const bool ours = outer && gR && owner() && chain == gR->lastChain && gR->lastChainOurs &&
+        presentOurs(chain, gR->device.Get(), gR->ctx.Get(), sync, flags, hr);
+    if (!ours) hr = oPresent(chain, sync, flags);
     if (marks) {
         reflex::mark(reflex::presentEnd);
         ++reflex::frame;
@@ -4265,6 +4381,9 @@ float displayAspect() noexcept {
     return w && h ? float(w) / float(h) : 0.f;
 }
 void setPostTargetFinal(bool final) noexcept { gPostFinal = final; }
+void setDisplay(bool dx12, bool hdr, float paperNits) noexcept {
+    gDx12 = dx12; gHdrOn = hdr; gHdrPaper = paperNits < 0.f ? 0.f : paperNits > 1000.f ? 1000.f : paperNits;
+}
 void setPostEffects(float sharpen, float vibrance) noexcept {
     gPostSharpen = sharpen < 0.f ? 0.f : sharpen > 1.f ? 1.f : sharpen;
     gPostVibrance = vibrance < 0.f ? 0.f : vibrance > 1.f ? 1.f : vibrance;

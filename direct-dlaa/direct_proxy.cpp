@@ -218,7 +218,7 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
         if (!cfg.diag && !cfg.keepMask) {
             cfg.quality = mode != 0; cfg.scale = mode ? scales[mode] : 2.f / 3.f;
             cfg.controller.phases = phases[mode];
-            // Pass 268: the engine's SubResolution instead of render-scale textures.
+            // Pass 271: the engine's SubResolution instead of render-scale textures.
             if (menu.route == 1 && mode != 0) { cfg.subres = true; cfg.quality = false; proxyNote("proxy_subres scale=%.3f phases=%u", double(cfg.scale), phases[mode]); }
         }
         cfg.reflex = menu.reflex; cfg.fpsOverlay = menu.counter != 0; cfg.counter = menu.counter ? menu.counter : 3;

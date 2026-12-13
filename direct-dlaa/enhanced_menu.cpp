@@ -51,11 +51,11 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1, 5, 5, 3, 1, 1};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1, 5, 5, 3, 1, 1, 1, 5, 1};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
     int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
         &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world, &s.blood, &s.hdTextures,
-        &s.weaponFov, &s.adsSens, &s.adsZoom, &s.water, &s.route};
+        &s.weaponFov, &s.adsSens, &s.adsZoom, &s.water, &s.dx12, &s.hdr, &s.hdrWhite, &s.route};
     *fields[row] = value;
     return s;
 }
@@ -88,6 +88,7 @@ float zoomedFov(float gameDegrees, float zoom) noexcept {
     return 2.f * std::atan(std::tan(gameDegrees * 0.5f * rad) / zoom) / rad;
 }
 int waterScale(int water) noexcept { return water == 1 ? 2 : 1; }
+float hdrPaperNits(int hdrWhite) noexcept { return hdrWhite >= 1 && hdrWhite <= 5 ? 50.f + 50.f * float(hdrWhite) : 0.f; }
 float sharpenAmount(int sharpen) noexcept { return sharpen == 1 ? 0.35f : sharpen == 2 ? 0.7f : 0.f; }
 float vibranceAmount(int vibrance) noexcept { return vibrance == 1 ? 0.15f : vibrance == 2 ? 0.3f : 0.f; }
 float groupFactor(Group g, int value, int field) noexcept {
@@ -211,7 +212,8 @@ int gLaunchMode = 0;          // DLSS mode this launch runs with
 int gLaunchAf = 0;            // anisotropic filtering this launch runs with
 int gLaunchMip0 = 0;          // AlwaysMip0Loading this launch started with
 int gLaunchHd = 0;            // HD textures (patch_hd) this launch started with
-int gLaunchRoute = 0;         // Pass 269: DLSS method this launch runs with
+int gLaunchDx12 = 0;          // Pass 269: Direct3D 12 presentation this launch started with
+int gLaunchRoute = 0;         // Pass 271: DLSS method this launch runs with
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
 
@@ -257,6 +259,8 @@ const wchar_t* const kAdsSens[] = {L"Jeu d'origine", L"x0,5", L"x0,75", L"x1,25"
 const wchar_t* const kAdsZoom[] = {L"Jeu d'origine", L"x1,25", L"x1,5", L"x2"};
 const wchar_t* const kWater[] = {L"Jeu d'origine", L"Haute (x2)"};
 const wchar_t* const kHd[] = {L"Jeu d'origine", L"Activ\u00e9"};
+const wchar_t* const kOnOff[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9"};
+const wchar_t* const kHdrWhite[] = {L"Comme Windows", L"100 nits", L"150 nits", L"200 nits", L"250 nits", L"300 nits"};
 const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
 const wchar_t* const kPostTarget[] = {L"Image du jeu (apr\u00e8s DLSS)", L"Image finale (avec l'interface)"};
@@ -264,8 +268,8 @@ const wchar_t* const kPostTarget[] = {L"Image du jeu (apr\u00e8s DLSS)", L"Image
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
         L"Far Cry Enhanced. DLAA, DLSS Super Resolution ou D\u00e9sactiv\u00e9 (rendu d'origine, sans compteur ni Reflex). Pris en compte au prochain lancement du jeu.", kModes, 6, gShown.mode);
-    // Pass 269: second DLSS method, the engine's own lower resolution (idea from FarCry4-DLSS, MIT).
-    addSelector(kFirstIndex + 26, L"Enhanced : m\u00e9thode DLSS",
+    // Pass 271: second DLSS method, the engine's own lower resolution (idea from FarCry4-DLSS, MIT).
+    addSelector(kFirstIndex + 29, L"Enhanced : m\u00e9thode DLSS",
         L"Far Cry Enhanced. Enhanced : effets du jeu en pleine r\u00e9solution, qualit\u00e9 maximale. Moteur : le jeu dessine lui-m\u00eame en plus petit, effets compris ; plus rapide, interface nette. Sans effet en DLAA. Pris en compte au prochain lancement du jeu.", kRoute, 2, gShown.route);
     addSelector(kFirstIndex + 1, L"Enhanced : preset DLSS",
         L"Far Cry Enhanced. Mod\u00e8le DLSS. Appliqu\u00e9 tout de suite.", kPresets, 4, gShown.preset);
@@ -319,6 +323,13 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Grossissement en vis\u00e9e (organes de vis\u00e9e et lunettes), multipli\u00e9 par rapport au jeu. Appliqu\u00e9 tout de suite.", kAdsZoom, 4, gShown.adsZoom);
     addSelector(kFirstIndex + 25, L"Enhanced : reflets de l'eau",
         L"Far Cry Enhanced. Reflets de l'eau en r\u00e9solution double (qualit\u00e9 de l'eau Ultra). Pris en compte quand le jeu recr\u00e9e ses reflets : changez la qualit\u00e9 de l'eau ou relancez.", kWater, 2, gShown.water);
+    // Pass 269: presentation through Direct3D 12 (idea of the FarCry4-DLSS mod, MIT), HDR on it.
+    addSelector(kFirstIndex + 26, L"Enhanced : affichage DX12",
+        L"Far Cry Enhanced. L'image du jeu est affich\u00e9e par Direct3D 12 (n\u00e9cessaire au HDR et plus tard \u00e0 la g\u00e9n\u00e9ration d'images). Mode fen\u00eatr\u00e9 ou plein \u00e9cran fen\u00eatr\u00e9. Pris en compte au prochain lancement du jeu.", kOnOff, 2, gShown.dx12);
+    addSelector(kFirstIndex + 27, L"Enhanced : HDR",
+        L"Far Cry Enhanced. Sortie HDR : lumi\u00e8res et ciel plus intenses jusqu'au maximum de l'\u00e9cran. Demande l'affichage DX12 et le HDR activ\u00e9 dans Windows. Appliqu\u00e9 tout de suite.", kOnOff, 2, gShown.hdr);
+    addSelector(kFirstIndex + 28, L"Enhanced : luminosit\u00e9 HDR",
+        L"Far Cry Enhanced. Luminosit\u00e9 des blancs et de l'interface en HDR. Comme Windows : r\u00e9glage \u00ab luminosit\u00e9 du contenu SDR \u00bb de Windows. Appliqu\u00e9 tout de suite.", kHdrWhite, 6, gShown.hdrWhite);
 }
 
 // A wrong address must end the menu, never the game.
@@ -427,6 +438,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     if (next.postFinal != gShown.postFinal) fc4direct::setPostTargetFinal(next.postFinal != 0);
     if (next.sharpen != gShown.sharpen || next.vibrance != gShown.vibrance)
         fc4direct::setPostEffects(sharpenAmount(next.sharpen), vibranceAmount(next.vibrance));
+    if (next.hdr != gShown.hdr || next.hdrWhite != gShown.hdrWhite) fc4direct::setDisplay(gLaunchDx12 != 0, next.hdr != 0, hdrPaperNits(next.hdrWhite));
     gShown = next;
     const bool saved = save(next);
     logLine("menu_apply mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d saved=%d", next.mode, next.preset, next.reflex, next.counter,
@@ -437,7 +449,8 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
-    else if (row == 26) logLine("menu_apply_route route=%d launch=%d", next.route, gLaunchRoute);
+    else if (row == 29) logLine("menu_apply_route route=%d launch=%d", next.route, gLaunchRoute);
+    else if (row >= 26) logLine("menu_apply_display dx12=%d launch=%d hdr=%d hdr_white=%d", next.dx12, gLaunchDx12, next.hdr, next.hdrWhite);
     else if (row >= 22) logLine("menu_apply_weapon weapon_fov=%d ads_sens=%d ads_zoom=%d water=%d", next.weaponFov, next.adsSens, next.adsZoom, next.water);
     else if (row == 21) logLine("menu_apply_hd_textures hd=%d launch=%d", next.hdTextures, gLaunchHd);
     else if (row == 20) logLine("menu_apply_blood blood=%d", next.blood);
@@ -445,7 +458,8 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row >= 12) logLine("menu_apply_post sharpen=%d vibrance=%d", next.sharpen, next.vibrance);
     else if (row >= 9) logLine("menu_apply_distances lod=%d vegetation=%d shadows=%d", next.lod, next.vegetation, next.shadows);
     if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
-                  (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.route != gLaunchRoute))) offerRestart();
+                  (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.dx12 != gLaunchDx12) ||
+                  (row == 29 && next.route != gLaunchRoute))) offerRestart();
 }
 
 // Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
@@ -1211,6 +1225,9 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "ads_zoom")) { s.adsZoom = clampInt(v, 0, 3, s.adsZoom); any = true; }
             else if (!std::strcmp(line, "water")) { s.water = clampInt(v, 0, 1, s.water); any = true; }
             else if (!std::strcmp(line, "dlss_route")) { s.route = clampInt(v, 0, 1, s.route); any = true; }
+            else if (!std::strcmp(line, "dx12")) { s.dx12 = clampInt(v, 0, 1, s.dx12); any = true; }
+            else if (!std::strcmp(line, "hdr")) { s.hdr = clampInt(v, 0, 1, s.hdr); any = true; }
+            else if (!std::strcmp(line, "hdr_white")) { s.hdrWhite = clampInt(v, 0, 5, s.hdrWhite); any = true; }
             else if (!std::strcmp(line, "hd_textures")) { s.hdTextures = clampInt(v, 0, 1, s.hdTextures); any = true; }
         }
         line = next;
@@ -1229,10 +1246,10 @@ bool save(const Settings& s) noexcept {
         "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte; fov 0 jeu 1 90 2 100 3 110 4 120 degres; a2c 0 jeu 1 niveau 2; dof 0 jeu 1 sans flou; post_final 0 image du jeu 1 image finale; density / world 0 jeu 1 x1.5 2 x2; blood 0 jeu 1 x1.5 2 x2\r\n"
         "; hd_textures 0 jeu 1 textures et arbres HD de votre zip Improved Graphics (fc4e_mods.ps1 avant le lancement)\r\n"
         "; dlss_route 0 methode Enhanced 1 methode Moteur (basse resolution du moteur)\r\n"
-        "; weapon_fov 0 jeu 1..5 70/80/90/100/110 degres; ads_sens 0 jeu 1..5 x0.5/x0.75/x1.25/x1.5/x2; ads_zoom 0 jeu 1..3 x1.25/x1.5/x2; water 0 jeu 1 reflets x2\r\n"
+        "; weapon_fov 0 jeu 1..5 70/80/90/100/110 degres; ads_sens 0 jeu 1..5 x0.5/x0.75/x1.25/x1.5/x2; ads_zoom 0 jeu 1..3 x1.25/x1.5/x2; water 0 jeu 1 reflets x2; dx12 0/1; hdr 0/1; hdr_white 0 windows 1..5 100..300 nits\r\n"
         "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
-        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\nweapon_fov=%d\r\nads_sens=%d\r\nads_zoom=%d\r\nwater=%d\r\ndlss_route=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures, s.weaponFov, s.adsSens, s.adsZoom, s.water, s.route);
+        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\nweapon_fov=%d\r\nads_sens=%d\r\nads_zoom=%d\r\nwater=%d\r\ndx12=%d\r\nhdr=%d\r\nhdr_white=%d\r\ndlss_route=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures, s.weaponFov, s.adsSens, s.adsZoom, s.water, s.dx12, s.hdr, s.hdrWhite, s.route);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -1280,6 +1297,8 @@ HRESULT install(const Settings& active) noexcept {
     gLaunchMip0 = active.mip0;
     gLaunchHd = active.hdTextures;
     gLaunchRoute = active.route;
+    gLaunchDx12 = active.dx12;
+    fc4direct::setDisplay(active.dx12 != 0, active.hdr != 0, hdrPaperNits(active.hdrWhite));
     fc4direct::setTerrainMipBias(sharpBias(active.sharp));
     fc4direct::setPostEffects(sharpenAmount(active.sharpen), vibranceAmount(active.vibrance));
     fc4direct::setPostTargetFinal(active.postFinal != 0);
@@ -1333,9 +1352,9 @@ HRESULT install(const Settings& active) noexcept {
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d hd_textures=%d weapon_fov=%d ads_sens=%d ads_zoom=%d water=%d", active.mode,
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d hd_textures=%d weapon_fov=%d ads_sens=%d ads_zoom=%d water=%d dx12=%d hdr=%d hdr_white=%d dlss_route=%d", active.mode,
         active.preset, active.reflex, active.counter, active.af, active.stream, active.mip0, active.detail, active.sharp, active.lod, active.vegetation,
-        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world, active.blood, active.hdTextures, active.weaponFov, active.adsSens, active.adsZoom, active.water);
+        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world, active.blood, active.hdTextures, active.weaponFov, active.adsSens, active.adsZoom, active.water, active.dx12, active.hdr, active.hdrWhite, active.route);
     logMods(active);
     return S_OK;
 }
