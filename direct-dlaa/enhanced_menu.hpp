@@ -23,6 +23,9 @@ struct Settings {
     int mip0{0};     // 0 game, 1 AlwaysMip0Loading: full-resolution texture files always loaded (textures loaded afterwards)
     int detail{0};   // terrain detail texture distances: 0 game (200 m), 1 x2, 2 x3 (live)
     int sharp{0};    // Pass 255: ground/road virtual texture mip bias: 0 game, 1 -1 level, 2 -2 levels (live)
+    int lod{0};      // Pass 258: object detail distance: 0 game, 1 high, 2 extended (live)
+    int vegetation{0}; // Pass 258: trees and vegetation detail distance: 0 game, 1 high, 2 ultra (live)
+    int shadows{0};  // Pass 258: sun shadow distance: 0 game, 1 high, 2 extended (live)
 };
 
 // %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini. False: no file or no valid key.
@@ -38,8 +41,8 @@ HRESULT install(const Settings& active) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 9;
-// Row 0..8 of an entry index, false for the game's own entries.
+constexpr int kRows = 12;
+// Row 0..11 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
 Settings withValue(Settings s, int row, int value) noexcept;
@@ -49,6 +52,10 @@ float streamBudget(int stream) noexcept;
 int detailScale(int detail) noexcept;
 // Mip levels added to the game's ground/road virtual texture bias (0: keep the game's).
 float sharpBias(int sharp) noexcept;
+// Pass 258: which group a render config field belongs to, and the factor our
+// value gives the game's own for a row value (1: keep the game's).
+enum class Group { Lod, Vegetation, Shadows };
+float groupFactor(Group g, int value, int field) noexcept;
 } // namespace detail
 
 } // namespace fc4menu
