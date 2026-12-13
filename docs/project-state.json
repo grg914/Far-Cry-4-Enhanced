@@ -537,7 +537,7 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur https://github.com/grg914/Far-Cry-4-Enhanced/tree/chatgpt/enhanced-features. Ne modifie ni main ni les autres branches; aucun merge, rebase ou force-push. Vérifie HEAD/CI exacts. Dernier état E41-NR: correction E39 validée Linux E40 CI49151869140 20/20, 4/5 jobs à l'inspection; tentative CreateFeature D3D12 privée opt-in, non compilée. Voir docs/hybrid-hdr-plan.md et docs/dlssnr-community-core-reference.md. Dernière CI verte E37 49149390073 5/5, 66/66 CTest; nouvelle CI à vérifier. Aucun build SDK privé ni essai jeu de cette branche.\nLis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/external-source-registry.md, docs/owner-acceptance-criteria.md, docs/offline-first-validation.md et docs/private-ngx-validation-gates.md.\nPropriétaire autorise la réutilisation FarCry4-DLSS (MIT, notice conservée). Référence épinglée 41debd3a869329e584679b3b53b0b9827950c0c93ff38e9b7a8922d947712647. Priorité hybride: garder Legacy HDR et backend NGX/Reflex/menu, qualifier SubResolution interne sans double réduction ni double upscale, puis MRT4 natif et jitter matriciel. Native SDR = contrôle comparatif séparé. Ne pas activer le chemin natif avant preuves statiques FC64, durée de vie/rollback, résolution réelle et publication HDR; quarantaine XML v0.55 intacte. Le localisateur offline ne prouve pas le contrat vivant.\nMotionHybrid/Validity/JitterCorrection/ZeroValid OFF par défaut; provenance MRT4 même image déjà implantée, couverture et conventions non prouvées. Comparer -MotionZeroValid vs sentinelle, signe, unité et jitter sans doubler mouvement caméra. Jitter viewport et projection exclusifs. HairWorks/fourrure/terrain seulement après audit ciblé.\nPréserver E20-HDR query guard, quatre fixtures privées, Pass241 profondeur/stencil, Pass242 rollback sidecar, -SansMipBias. NR: E33 transport WARP sans copies inter-API supplémentaires, E41 création D3D12 privée isolée non compilée, recette minimale et refus non concluants; E40 scratch indépendant; E39 contrôleur Pre-SR à taille interne et Post-SR à taille sortie, seam onAnchor documenté; aucune inférence réelle, contrat Direct3D et coexistence encore à qualifier. Ne pas inventer de backend ou menu inerte.\nAvant tout jeu, quatre fixtures privées et reçu exact, qualification groupée en campagne principale puis DLC. Comparer Legacy HDR, Native SDR et Hybrid HDR à réglages identiques; FPS réels, 1% lows, latence, VRAM, qualité et rollback. Preset M pour acceptation 4.5, K comparaison. Aucun SDK/asset propriétaire dans Git; aucune demande d'essai intermédiaire. Commandes Windows autonomes avec bypass session et détection CMake via PATH/vswhere.\nÀ chaque avancée actualise session-handoff, project-state, pre-dlaa-progress, enhanced-parallel, native-hdr-direct-plan, journal technique, ETAT_AVANCEMENT. Garde ce prompt identique dans project-state.json, graphics-enhancement-roadmap.md et ETAT_AVANCEMENT.txt.",
+  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur https://github.com/grg914/Far-Cry-4-Enhanced/tree/chatgpt/enhanced-features. Ne modifie ni main ni les autres branches; aucun merge, rebase ou force-push. Vérifie HEAD/CI exacts. Dernier état E41-NR: correction E39 validée E40 CI49151869140 5/5, Windows 66/66 et Linux 20/20; tentative CreateFeature D3D12 privée opt-in, non compilée. Voir docs/hybrid-hdr-plan.md et docs/dlssnr-community-core-reference.md. Dernière CI verte E40 49151869140 5/5, 66/66 CTest; E41 privé non compilé et exclu de la CI publique. Aucun build SDK privé ni essai jeu de cette branche.\nLis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/external-source-registry.md, docs/owner-acceptance-criteria.md, docs/offline-first-validation.md et docs/private-ngx-validation-gates.md.\nPropriétaire autorise la réutilisation FarCry4-DLSS (MIT, notice conservée). Référence épinglée 41debd3a869329e584679b3b53b0b9827950c0c93ff38e9b7a8922d947712647. Priorité hybride: garder Legacy HDR et backend NGX/Reflex/menu, qualifier SubResolution interne sans double réduction ni double upscale, puis MRT4 natif et jitter matriciel. Native SDR = contrôle comparatif séparé. Ne pas activer le chemin natif avant preuves statiques FC64, durée de vie/rollback, résolution réelle et publication HDR; quarantaine XML v0.55 intacte. Le localisateur offline ne prouve pas le contrat vivant.\nMotionHybrid/Validity/JitterCorrection/ZeroValid OFF par défaut; provenance MRT4 même image déjà implantée, couverture et conventions non prouvées. Comparer -MotionZeroValid vs sentinelle, signe, unité et jitter sans doubler mouvement caméra. Jitter viewport et projection exclusifs. HairWorks/fourrure/terrain seulement après audit ciblé.\nPréserver E20-HDR query guard, quatre fixtures privées, Pass241 profondeur/stencil, Pass242 rollback sidecar, -SansMipBias. NR: E33 transport WARP sans copies inter-API supplémentaires, E41 création D3D12 privée isolée non compilée, recette minimale et refus non concluants; E40 scratch indépendant; E39 contrôleur Pre-SR à taille interne et Post-SR à taille sortie, seam onAnchor documenté; aucune inférence réelle, contrat Direct3D et coexistence encore à qualifier. Ne pas inventer de backend ou menu inerte.\nAvant tout jeu, quatre fixtures privées et reçu exact, qualification groupée en campagne principale puis DLC. Comparer Legacy HDR, Native SDR et Hybrid HDR à réglages identiques; FPS réels, 1% lows, latence, VRAM, qualité et rollback. Preset M pour acceptation 4.5, K comparaison. Aucun SDK/asset propriétaire dans Git; aucune demande d'essai intermédiaire. Commandes Windows autonomes avec bypass session et détection CMake via PATH/vswhere.\nÀ chaque avancée actualise session-handoff, project-state, pre-dlaa-progress, enhanced-parallel, native-hdr-direct-plan, journal technique, ETAT_AVANCEMENT. Garde ce prompt identique dans project-state.json, graphics-enhancement-roadmap.md et ETAT_AVANCEMENT.txt.",
   "last_work": {
     "scope": "Pass241 depth/stencil invalidation policy; Pass242 hash-owned DLAA sidecar rollback; E20-HDR D3D11 query observer guard.",
     "validation": "CI1028 run 48993907425 completed 5/5 on b037269415d70b976c2b833098b14d8667b62759. Windows native CTest 61/61 including native_warp_direct_dlaa; dedicated PowerShell sidecar ownership/rollback test passed; Python gate, full-adapter Windows/Linux and AVM1 compile passed.",
@@ -1132,7 +1132,7 @@
       "existing_motion_gate_reused": true,
       "plan": "docs/hybrid-hdr-plan.md",
       "previous_ci": 49102544594,
-      "next": "Verify final E40 CI; qualify private E41 compile and actual creation/evaluation, guide contract and SR coexistence. No game trial.",
+      "next": "Qualify private E41 compile and actual creation/evaluation, guide contract and SR coexistence. E40 public CI verified 5/5. No game trial.",
       "e37_ci": {
         "commit": "894a76f06d47f56694914abc928f20cefe7039b5",
         "run": 49149390073,
@@ -1173,12 +1173,15 @@
         "private_compiled": false,
         "actual_inference": false,
         "live_wired": false,
-        "ci": "4/5 successful, Windows in_progress at inspection",
+        "ci": "completed 5/5",
         "source_commit": "1e58b4a6e85f3d5c98321521fd56f9ad139b02d6",
         "ci_run": 49151869140,
         "gate_ctest": "20/20",
         "audit_tests": 423,
-        "settings_tests": 50
+        "settings_tests": 50,
+        "windows_job": 151200363763,
+        "windows_ctest": "66/66",
+        "nr_tests": "5/5 passed, no skip"
       },
       "e41": {
         "mode": "--create-nr-d3d12",
@@ -1193,7 +1196,9 @@
         "actual_inference": false,
         "live_wired": false,
         "retirement_timeout_ms": 30000,
-        "source_scope": "community core minimal recipe; NVIDIA local preset definition; no compatibility path"
+        "source_scope": "community core minimal recipe; NVIDIA local preset definition; no compatibility path",
+        "source_commit": "553813d6351f569b345649248be458e303751b30",
+        "public_ci": "not triggered: private target excluded, no public runtime changes"
       }
     }
   },
