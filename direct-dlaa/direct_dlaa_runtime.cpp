@@ -313,6 +313,14 @@ struct Render {
     // full-extent RGBA16 scene texture at t0 (what e93204fe is).
     unsigned noHashFrames{};
     bool structuralLogged{};
+    // Pass 257: a hash-listed anchor or compose draw was seen this frame, even
+    // after an adopted anchor already fired. 1f572a8b (first scene reader
+    // after the motion pass) was adopted in the main menu (structural) and,
+    // once known, fired before the listed anchor in every game frame: the
+    // passes in between ran after DLAA on jittered inputs (owner: leaves and
+    // distant landscape shimmer). Adoption now needs a previous frame with no
+    // hash anchor at all.
+    bool hashDrawnThisFrame{}; unsigned hashResumeLogs{};
     bool jitteredThisFrame{}; // a shifted viewport was submitted during this frame
     ComPtr<ID3D11ShaderResourceView> depthSrv;
     // identity of the main scene depth and extent
@@ -2581,6 +2589,7 @@ bool sceneShaped(ID3D11Resource* res) noexcept {
         d.SampleDesc.Count == 1 && d.Usage == D3D11_USAGE_DEFAULT;
 }
 bool adoptAnchor(ID3D11PixelShader* ps) noexcept {
+    if (!gR->noHashFrames) return false; // Pass 257: the listed anchor came last frame, it will come again
     const bool structural = gR->noHashFrames >= kStructuralAfter;
     if (!gR->motionSeen || gR->anchorSeen || (!gR->lastScene && !structural) || gR->adoptChecks >= 256) return false;
     ++gR->adoptChecks;
@@ -2622,6 +2631,7 @@ void roleDraw() noexcept {
     const bool motion = gR->currentRole == roleMotion;
     if (motion) { if (!gR->motionSeen) captureMotion(); }
     else if (!gR->anchorSeen) { gR->anchorByHash = true; onAnchor(); }
+    if (!motion) gR->hashDrawnThisFrame = true;
     if (!motion && !gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
 }
 // ---- DLSS Quality, before the anchor: small twins (Pass 217).
@@ -3174,7 +3184,16 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (report.published && gR->adoptedThisFrame && gR->adoptedCount < 16 && !inList(gR->adopted, gR->adoptedCount, gR->adoptedThisFrame))
         gR->adopted[gR->adoptedCount++] = gR->adoptedThisFrame;
     gR->lastMissed = before == Mode::armed && !report.published;
-    if (report.motionSeen) gR->noHashFrames = gR->anchorByHash ? 0 : gR->noHashFrames < 100000 ? gR->noHashFrames + 1 : gR->noHashFrames;
+    if (report.motionSeen) {
+        if (gR->hashDrawnThisFrame) {
+            if (gR->noHashFrames >= kStructuralAfter && gR->hashResumeLogs < 8) {
+                ++gR->hashResumeLogs;
+                char line[64]; std::snprintf(line, sizeof(line), "anchor_hash_resumed after=%u\r\n", gR->noHashFrames); logRaw(line);
+            }
+            gR->noHashFrames = 0;
+        } else if (gR->noHashFrames < 100000) ++gR->noHashFrames;
+    }
+    gR->hashDrawnThisFrame = false;
     gR->frameReaderCount = 0; gR->adoptedThisFrame = nullptr; gR->anchorByHash = false; gR->adoptChecks = 0;
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();

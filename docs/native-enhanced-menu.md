@@ -154,6 +154,19 @@ differ (`vt_deferred_context same_methods=`, `vt_deferred_hooks`,
 `vt_context deferred`). Summary: `vt_bias ... draws_immediate= draws_deferred=
 contexts=`.
 
+ad432b6 trials: terrain VT draws are on the immediate context after all (later
+areas: ~170 draws/frame, 3 buffers, bias applied once per frame); road still
+unchanged, road work stopped by the owner. Owner then saw new shimmer on
+leaves and distant landscape with every setting, original profile included.
+Log: the anchor was never the listed one; `anchor_structural` fired in the
+main menu (no listed anchor there), 1f572a8b (first scene reader after the
+motion pass) became a known adopted anchor and then fired before the listed
+anchor/compose in every game frame, so the passes in between ran after DLAA
+on jittered inputs. Pass 257: any listed anchor/compose draw in a frame resets
+`noHashFrames` (even after an adopted anchor fired), and adoption (Pass 252
+and 254) needs a previous frame with no listed anchor at all. Log
+`anchor_hash_resumed after=`.
+
 # Required final UI: native Options > Enhanced
 The user explicitly requires the original game settings screen (both main menu and pause menu), not an F8 overlay, external launcher, config-only controls or a mockup. Original FEU front-end assets and AVM1 callback structure have been recovered in prior sessions; see the evidence sections below. The actual native host receiver and registration ABI remain unverified. Do not repeat the original FEU handoffs or the complete on-disk anchor scan. Do not guess a GFx address, ActionScript class, menu identifier or callable engine setter. Public Dunia modding documentation identifies unpacked gfx assets and unpacking FAT archives, but not a verified FC4 Options injection path. FC4Hook F8 remains separate and is not acceptance of this requirement.
 ## Backend status
