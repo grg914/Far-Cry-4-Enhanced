@@ -206,6 +206,7 @@ int publicNativePreflight(IDXGIAdapter* adapter,const std::string& project,
         "public_native11_preflight_inconclusive_for_NR; no creation or evaluation");
     return evidence?0:15;
 }
+enum class Chain11 { independent,preHDR,postHDR,preLDR,postLDR };
 #if defined(FC4_NR_CAPABILITY_DEFS) || defined(FC4_NR_PUBLIC_EXECUTION)
 // Real general NGX API, not a feature-specific NR creation contract.
 // Independent maps so the SR control cannot seed the NR query.
@@ -324,15 +325,15 @@ void probeCopy(ID3D12GraphicsCommandList* list,ProbeSurface& s,bool toTexture) {
 // FP16 values exactly representable, normalized synthetic RGB, alpha 1.
 // Distinct frames and distinct NaN poison; not a verified HDR encoding.
 #endif
-void probePixel(ProbeImage kind,UINT x,UINT y,unsigned frame,unsigned char* out) {
+void probePixel(ProbeImage kind,UINT x,UINT y,unsigned frame,unsigned char* out,UINT width=nrWidth,bool hdr=false) {
     if(kind==ProbeImage::color||kind==ProbeImage::output) {
-        const std::uint16_t levels[]{0x3000,0x3400,0x3800,0x3a00};
+        const std::uint16_t levels[]{0x3000,0x3400,0x3800,static_cast<std::uint16_t>(hdr?0x4000:0x3a00)};
         std::uint16_t v[4]{levels[((x/48)+(y/48)+frame)%4],
             levels[((x/96)+2*frame)%4],levels[((y/64)+frame)%4],0x3c00};
         if(kind==ProbeImage::output)for(auto& c:v)c=static_cast<std::uint16_t>(0x7e01+frame);
         std::memcpy(out,v,sizeof(v));
     } else if(kind==ProbeImage::depth) {
-        const float z=x<nrWidth/2?0.25f:0.75f;
+        const float z=x<width/2?0.25f:0.75f;
         std::memcpy(out,&z,sizeof(z));
     } else {
         const float mv[2]{0.0f,0.0f};
@@ -355,7 +356,7 @@ bool probeUpload(ID3D12GraphicsCommandList* list,ProbeSurface& s,ProbeImage kind
     return true;
 }
 #endif
-struct ProbeResult { UINT64 invalid{}, poison{}, rgbDifferent{}, modified{}; };
+struct ProbeResult { UINT64 invalid{}, poison{}, rgbDifferent{}, modified{}, rgbNonzero{}; };
 #ifndef FC4_NR_NATIVE11_ONLY
 bool probeRead(ProbeSurface& s,ProbeImage kind,unsigned frame,ProbeResult& counts) {
     void* mapped=nullptr; const D3D12_RANGE read{0,static_cast<SIZE_T>(s.total)};
@@ -377,7 +378,7 @@ bool probeRead(ProbeSurface& s,ProbeImage kind,unsigned frame,ProbeResult& count
     return true;
 }
 #endif
-void probeRegions(NVSDK_NGX_Parameter* p) {
+void probeRegions(NVSDK_NGX_Parameter* p,UINT width=nrWidth,UINT height=nrHeight) {
     // All four independently declared regions are full-size in this fixture.
     // Literal keys observed in pinned community ModelParameters.h.
     for(const char* k:{"DLSSNR.ColorSubrectBaseX","DLSSNR.ColorSubrectBaseY",
@@ -386,16 +387,16 @@ void probeRegions(NVSDK_NGX_Parameter* p) {
         "DLSSNR.MVecSubrectBaseX","DLSSNR.MVecSubrectBaseY"})
         NVSDK_NGX_Parameter_SetUI(p,k,0u);
     for(const char* k:{"DLSSNR.ColorSubrectWidth","DLSSNR.OutputSubrectWidth",
-        "DLSSNR.DepthSubrectWidth","DLSSNR.MVecSubrectWidth"})NVSDK_NGX_Parameter_SetUI(p,k,nrWidth);
+        "DLSSNR.DepthSubrectWidth","DLSSNR.MVecSubrectWidth"})NVSDK_NGX_Parameter_SetUI(p,k,width);
     for(const char* k:{"DLSSNR.ColorSubrectHeight","DLSSNR.OutputSubrectHeight",
-        "DLSSNR.DepthSubrectHeight","DLSSNR.MVecSubrectHeight"})NVSDK_NGX_Parameter_SetUI(p,k,nrHeight);
+        "DLSSNR.DepthSubrectHeight","DLSSNR.MVecSubrectHeight"})NVSDK_NGX_Parameter_SetUI(p,k,height);
 }
 // Native D3D11 discriminator. No D3D12 device, bridge or shared surface
 // created by this route. The executable still links both API families;
 // DLL residency alone cannot prove what the NVIDIA driver uses internally.
 struct ProbeSurface11 {
     ComPtr<ID3D11Texture2D> texture, readback;
-    UINT pixelBytes{};
+    UINT pixelBytes{},width{},height{};
 };
 bool probeSurface11(ID3D11Device* dev,DXGI_FORMAT format,UINT pixelBytes,
     bool output,ProbeSurface11& s,UINT width=nrWidth,UINT height=nrHeight) {
@@ -411,7 +412,7 @@ bool probeSurface11(ID3D11Device* dev,DXGI_FORMAT format,UINT pixelBytes,
     if(FAILED(dev->CreateTexture2D(&d,nullptr,s.texture.GetAddressOf())))return false;
     d.Usage=D3D11_USAGE_STAGING; d.BindFlags=0; d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     if(FAILED(dev->CreateTexture2D(&d,nullptr,s.readback.GetAddressOf())))return false;
-    s.pixelBytes=pixelBytes;
+    s.pixelBytes=pixelBytes;s.width=width;s.height=height;
     return true;
 }
 void retire11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query* event) {
@@ -428,27 +429,50 @@ void retire11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query* eve
     }
 }
 bool probeRead11(ID3D11DeviceContext* c,ProbeSurface11& s,ProbeImage kind,
-    unsigned frame,ProbeResult& counts) {
+    unsigned frame,ProbeResult& counts,bool hdr=false,bool chain=false,
+    const std::vector<unsigned char>* reference=nullptr) {
+    const size_t pitch=size_t(s.width)*s.pixelBytes;
+    if(reference&&reference->size()!=pitch*s.height)return false;
     D3D11_MAPPED_SUBRESOURCE m{};
-    const auto hr=c->Map(s.readback.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
-    if(FAILED(hr))return false;
-    if(!m.pData||m.RowPitch<nrWidth*s.pixelBytes) {
-        c->Unmap(s.readback.Get(),0); return false;
-    }
+    if(FAILED(c->Map(s.readback.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m)))return false;
+    if(!m.pData||m.RowPitch<pitch){c->Unmap(s.readback.Get(),0);return false;}
     const auto* bytes=static_cast<const unsigned char*>(m.pData);
-    for(UINT y=0;y<nrHeight;++y)for(UINT x=0;x<nrWidth;++x) {
+    for(UINT y=0;y<s.height;++y)for(UINT x=0;x<s.width;++x) {
         const auto* actual=bytes+size_t(y)*m.RowPitch+size_t(x)*s.pixelBytes;
         unsigned char expected[8]{};
-        probePixel(kind==ProbeImage::output?ProbeImage::color:kind,x,y,frame,expected);
+        if(reference)std::memcpy(expected,reference->data()+size_t(y)*pitch+size_t(x)*s.pixelBytes,s.pixelBytes);
+        else probePixel(kind==ProbeImage::output?ProbeImage::color:kind,x,y,frame,expected,s.width,hdr);
         if(kind==ProbeImage::output) {
-            std::uint16_t rgba[4]{}; std::memcpy(rgba,actual,sizeof(rgba));
-            bool bad=false,poison=false;
-            for(auto v:rgba){bad|=(v&0x7c00)==0x7c00;poison|=v==0x7e01+frame;}
-            counts.invalid+=bad; counts.poison+=poison;
+            std::uint16_t rgba[4]{};std::memcpy(rgba,actual,sizeof(rgba));
+            bool bad=false,poison=false,lit=false;
+            // Alpha is not qualified for chained SR/NR; check RGB and
+            // preserve the original strict standalone alpha test.
+            for(unsigned k=0;k<(chain?3u:4u);++k) {
+                const auto v=rgba[k];bad|=(v&0x7c00)==0x7c00;poison|=v==0x7e01+frame;
+                if(k<3)lit|=(v&0x7fff)!=0;
+            }
+            counts.invalid+=bad;counts.poison+=poison;counts.rgbNonzero+=lit;
             counts.rgbDifferent+=std::memcmp(actual,expected,6)!=0;
         } else counts.modified+=std::memcmp(actual,expected,s.pixelBytes)!=0;
     }
-    c->Unmap(s.readback.Get(),0); return true;
+    c->Unmap(s.readback.Get(),0);return true;
+}
+bool snapshot11(ID3D11DeviceContext* c,ProbeSurface11& s,std::vector<unsigned char>& bytes) {
+    const size_t pitch=size_t(s.width)*s.pixelBytes;
+    if(bytes.size()!=pitch*s.height)return false;
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if(FAILED(c->Map(s.readback.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m)))return false;
+    if(!m.pData||m.RowPitch<pitch){c->Unmap(s.readback.Get(),0);return false;}
+    for(UINT y=0;y<s.height;++y)
+        std::memcpy(bytes.data()+size_t(y)*pitch,static_cast<const unsigned char*>(m.pData)+size_t(y)*m.RowPitch,pitch);
+    c->Unmap(s.readback.Get(),0);return true;
+}
+constexpr bool preChain(Chain11 m){return m==Chain11::preHDR||m==Chain11::preLDR;}
+constexpr bool postChain(Chain11 m){return m==Chain11::postHDR||m==Chain11::postLDR;}
+constexpr bool ldrChain(Chain11 m){return m==Chain11::preLDR||m==Chain11::postLDR;}
+const char* chainName(Chain11 m){
+    switch(m){case Chain11::preHDR:return "pre_hdr";case Chain11::postHDR:return "post_hdr";
+        case Chain11::preLDR:return "pre_ldr";case Chain11::postLDR:return "post_ldr";default:return "independent";}
 }
 // Same-session coexistence discriminator, not a chained image pipeline.
 // SR and NR each own a feature, parameter map, and four distinct textures.
@@ -465,7 +489,7 @@ bool allocateSr11(ID3D11Device* device,SrControl11& sr) {
         probeSurface11(device,DXGI_FORMAT_R16G16B16A16_FLOAT,8,true,sr.surfaces[3]);
 }
 void makeSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query* event,
-    SrControl11& sr,NVSDK_NGX_Parameter* nrMap,NVSDK_NGX_Handle* nrFeature) {
+    SrControl11& sr,NVSDK_NGX_Parameter* nrMap,NVSDK_NGX_Handle* nrFeature,Chain11 chain) {
     NVSDK_NGX_Parameter* cap=nullptr;
     const auto capResult=NVSDK_NGX_D3D11_GetCapabilityParameters(&cap);
     if(capResult!=NVSDK_NGX_Result_Success||!cap||cap==nrMap)
@@ -487,8 +511,8 @@ void makeSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query* eve
     create.Feature.InWidth=srWidth; create.Feature.InHeight=srHeight;
     create.Feature.InTargetWidth=nrWidth; create.Feature.InTargetHeight=nrHeight;
     create.Feature.InPerfQualityValue=NVSDK_NGX_PerfQuality_Value_MaxQuality;
-    create.InFeatureCreateFlags=NVSDK_NGX_DLSS_Feature_Flags_IsHDR|
-        NVSDK_NGX_DLSS_Feature_Flags_AutoExposure|NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
+    create.InFeatureCreateFlags=NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
+    if(!ldrChain(chain))create.InFeatureCreateFlags|=NVSDK_NGX_DLSS_Feature_Flags_IsHDR|NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
     NVSDK_NGX_Parameter_SetUI(sr.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
         NVSDK_NGX_DLSS_Hint_Render_Preset_M);
     const auto made=NGX_D3D11_CREATE_DLSS_EXT(context,&sr.feature,sr.params,&create);
@@ -499,11 +523,12 @@ void makeSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query* eve
     retire11(device,context,event);
 }
 bool evaluateSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query* event,
-    SrControl11& sr,std::vector<unsigned char>& upload,unsigned frame) {
+    SrControl11& sr,std::vector<unsigned char>& upload,unsigned frame,Chain11 chain,ID3D11Texture2D* chainColor=nullptr) {
     context->ClearState();
-    // Stationary uniform linear-HDR field; no inferred engine exposure/jitter.
-    // Same content each time, a fresh poison pattern in the destination.
+    // Independent mode retains its uniform field/history. Chained modes
+    // use reset frames and a pattern (HDR may exceed 1).
     for(unsigned i=0;i<sr.surfaces.size();++i) {
+        if(i==0&&chainColor)continue;
         const UINT w=i==3?nrWidth:srWidth,h=i==3?nrHeight:srHeight;
         const UINT stride=sr.surfaces[i].pixelBytes,pitch=w*stride;
         unsigned char pixel[8]{};
@@ -514,21 +539,24 @@ bool evaluateSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query*
         } else if(i==1) {
             const float depth=0.5f; std::memcpy(pixel,&depth,4);
         }
-        for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x)
-            std::memcpy(upload.data()+size_t(y)*pitch+size_t(x)*stride,pixel,stride);
+        for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x) {
+            auto* dst=upload.data()+size_t(y)*pitch+size_t(x)*stride;
+            if(i==0&&chain!=Chain11::independent)probePixel(ProbeImage::color,x,y,frame,dst,w,!ldrChain(chain));
+            else std::memcpy(dst,pixel,stride);
+        }
         context->UpdateSubresource(sr.surfaces[i].texture.Get(),0,nullptr,upload.data(),pitch,0);
     }
     NVSDK_NGX_D3D11_DLSS_Eval_Params eval{};
-    eval.Feature.pInColor=sr.surfaces[0].texture.Get();
+    eval.Feature.pInColor=chainColor?chainColor:sr.surfaces[0].texture.Get();
     eval.pInDepth=sr.surfaces[1].texture.Get();
     eval.pInMotionVectors=sr.surfaces[2].texture.Get();
     eval.Feature.pInOutput=sr.surfaces[3].texture.Get();
     eval.InRenderSubrectDimensions.Width=srWidth; eval.InRenderSubrectDimensions.Height=srHeight;
     eval.InMVScaleX=eval.InMVScaleY=1.f;
     eval.InPreExposure=eval.InExposureScale=1.f;
-    eval.InFrameTimeDeltaInMsec=16.6667f; eval.InReset=frame==0?1:0;
+    eval.InFrameTimeDeltaInMsec=16.6667f; eval.InReset=(frame==0||chain!=Chain11::independent)?1:0;
     const auto result=NGX_D3D11_EVALUATE_DLSS_EXT(context,sr.feature,sr.params,&eval);
-    std::printf("coexist_sr_eval frame=%u result=0x%08x\n",frame,static_cast<unsigned>(result));
+    std::printf("coexist_sr_eval frame=%u chain=%s nr_output_consumed=%d result=0x%08x\n",frame,chainName(chain),chainColor?1:0,static_cast<unsigned>(result));
     if(result!=NVSDK_NGX_Result_Success)creationAbort("coexist_sr_evaluation_refused");
     context->ClearState();
     auto& output=sr.surfaces[3];
@@ -570,7 +598,7 @@ void releaseSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query* 
     retire11(device,context,event);
 }
 bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
-    const fs::path& sr,const fs::path& nr,bool evaluate,bool coexist,bool publicTrial) {
+    const fs::path& sr,const fs::path& nr,bool evaluate,bool coexist,bool publicTrial,Chain11 chain) {
     if(!device||!context||context->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
        module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
        module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)return false;
@@ -581,14 +609,19 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
     std::array<ProbeSurface11,4> surfaces{};
     SrControl11 srControl{};
     if(coexist&&(!evaluate||!allocateSr11(device,srControl)))return false;
-    std::vector<unsigned char> upload;
+    const bool chained=chain!=Chain11::independent,pre=preChain(chain),post=postChain(chain);
+    if(chained&&(!publicTrial||!coexist||!evaluate))return false;
+    const UINT width=pre?srWidth:nrWidth,height=pre?srHeight:nrHeight;
+    std::vector<unsigned char> upload,snapshot,after;
     if(evaluate) {
-        if(!probeSurface11(device,DXGI_FORMAT_R16G16B16A16_FLOAT,8,false,surfaces[0])||
-           !probeSurface11(device,DXGI_FORMAT_R32_FLOAT,4,false,surfaces[1])||
-           !probeSurface11(device,DXGI_FORMAT_R32G32_FLOAT,8,false,surfaces[2])||
-           !probeSurface11(device,DXGI_FORMAT_R16G16B16A16_FLOAT,8,true,surfaces[3]))return false;
+        if(!probeSurface11(device,DXGI_FORMAT_R16G16B16A16_FLOAT,8,false,surfaces[0],width,height)||
+           !probeSurface11(device,DXGI_FORMAT_R32_FLOAT,4,false,surfaces[1],width,height)||
+           !probeSurface11(device,DXGI_FORMAT_R32G32_FLOAT,8,false,surfaces[2],width,height)||
+           !probeSurface11(device,DXGI_FORMAT_R16G16B16A16_FLOAT,8,true,surfaces[3],width,height))return false;
         upload.resize(size_t(nrWidth)*nrHeight*8);
+        if(chained){snapshot.resize(size_t(width)*height*8);after.resize(snapshot.size());}
     }
+    std::printf("nr_d3d11_chain mode=%s nr_extent=%ux%u sr_extent=%ux%u->%ux%u\n",chainName(chain),width,height,srWidth,srHeight,nrWidth,nrHeight);
     NVSDK_NGX_Parameter* p=nullptr;
     const auto map=NVSDK_NGX_D3D11_GetCapabilityParameters(&p);
     std::printf("nr_d3d11_create_map result=0x%08x nonnull=%d\n",static_cast<unsigned>(map),p?1:0);
@@ -597,8 +630,8 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
     // Hypothesis, NOT a verified D3D11 NR recipe: same NR dimensions,
     // enable and preset as E41, without D3D12-specific node masks.
     NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Enabled",1u);
-    NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Width",nrWidth);
-    NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Height",nrHeight);
+    NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Width",width);
+    NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Height",height);
 #ifdef FC4_NR_CAPABILITY_DEFS
     if(!publicTrial) NVSDK_NGX_Parameter_SetI(p,NVSDK_NGX_Parameter_DLSSNR_Hint_Render_Preset,
         NVSDK_NGX_DLSSNR_Hint_Render_Preset_B);
@@ -621,20 +654,31 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
             module(L"nvngx_dlssnr.dll",nr)==ModuleState::pinned;
     };
     if(coexist) {
-        makeSr11(device,context,event.Get(),srControl,p,feature);
+        makeSr11(device,context,event.Get(),srControl,p,feature,chain);
         if(!pinnedPair())creationAbort("coexist_modules_changed_after_sr_create");
-        if(!evaluateSr11(device,context,event.Get(),srControl,upload,0)||!pinnedPair())
+        if(!evaluateSr11(device,context,event.Get(),srControl,upload,0,chain)||!pinnedPair())
             creationAbort("coexist_sr_baseline_inconclusive");
     }
     bool evaluationPositive=evaluate;
     for(unsigned frame=0;evaluate&&frame<nrFrames;++frame) {
         // State mutation is permitted only in this private immediate context.
         context->ClearState();
+        if(post) {
+            if(!evaluateSr11(device,context,event.Get(),srControl,upload,frame+1,chain)||!pinnedPair())
+                creationAbort("post_nr_sr_input_inconclusive");
+            // Copy the real same-frame GPU output without touching SR history.
+            context->CopyResource(surfaces[0].texture.Get(),srControl.surfaces[3].texture.Get());
+            context->CopyResource(surfaces[0].readback.Get(),surfaces[0].texture.Get());
+            retire11(device,context,event.Get());
+            if(!snapshot11(context,surfaces[0],snapshot))creationAbort("post_nr_sr_snapshot_failed");
+            std::puts("post_nr_color_from_actual_sr_output");
+        }
         for(unsigned i=0;i<surfaces.size();++i) {
-            const UINT pitch=nrWidth*surfaces[i].pixelBytes;
-            for(UINT y=0;y<nrHeight;++y)for(UINT x=0;x<nrWidth;++x)
+            if(post&&i==0)continue;
+            const UINT pitch=width*surfaces[i].pixelBytes;
+            for(UINT y=0;y<height;++y)for(UINT x=0;x<width;++x)
                 probePixel(static_cast<ProbeImage>(i),x,y,frame,
-                    upload.data()+size_t(y)*pitch+size_t(x)*surfaces[i].pixelBytes);
+                    upload.data()+size_t(y)*pitch+size_t(x)*surfaces[i].pixelBytes,width,chained&&!ldrChain(chain));
             context->UpdateSubresource(surfaces[i].texture.Get(),0,nullptr,upload.data(),pitch,0);
         }
         NVSDK_NGX_Parameter_SetD3d11Resource(p,"DLSSNR.Color",surfaces[0].texture.Get());
@@ -646,7 +690,7 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
         NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Reset",1u);
         NVSDK_NGX_Parameter_SetF(p,"DLSSNR.MVecScaleX",1.0f);
         NVSDK_NGX_Parameter_SetF(p,"DLSSNR.MVecScaleY",1.0f);
-        probeRegions(p);
+        probeRegions(p,width,height);
         if(module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
            module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)
             creationAbort("nr_d3d11_module_changed_before_eval");
@@ -662,21 +706,28 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
         retire11(device,context,event.Get());
         ProbeResult counts{};
         for(unsigned i=0;i<surfaces.size();++i)
-            if(!probeRead11(context,surfaces[i],static_cast<ProbeImage>(i),frame,counts))
+            if(!probeRead11(context,surfaces[i],static_cast<ProbeImage>(i),frame,counts,chained&&!ldrChain(chain),chained,
+                post&&(i==0||i==3)?&snapshot:nullptr))
                 creationAbort("nr_d3d11_readback_failed");
         std::printf("nr_d3d11_eval frame=%u pixels=%llu invalid=%llu poison=%llu rgb_different=%llu modified_inputs=%llu\n",
-            frame,static_cast<unsigned long long>(UINT64(nrWidth)*nrHeight),
+            frame,static_cast<unsigned long long>(UINT64(width)*height),
             static_cast<unsigned long long>(counts.invalid),static_cast<unsigned long long>(counts.poison),
             static_cast<unsigned long long>(counts.rgbDifferent),static_cast<unsigned long long>(counts.modified));
-        if(counts.invalid||counts.poison||counts.modified||!counts.rgbDifferent) {
-            evaluationPositive=false; break;
+        if(counts.invalid||counts.poison||counts.modified||!counts.rgbDifferent||
+           (chained&&counts.rgbNonzero!=UINT64(width)*height)) {
+            evaluationPositive=false;break;
         }
-        if(coexist) {
-            // NR and SR handles stay live; only the independent SR history
-            // advances, with no new reset after the baseline frame.
-            if(!evaluateSr11(device,context,event.Get(),srControl,upload,frame+1)||!pinnedPair()) {
-                evaluationPositive=false; break;
-            }
+        if(pre) {
+            if(!snapshot11(context,surfaces[3],snapshot))creationAbort("pre_nr_output_snapshot_failed");
+            if(!evaluateSr11(device,context,event.Get(),srControl,upload,frame+1,chain,surfaces[3].texture.Get())||!pinnedPair())
+                {evaluationPositive=false;break;}
+            context->CopyResource(surfaces[3].readback.Get(),surfaces[3].texture.Get());
+            retire11(device,context,event.Get());
+            if(!snapshot11(context,surfaces[3],after)||after!=snapshot){evaluationPositive=false;break;}
+            std::puts("pre_nr_output_consumed_by_actual_sr_and_preserved");
+        } else if(coexist&&!post) {
+            if(!evaluateSr11(device,context,event.Get(),srControl,upload,frame+1,chain)||!pinnedPair())
+                {evaluationPositive=false;break;}
         }
     }
     if(coexist)releaseSr11(device,context,event.Get(),srControl);
@@ -692,6 +743,10 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
     if(module(L"nvngx_dlss.dll",sr)==ModuleState::unexpected||
        module(L"nvngx_dlssnr.dll",nr)==ModuleState::unexpected)
         creationAbort("nr_d3d11_module_changed_after_release");
+    if(chained) {
+        std::printf("nr_sr_d3d11_chain=%s synthetic=%s; no game, temporal or model proof\n",chainName(chain),evaluationPositive?"positive":"inconclusive");
+        return evaluationPositive;
+    }
     if(coexist) {
         std::puts(evaluationPositive?"nr_sr_d3d11_same_session_synthetic_coexistence_observed; not chained rendering":
             "nr_sr_d3d11_same_session_inconclusive");
@@ -853,7 +908,7 @@ bool createNr12(ID3D12Device* device,const fs::path& sr,const fs::path& nr,bool 
 #endif
 int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& project,
     const wchar_t* data,NVSDK_NGX_FeatureCommonInfo& common,
-    const fs::path& sr,const fs::path& nr,bool scratch,bool create,bool evaluate,bool coexist,bool publicTrial) {
+    const fs::path& sr,const fs::path& nr,bool scratch,bool create,bool evaluate,bool coexist,bool publicTrial,Chain11 chain) {
     ComPtr<ID3D11Device> d11;
     ComPtr<ID3D11DeviceContext> c11;
     HRESULT hr;
@@ -957,10 +1012,10 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
     bool createPositive=false;
     if(create&&control&&positive&&srState==ModuleState::pinned&&nrState==ModuleState::pinned) {
 #ifdef FC4_NR_NATIVE11_ONLY
-        createPositive=createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist,publicTrial);
+        createPositive=createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist,publicTrial,chain);
 #else
         createPositive=d12?createNr12(device12.Get(),sr,nr,evaluate):
-            createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist,publicTrial);
+            createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist,publicTrial,chain);
 #endif
     }
 #ifdef FC4_NR_NATIVE11_ONLY
@@ -987,7 +1042,12 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
 int run(int argc,wchar_t** argv) {
     const bool scratch=argc==7&&std::wstring_view(argv[6])==L"--generic-scratch";
     const std::wstring_view mode=argc==7?std::wstring_view(argv[6]):std::wstring_view{};
-    const bool publicTrial=mode==L"--evaluate-nr-sr-public-d3d11";
+    Chain11 chain=Chain11::independent;
+    if(mode==L"--chain-pre-hdr-d3d11")chain=Chain11::preHDR;
+    else if(mode==L"--chain-post-hdr-d3d11")chain=Chain11::postHDR;
+    else if(mode==L"--chain-pre-ldr-d3d11")chain=Chain11::preLDR;
+    else if(mode==L"--chain-post-ldr-d3d11")chain=Chain11::postLDR;
+    const bool publicTrial=mode==L"--evaluate-nr-sr-public-d3d11"||chain!=Chain11::independent;
 #ifndef FC4_NR_PUBLIC_EXECUTION
     if(publicTrial){std::puts("public_nr_execution_not_built; explicit experimental opt-in required");return 2;}
 #endif
@@ -999,7 +1059,7 @@ int run(int argc,wchar_t** argv) {
     const bool publicPreflight=mode==L"--native-public-preflight";
     const bool initialized=create||scratch||mode==L"--initialized-capabilities";
     if((argc!=6&&!initialized&&!publicPreflight)||std::wstring_view(argv[1])!=L"--confirm-authorized-nr-use"){
-        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--native-public-preflight|--initialized-capabilities|--generic-scratch|--create-nr-d3d11|--evaluate-nr-d3d11|--coexist-nr-sr-d3d11|--evaluate-nr-sr-public-d3d11|--create-nr-d3d12|--evaluate-nr-d3d12]");
+        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--native-public-preflight|--initialized-capabilities|--generic-scratch|--create-nr-d3d11|--evaluate-nr-d3d11|--coexist-nr-sr-d3d11|--evaluate-nr-sr-public-d3d11|--chain-pre-hdr-d3d11|--chain-post-hdr-d3d11|--chain-pre-ldr-d3d11|--chain-post-ldr-d3d11|--create-nr-d3d12|--evaluate-nr-d3d12]");
         return 2;
     }
 #ifndef FC4_NR_CAPABILITY_DEFS
@@ -1076,7 +1136,7 @@ int run(int argc,wchar_t** argv) {
     if(!nrSupport){std::puts("reserved18_not_admitted_by_discovery");return 6;}
     std::puts("reserved18_discovery_positive_only");
 #if defined(FC4_NR_CAPABILITY_DEFS) || defined(FC4_NR_PUBLIC_EXECUTION)
-    if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr,scratch,create,evaluate,coexist,publicTrial);
+    if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr,scratch,create,evaluate,coexist,publicTrial,chain);
 #endif
     return 0;
 }
