@@ -143,6 +143,29 @@ or a value outside +-8 is left alone. Logs: `vt_shader`, `vt_buffer`,
 `vt_buffer_mixed`, `vt_bias_patch game= new= next=`, `vt_bias` summary every
 ~20 s.
 
+Pass 256 adds the "Mod : ..." rows (owner's third-party mods, next launch):
+0x7E0A Improved Graphics (ini `mods_graphics`), 0x7E0B Blood Size Splatter
+(`mods_blood`), 0x7E0C armes: jeu / FC4E Weapons 014 / Competent Weapons
+(`mods_weapons`; the two weapon mods change 57 of the same files, so one or
+the other). Nothing of these mods is in Git: `private-ngx/fc4e_mods.ps1
+-Import` finds the owner's own downloads (Desktop, Downloads, Documents),
+checks them against `private-ngx/mod-sources.json` and copies the needed files
+to `%LOCALAPPDATA%\FarCry4Enhanced\mods\sources`. `-Apply` (run by
+run_direct_dlaa.ps1 before the game and by the menu's restart helper between
+exit and relaunch) keeps the stock data_win32\patch_hd pair in `mods\stock`,
+then writes stock + each chosen mod's new/changed entries + Blood's
+decal.ndb (file id 0c897afb2f2f549b) as a new pair, reads every payload back
+and only then replaces the game's pair; `-Restore` puts stock back at the end
+of run_direct_dlaa.ps1 (and with -Uninstall). Same FAT2 v9 merge rules as
+native-builder/build.py; on the real files the Competent-only output index is
+byte-identical to the mod's own. The game's archive slot table (FC64 global
+0x2d9e468: 0x10 header, 0x90-byte slots, name +8, archive +0x80, flags +0x88,
+priority +0x8c; patch.dat slot 3, patch_hd slot 4) would allow a runtime
+mount like FC4Hook's, but engine/render XML is read before the proxy could
+mount anything, so the restart-time rebuild was chosen. Logs: `mods_menu
+graphics= blood= weapons= applied=` (proxy), `mods_script ...` (script),
+`menu_restart_helper mods exit=`.
+
 # Required final UI: native Options > Enhanced
 The user explicitly requires the original game settings screen (both main menu and pause menu), not an F8 overlay, external launcher, config-only controls or a mockup. Original FEU front-end assets and AVM1 callback structure have been recovered in prior sessions; see the evidence sections below. The actual native host receiver and registration ABI remain unverified. Do not repeat the original FEU handoffs or the complete on-disk anchor scan. Do not guess a GFx address, ActionScript class, menu identifier or callable engine setter. Public Dunia modding documentation identifies unpacked gfx assets and unpacking FAT archives, but not a verified FC4 Options injection path. FC4Hook F8 remains separate and is not acceptance of this requirement.
 ## Backend status

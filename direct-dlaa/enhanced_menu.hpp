@@ -23,6 +23,11 @@ struct Settings {
     int mip0{0};     // 0 game, 1 AlwaysMip0Loading: full-resolution texture files always loaded (textures loaded afterwards)
     int detail{0};   // terrain detail texture distances: 0 game (200 m), 1 x2, 2 x3 (live)
     int sharp{0};    // Pass 255: ground/road virtual texture mip bias: 0 game, 1 -1 level, 2 -2 levels (live)
+    // Pass 256: owner's third-party mods, merged into data_win32\patch_hd by
+    // private-ngx/fc4e_mods.ps1 before the game starts (next launch).
+    int modGraphics{0};  // 0 off, 1 Improved Graphics 1.1
+    int modBlood{0};     // 0 off, 1 Blood Size Splatter
+    int modWeapons{0};   // 0 game, 1 FC4E Weapons and Attachments 014, 2 Competent Weapons
 };
 
 // %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini. False: no file or no valid key.
@@ -38,8 +43,8 @@ HRESULT install(const Settings& active) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 9;
-// Row 0..8 of an entry index, false for the game's own entries.
+constexpr int kRows = 12;
+// Row 0..11 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
 Settings withValue(Settings s, int row, int value) noexcept;
