@@ -43,6 +43,19 @@ target_include_directories(fc4_private_ngx_probe PRIVATE "${FC4_NGX_SDK_ROOT}/in
 add_custom_command(TARGET fc4_private_ngx_probe POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${FC4_NGX_SDK_ROOT}/${ngx_dll}" "$<TARGET_FILE_DIR:fc4_private_ngx_probe>/nvngx_dlss.dll")
 
+# Optional standalone reserved-feature discovery. Never a runtime or game proxy.
+option(FC4_NGX_NR_DISCOVERY "Build private standalone NR discovery only" OFF)
+if(FC4_NGX_NR_DISCOVERY)
+  add_executable(fc4_private_nr_discovery EXCLUDE_FROM_ALL nr_discovery.cpp)
+  target_compile_features(fc4_private_nr_discovery PRIVATE cxx_std_17)
+  set_property(TARGET fc4_private_nr_discovery PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+  target_compile_options(fc4_private_nr_discovery PRIVATE /analyze /we6011 /we6001)
+  target_compile_definitions(fc4_private_nr_discovery PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_include_directories(fc4_private_nr_discovery PRIVATE "${FC4_NGX_SDK_ROOT}/include")
+  target_link_libraries(fc4_private_nr_discovery PRIVATE d3d11 d3d12 dxgi bcrypt "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+  set_target_properties(fc4_private_nr_discovery PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/nr-discovery")
+endif()
+
 # Source-only private backend, excluded from hosted CI. Common public
 # Streamline headers supply types; no Streamline runtime is loaded.
 option(FC4_NGX_FRAME_BACKEND "Build private NGX frame backend" OFF)

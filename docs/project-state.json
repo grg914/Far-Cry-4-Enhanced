@@ -869,8 +869,8 @@
     "code_checkpoint": "c68ec349c60196ef9dda053bd13fbd24b6513430",
     "mip_bias_toggle": "Integrated on this branch: -SansMipBias sets FC4_DIRECT_DLSS_MIPBIAS=0 only when present; unset otherwise. Sidecar SHA-256 ownership prevents overwriting or deleting pre-existing/modified files.",
     "neural_rendering": {
-      "checkpoint": "E34-NR community driver core reference audit",
-      "status": "e33_warp_passed_community_core_candidate_not_implemented",
+      "checkpoint": "E35-NR standalone general NGX discovery",
+      "status": "e33_transport_warp_passed_private_discovery_source_only",
       "available": false,
       "default_enabled": false,
       "baseline_commit": "d1be8aa3780e0730edd39450f9d8a65cc7dfc890",
@@ -880,7 +880,7 @@
       "runtime_modified": false,
       "main_modified": false,
       "game_verified": false,
-      "next": "Qualify standalone core capability/discovery with existing NGX interfaces and own identity, no caller bypass or unlicensed copy; separate native/interop processes; consider pre-SR after contract qualification. No owner test.",
+      "next": "Verify public CI, audit official Remix NR package licensing/headers and actual standard-core initialization/creation contract; do not infer runtime support from discovery. Private build and isolated paired API evidence required before live integration, grouped owner trial only.",
       "policy": "neural-rendering/nr_policy.hpp",
       "test": "neural-rendering/nr_policy_test.cpp",
       "prior_policy_commit": "69f9d0a4fcd49f8416d75d592db368e77df731d1",
@@ -963,7 +963,7 @@
         "nr_evaluation_api_proven": false
       },
       "interop_feasibility": {
-        "status": "E32 controlled WARP transport passed; E33 producer validation pending; no live hookup",
+        "status": "E33 WARP direct producer/consumer passed; RTX and game unverified",
         "plan": "docs/dlss5-d3d11-d3d12-interop-feasibility.md",
         "native_preferred": true,
         "authorized_sdk_required": true,
@@ -1033,14 +1033,38 @@
         }
       },
       "community_core": {
-        "status": "source evidence; no FC4 implementation",
+        "status": "standalone discovery source implemented; private build and RTX run pending",
         "repo": "wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass",
         "commit": "a8a7a950c9fc1fe553a28bc607149a1178fe1a95",
         "license": "GPL-3.0",
         "reported_feature_id": 18,
         "native_d3d11_proven": false,
         "official_integration": false,
-        "plan": "docs/dlssnr-community-core-reference.md"
+        "plan": "docs/dlssnr-community-core-reference.md",
+        "discovery": {
+          "file": "private-ngx/nr_discovery.cpp",
+          "target": "fc4_private_nr_discovery",
+          "sdk_revision": "9981c6350dc58c0ce21f024fd65e31e851c31689",
+          "feature_enum": "NVSDK_NGX_Feature_Reserved18",
+          "apis": [
+            "D3D11",
+            "D3D12"
+          ],
+          "actual_evaluation": false,
+          "private_compiled": false
+        },
+        "remix_reference": {
+          "repo": "NVIDIAGameWorks/dxvk-remix",
+          "commit": "0a93259830fefeae3985f393ce10731fba05c0eb",
+          "package": "rtx-remix-ngx_sdk_dlnr",
+          "version": 2,
+          "package_reviewed": false
+        },
+        "forum_reference": {
+          "topic": 386937,
+          "d3d12_discovery_positive_reported": true,
+          "scratch_platform_error_reported": true
+        }
       }
     }
   },
