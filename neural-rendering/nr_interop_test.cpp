@@ -64,7 +64,7 @@ D3D11_TEXTURE2D_DESC desc(bool staging=false) {
     return d;
 }
 HRESULT sharedTexture(ID3D12Device* d12, ID3D11Device5* d11,
-    ComPtr<ID3D12Resource>& resource, ComPtr<ID3D11Texture2D>& view) {
+    ComPtr<ID3D12Resource>& resource, ComPtr<ID3D11Texture2D>& view, bool uav=false) {
     D3D12_HEAP_PROPERTIES heap{}; heap.Type=D3D12_HEAP_TYPE_DEFAULT;
     heap.CreationNodeMask=1; heap.VisibleNodeMask=1;
     D3D12_RESOURCE_DESC d{};
@@ -73,6 +73,7 @@ HRESULT sharedTexture(ID3D12Device* d12, ID3D11Device5* d11,
     d.Format=DXGI_FORMAT_R16G16B16A16_FLOAT; d.SampleDesc.Count=1;
     d.Layout=D3D12_TEXTURE_LAYOUT_UNKNOWN;
     d.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET|D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
+    if(uav) d.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     HRESULT hr=d12->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_SHARED,&d,
         D3D12_RESOURCE_STATE_COMMON,nullptr,IID_PPV_ARGS(resource.GetAddressOf()));
     if (FAILED(hr)) return hr;
@@ -83,7 +84,8 @@ HRESULT sharedTexture(ID3D12Device* d12, ID3D11Device5* d11,
     if (FAILED(hr)) return hr;
     D3D11_TEXTURE2D_DESC actual{}; view->GetDesc(&actual);
     if (actual.Width!=width || actual.Height!=height || actual.Format!=d.Format ||
-        actual.MipLevels!=1 || actual.ArraySize!=1 || actual.SampleDesc.Count!=1)
+        actual.MipLevels!=1 || actual.ArraySize!=1 || actual.SampleDesc.Count!=1 ||
+        (uav && !(actual.BindFlags & D3D11_BIND_UNORDERED_ACCESS)))
         return E_FAIL;
     return S_OK;
 }
@@ -125,14 +127,18 @@ bool pixels(ID3D11DeviceContext* c,ID3D11Texture2D* staging,const Pixels& p) {
 }
 }
 int main(int argc,char** argv) {
-    const bool hardware=argc>=2 && std::strcmp(argv[1],"--hardware")==0;
-    if(argc!=1 && !hardware) return 2;
-    if(hardware) { width=1920; height=1080; }
-    if(argc==3 && hardware) {
-        if(std::strcmp(argv[2],"1440p")==0) { width=2560; height=1440; }
-        else if(std::strcmp(argv[2],"4k")==0) { width=3840; height=2160; }
-        else return 2;
-    } else if(argc>2) return 2;
+    bool hardware=false, producer=false;
+    int arg=1;
+    if(arg<argc && std::strcmp(argv[arg],"--hardware")==0) {
+        hardware=true; ++arg; width=1920; height=1080;
+        if(arg<argc && std::strcmp(argv[arg],"1440p")==0) {
+            width=2560; height=1440; ++arg;
+        } else if(arg<argc && std::strcmp(argv[arg],"4k")==0) {
+            width=3840; height=2160; ++arg;
+        }
+    }
+    if(arg<argc && std::strcmp(argv[arg],"--producer")==0) { producer=true; ++arg; }
+    if(arg!=argc) return 2;
     const UINT warmup=hardware?8:4, frames=hardware?120:16;
     ComPtr<ID3D11Device> d11; ComPtr<ID3D11DeviceContext> c;
     HRESULT hr=D3D11CreateDevice(nullptr,hardware?D3D_DRIVER_TYPE_HARDWARE:D3D_DRIVER_TYPE_WARP,
@@ -151,7 +157,7 @@ int main(int argc,char** argv) {
     if(!sameLuid(ad.AdapterLuid,d12->GetAdapterLuid())) return 1;
     ComPtr<ID3D12Resource> in12,out12;
     ComPtr<ID3D11Texture2D> in11,out11;
-    if(FAILED(hr=sharedTexture(d12.Get(),d5.Get(),in12,in11)) ||
+    if(FAILED(hr=sharedTexture(d12.Get(),d5.Get(),in12,in11,producer)) ||
        FAILED(hr=sharedTexture(d12.Get(),d5.Get(),out12,out11)))
         return refused("FP16 shared texture",hr,hardware);
     if(sameObject(in11.Get(),out11.Get()) || in12.Get()==out12.Get()) return 1;
@@ -211,8 +217,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
     ComPtr<ID3D11ComputeShader> consumer;
     if(FAILED(d11->CreateComputeShader(binary->GetBufferPointer(),binary->GetBufferSize(),
         nullptr,consumer.GetAddressOf()))) return 1;
-    auto consume=[&](ID3D11ShaderResourceView* source) {
-        ID3D11UnorderedAccessView* dest=candidateView.Get();
+    auto dispatch=[&](ID3D11ShaderResourceView* source, ID3D11UnorderedAccessView* dest) {
         c->CSSetShader(consumer.Get(),nullptr,0);
         c->CSSetShaderResources(0,1,&source);
         c->CSSetUnorderedAccessViews(0,1,&dest,nullptr);
@@ -223,6 +228,24 @@ void main(uint3 tid : SV_DispatchThreadID) {
         c->CSSetUnorderedAccessViews(0,1,&dest,nullptr);
         c->CSSetShader(nullptr,nullptr,0);
     };
+    auto consume=[&](ID3D11ShaderResourceView* source) {
+        dispatch(source,candidateView.Get());
+    };
+    // Separate opt-in experiment: identical producer and consumer shaders.
+    // The only difference is whether the producer writes a private UAV then
+    // copies it, or writes the shareable UAV directly. Both variants use
+    // the SAME shared allocation/flags and the direct shared SRV consumer.
+    ComPtr<ID3D11Texture2D> privateProducer;
+    ComPtr<ID3D11UnorderedAccessView> privateProducerView, sharedProducerView;
+    if(producer) {
+        if(FAILED(d11->CreateTexture2D(&td,nullptr,privateProducer.GetAddressOf())) ||
+           FAILED(d11->CreateUnorderedAccessView(privateProducer.Get(),nullptr,privateProducerView.GetAddressOf())))
+            return 1;
+        if(FAILED(hr=d11->CreateUnorderedAccessView(in11.Get(),nullptr,sharedProducerView.GetAddressOf())))
+            return refused("shared FP16 UAV",hr,hardware);
+        if(sameObject(reference.Get(),in11.Get()) || sameObject(privateProducer.Get(),in11.Get()))
+            return 1;
+    }
     InteropTimeline timeline;
     // Native controlled baseline: same private textures, no cross-API work.
     // Reuse the D3D11 fence only for this isolated baseline (separate from interop).
@@ -256,6 +279,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
         c->UpdateSubresource(reference.Get(),0,nullptr,p.data(),width*8,0);
         c->UpdateSubresource(candidate.Get(),0,nullptr,poison.data(),width*8,0);
         c->UpdateSubresource(returnCopy.Get(),0,nullptr,poison.data(),width*8,0);
+        if(producer) c->UpdateSubresource(privateProducer.Get(),0,nullptr,poison.data(),width*8,0);
         retireNative();
     };
     auto verify=[&]() {
@@ -294,7 +318,13 @@ void main(uint3 tid : SV_DispatchThreadID) {
         // implicitly promotes them for the copy; they decay after execution.
         list->CopyResource(out12.Get(),in12.Get());
         if(FAILED(list->Close())) failSubmitted("command recording close");
-        c->CopyResource(in11.Get(),reference.Get());
+        if(producer) {
+            if(direct) dispatch(referenceView.Get(),sharedProducerView.Get());
+            else {
+                dispatch(referenceView.Get(),privateProducerView.Get());
+                c->CopyResource(in11.Get(),privateProducer.Get());
+            }
+        } else c->CopyResource(in11.Get(),reference.Get());
         if(FAILED(c4->Signal(from11.Get(),v.input))) failSubmitted("input signal");
         c->Flush();
         if(FAILED(q->Wait(to12.Get(),v.input))) failSubmitted("D3D12 wait");
@@ -302,7 +332,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
         q->ExecuteCommandLists(1,lists);
         if(FAILED(q->Signal(to11.Get(),v.result))) failSubmitted("result signal");
         if(FAILED(c4->Wait(from12.Get(),v.result))) failSubmitted("D3D11 wait");
-        if(direct) consume(sharedView.Get());
+        if(direct || producer) consume(sharedView.Get());
         else {
             c->CopyResource(returnCopy.Get(),out11.Get());
             consume(copiedView.Get());
@@ -320,6 +350,11 @@ void main(uint3 tid : SV_DispatchThreadID) {
     // Alternate order to reduce systematic warm/cache bias. No claim that
     // the host wall delta is GPU timestamp or game end-to-end latency.
     for(UINT i=1;i<=warmup+frames;++i) {
+        if(producer) {
+            if(i%2) { runInterop(i,false); runInterop(i,true); }
+            else { runInterop(i,true); runInterop(i,false); }
+            continue;
+        }
         // Rotate all six orderings, rather than always giving one variant
         // the same cache position.
         switch(i%6) {
@@ -336,8 +371,13 @@ void main(uint3 tid : SV_DispatchThreadID) {
         (unsigned long)ad.AdapterLuid.HighPart,(unsigned long)ad.AdapterLuid.LowPart,
         width,height,warmup,frames);
     std::puts("Synthetic copy transport only; excludes upload/readback validation; includes recording, submit, flush and fixture CPU fence retirement. NOT GPU-only or game latency.");
-    nativeSamples.print("Native D3D11: consumer only (lower bound, not NR)");
-    interopSamples.print("D3D11/D3D12: three texture copies + consumer + shared fences");
-    directSamples.print("D3D11/D3D12: two texture copies + direct shared consumer + shared fences");
+    if(producer) {
+        interopSamples.print("Producer A: private UAV + input copy + surrogate copy + direct shared consumer");
+        directSamples.print("Producer B: shared UAV + surrogate copy + direct shared consumer");
+    } else {
+        nativeSamples.print("Native D3D11: consumer only (lower bound, not NR)");
+        interopSamples.print("D3D11/D3D12: three texture copies + consumer + shared fences");
+        directSamples.print("D3D11/D3D12: two texture copies + direct shared consumer + shared fences");
+    }
     return 0;
 }
