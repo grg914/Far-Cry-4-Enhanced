@@ -2,6 +2,7 @@
 #include "enhanced_menu.hpp"
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace {
 int failures = 0;
@@ -127,6 +128,24 @@ int main() {
     check(detailScale(0) == 1 && detailScale(1) == 2 && detailScale(2) == 3, "detail scale");
     check(streamBudget(0) == 0.f && streamBudget(1) == 0.006f && streamBudget(2) == 0.012f, "stream budget");
     s = withValue(s, 1, -1); check(s.preset == 3, "negative");
+    // Every row independently round-trips, so schema order swaps are caught.
+    for (int i = 0; i < kRows; ++i) {
+        fc4menu::Settings base{};
+        const auto changed = withValue(base, i, i == 3 ? 0 : 1);
+        char text[4096]{};
+        const auto n = formatSettings(changed, text, sizeof(text));
+        fc4menu::Settings loaded{};
+        check(n && parseSettings(text, n, loaded) == kRows && sameSettings(changed, loaded), "all 36 settings round trip");
+        check(!formatSettings(changed, text, 3), "short buffer rejected");
+    }
+    {
+        fc4menu::Settings loaded{};
+        const char sample[] = "\xef\xbb\xbf; old file\r\n\r\n dlss_route = 1 \r\nweapon_fov=5\ncontrast=999999999999\nreflex=2junk\n";
+        check(parseSettings(sample, sizeof(sample)-1, loaded) == 2 &&
+            loaded.route == 1 && loaded.weaponFov == 5 && loaded.contrast == 0 && loaded.reflex == 0, "BOM whitespace malformed values");
+        const char embedded[] = {'f','o','v','=','4',0,'x'};
+        check(parseSettings(embedded, sizeof(embedded), loaded) == 0 && loaded.fov == 0, "embedded NUL refused");
+    }
     std::printf(failures ? "enhanced_menu_test failed\n" : "enhanced_menu_test passed\n");
     return failures ? 1 : 0;
 }

@@ -40,6 +40,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <shlobj.h>
+#include <mutex>
 
 namespace fc4menu {
 namespace detail {
@@ -50,15 +52,112 @@ bool ourRow(uint32_t index, int* row) noexcept {
     return true;
 }
 
+namespace {
+struct SettingField { const char* key; int Settings::* member; int maximum; };
+constexpr SettingField kFields[] = {
+    {"dlss_mode", &Settings::mode, 5},
+    {"dlss_preset", &Settings::preset, 3},
+    {"reflex", &Settings::reflex, 2},
+    {"counter", &Settings::counter, 3},
+    {"af16", &Settings::af, 1},
+    {"stream", &Settings::stream, 2},
+    {"mip0", &Settings::mip0, 1},
+    {"detail", &Settings::detail, 2},
+    {"sharp", &Settings::sharp, 2},
+    {"lod", &Settings::lod, 2},
+    {"vegetation", &Settings::vegetation, 2},
+    {"shadows", &Settings::shadows, 2},
+    {"sharpen", &Settings::sharpen, 2},
+    {"vibrance", &Settings::vibrance, 2},
+    {"fov", &Settings::fov, 4},
+    {"a2c", &Settings::a2c, 1},
+    {"dof", &Settings::dof, 1},
+    {"post_final", &Settings::postFinal, 1},
+    {"density", &Settings::density, 2},
+    {"world", &Settings::world, 2},
+    {"blood", &Settings::blood, 2},
+    {"hd_textures", &Settings::hdTextures, 1},
+    {"weapon_fov", &Settings::weaponFov, 5},
+    {"ads_sens", &Settings::adsSens, 5},
+    {"ads_zoom", &Settings::adsZoom, 3},
+    {"water", &Settings::water, 1},
+    {"dx12", &Settings::dx12, 1},
+    {"hdr", &Settings::hdr, 1},
+    {"hdr_white", &Settings::hdrWhite, 5},
+    {"dlss_route", &Settings::route, 1},
+    {"contrast", &Settings::contrast, 3},
+    {"saturation", &Settings::saturation, 3},
+    {"exposure", &Settings::exposure, 4},
+    {"vignette", &Settings::vignette, 1},
+    {"lighting", &Settings::lighting, 1},
+    {"water_color", &Settings::waterColor, 1}
+};
+static_assert(sizeof(kFields)/sizeof(kFields[0]) == kRows, "every menu row must persist");
+}
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1, 5, 5, 3, 1, 1, 1, 5, 1, 3, 3, 4, 1, 1, 1};
-    if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
-    int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
-        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world, &s.blood, &s.hdTextures,
-        &s.weaponFov, &s.adsSens, &s.adsZoom, &s.water, &s.dx12, &s.hdr, &s.hdrWhite, &s.route,
-        &s.contrast, &s.saturation, &s.exposure, &s.vignette, &s.lighting, &s.waterColor};
-    *fields[row] = value;
+    if (row >= 0 && row < kRows && value >= 0 && value <= kFields[row].maximum)
+        s.*(kFields[row].member) = value;
     return s;
+}
+bool sameSettings(const Settings& a, const Settings& b) noexcept {
+    for (const auto& f : kFields) if (a.*(f.member) != b.*(f.member)) return false;
+    return true;
+}
+// Bounded ASCII keys/decimal values; accept BOM, CRLF/LF, whitespace,
+// and old partial files. Invalid values never override launcher defaults.
+unsigned parseSettings(const char* data, size_t length, Settings& out) noexcept {
+    if (!data || !length || length > 16384 || std::memchr(data, 0, length)) return 0;
+    Settings next = out;
+    unsigned recognized = 0;
+    uint64_t seen = 0;
+    size_t pos = length >= 3 && static_cast<unsigned char>(data[0]) == 0xef &&
+        static_cast<unsigned char>(data[1]) == 0xbb && static_cast<unsigned char>(data[2]) == 0xbf ? 3 : 0;
+    const auto space = [](char c) { return c == ' ' || c == '\t'; };
+    while (pos < length) {
+        size_t a = pos;
+        while (pos < length && data[pos] != '\r' && data[pos] != '\n') ++pos;
+        size_t b = pos;
+        while (pos < length && (data[pos] == '\r' || data[pos] == '\n')) ++pos;
+        while (a < b && space(data[a])) ++a;
+        while (b > a && space(data[b-1])) --b;
+        if (a == b || data[a] == ';' || data[a] == '#' || data[a] == '[') continue;
+        size_t eq = a;
+        while (eq < b && data[eq] != '=') ++eq;
+        if (eq == b) continue;
+        size_t keyEnd = eq;
+        while (keyEnd > a && space(data[keyEnd-1])) --keyEnd;
+        size_t v = eq + 1;
+        while (v < b && space(data[v])) ++v;
+        for (unsigned i = 0; i < kRows; ++i) {
+            const auto& f = kFields[i];
+            if (keyEnd-a != std::strlen(f.key) || std::memcmp(data+a, f.key, keyEnd-a)) continue;
+            int value = 0; bool valid = v < b;
+            for (size_t j = v; valid && j < b; ++j) {
+                if (data[j] < '0' || data[j] > '9') { valid = false; break; }
+                value = value * 10 + (data[j]-'0');
+                if (value > f.maximum) valid = false;
+            }
+            if (valid) {
+                next.*(f.member) = value;
+                if (!(seen & (uint64_t(1) << i))) { seen |= uint64_t(1) << i; ++recognized; }
+            }
+            break;
+        }
+    }
+    out = next;
+    return recognized;
+}
+size_t formatSettings(const Settings& s, char* text, size_t capacity) noexcept {
+    if (!text || !capacity) return 0;
+    size_t used = 0;
+    for (const auto& f : kFields) {
+        const int value = s.*(f.member);
+        if (value < 0 || value > f.maximum) return 0;
+        const int n = std::snprintf(text+used, capacity-used, "%s=%d\r\n", f.key, value);
+        if (n <= 0 || size_t(n) >= capacity-used) return 0;
+        used += size_t(n);
+    }
+    return used;
 }
 
 float streamBudget(int stream) noexcept { return stream == 1 ? 0.006f : stream == 2 ? 0.012f : 0.f; }
@@ -125,22 +224,21 @@ using namespace detail;
 // is also taken from USERPROFILE or from the log path (inside FarCry4Enhanced).
 void logLine(const char* fmt, ...) noexcept;
 bool workFolder(wchar_t* path, size_t cap, const char** from) noexcept {
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", path, DWORD(cap));
-    if (n && n + 48 < cap && path[1] == L':') { wcscat_s(path, cap, L"\\FarCry4Enhanced"); *from = "localappdata"; return true; }
-    n = GetEnvironmentVariableW(L"USERPROFILE", path, DWORD(cap));
-    if (n && n + 64 < cap && path[1] == L':') { wcscat_s(path, cap, L"\\AppData\\Local\\FarCry4Enhanced"); *from = "userprofile"; return true; }
-    n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", path, DWORD(cap));
-    if (n && n < cap && path[1] == L':') {
-        static const wchar_t kName[] = L"\\FarCry4Enhanced\\";
-        for (wchar_t* at = path; *at; ++at)
-            if (!_wcsnicmp(at, kName, 17)) { at[16] = 0; *from = "log"; return true; }
-    }
-    return false;
+    // Use the Windows known folder, including redirected profiles. Ubisoft
+    // can relaunch without the environment inherited from the launcher.
+    wchar_t local[MAX_PATH]{};
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, local))) return false;
+    const size_t n = std::wcslen(local);
+    if (n < 3 || n + 48 >= cap || local[1] != L':') return false;
+    wcscpy_s(path, cap, local);
+    wcscat_s(path, cap, L"\\FarCry4Enhanced");
+    *from = "knownfolder";
+    return true;
 }
 bool settingsPath(wchar_t* path, size_t cap) noexcept {
     const char* from = "none";
     if (!workFolder(path, cap, &from) || std::wcslen(path) + 24 >= cap) return false;
-    CreateDirectoryW(path, nullptr);  // usually exists (work folder)
+    if (!CreateDirectoryW(path, nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
     wcscat_s(path, cap, L"\\fc4-enhanced-menu.ini");
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true)) {
@@ -216,6 +314,7 @@ AssignFn gAssign{}; CopyFn gCopy{}; InsertFn gInsert{}; FreeFn gFree{}; AddRowFn
 BuildFn oBuild{}; ApplyFn oApply{};
 void* gTable[kVtableSlots]{};  // the pages' new vtable (never freed)
 Settings gShown{};            // values shown in the rows and saved
+bool gSettingsDirty{};        // UI thread: failed save must be retried
 int gLaunchMode = 0;          // DLSS mode this launch runs with
 int gLaunchAf = 0;            // anisotropic filtering this launch runs with
 int gLaunchMip0 = 0;          // AlwaysMip0Loading this launch started with
@@ -455,7 +554,10 @@ void offerRestart() noexcept {
 
 void applyOurs(int row, uint32_t value) noexcept {
     const Settings next = withValue(gShown, row, int(value));
-    if (std::memcmp(&next, &gShown, sizeof(next)) == 0) return;
+    if (sameSettings(next, gShown)) {
+        if (gSettingsDirty) gSettingsDirty = !save(gShown);
+        return;
+    }
     if (next.reflex != gShown.reflex) fc4direct::setReflexLevel(next.reflex);
     if (next.counter != gShown.counter) fc4direct::setCounterMode(next.counter);
     if (next.preset != gShown.preset) { applyPresetEnvironment(next.preset); fc4direct::requestFeatureRecreate(); }
@@ -470,6 +572,8 @@ void applyOurs(int row, uint32_t value) noexcept {
     if (next.vignette != gShown.vignette) fc4direct::setVignetteOff(next.vignette != 0);
     gShown = next;
     const bool saved = save(next);
+    gSettingsDirty = !saved;
+    if (!saved) logLine("menu_settings_pending retry_on_apply");
     logLine("menu_apply mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d saved=%d", next.mode, next.preset, next.reflex, next.counter,
         next.af, next.stream, next.mip0, saved ? 1 : 0);
     if (row == 7) logLine("menu_apply_detail detail=%d", next.detail);
@@ -1201,11 +1305,6 @@ DWORD WINAPI scanThread(void*) {
     }
 }
 
-int clampInt(const char* text, int lo, int hi, int fallback) noexcept {
-    if (!text || *text < '0' || *text > '9') return fallback;
-    const int v = std::atoi(text);
-    return v < lo || v > hi ? fallback : v;
-}
 
 } // namespace
 
@@ -1218,86 +1317,41 @@ bool workFolderPath(wchar_t* path, size_t cap) noexcept {
 
 bool loadSaved(Settings& s) noexcept {
     wchar_t path[MAX_PATH]{};
-    if (!settingsPath(path, MAX_PATH)) return false;
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char text[4096]{}; DWORD got = 0; // Pass 272: the file is past 1.5 KB
-    const BOOL ok = ReadFile(f, text, sizeof(text) - 1, &got, nullptr);
+    if (!settingsPath(path, MAX_PATH)) { logLine("menu_load_failed no_folder"); return false; }
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) { logLine("menu_load_failed open err=%lu", GetLastError()); return false; }
+    char text[16384]; DWORD got = 0;
+    LARGE_INTEGER size{};
+    const BOOL ok = GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart <= sizeof(text) &&
+        ReadFile(f, text, DWORD(size.QuadPart), &got, nullptr) && got == DWORD(size.QuadPart);
     CloseHandle(f);
-    if (!ok || !got) return false;
-    bool any = false;
-    for (char* line = text; line && *line;) {
-        char* next = std::strpbrk(line, "\r\n");
-        if (next) { *next++ = 0; while (*next == '\r' || *next == '\n') ++next; }
-        if (char* eq = std::strchr(line, '=')) {
-            *eq = 0; const char* v = eq + 1;
-            if (!std::strcmp(line, "dlss_mode")) { s.mode = clampInt(v, 0, 5, s.mode); any = true; }
-            else if (!std::strcmp(line, "dlss_preset")) { s.preset = clampInt(v, 0, 3, s.preset); any = true; }
-            else if (!std::strcmp(line, "reflex")) { s.reflex = clampInt(v, 0, 2, s.reflex); any = true; }
-            else if (!std::strcmp(line, "counter")) { s.counter = clampInt(v, 0, 3, s.counter); any = true; }
-            else if (!std::strcmp(line, "af16")) { s.af = clampInt(v, 0, 1, s.af); any = true; }
-            else if (!std::strcmp(line, "stream")) { s.stream = clampInt(v, 0, 2, s.stream); any = true; }
-            else if (!std::strcmp(line, "mip0")) { s.mip0 = clampInt(v, 0, 1, s.mip0); any = true; }
-            else if (!std::strcmp(line, "detail")) { s.detail = clampInt(v, 0, 2, s.detail); any = true; }
-            else if (!std::strcmp(line, "sharp")) { s.sharp = clampInt(v, 0, 2, s.sharp); any = true; }
-            else if (!std::strcmp(line, "lod")) { s.lod = clampInt(v, 0, 2, s.lod); any = true; }
-            else if (!std::strcmp(line, "vegetation")) { s.vegetation = clampInt(v, 0, 2, s.vegetation); any = true; }
-            else if (!std::strcmp(line, "shadows")) { s.shadows = clampInt(v, 0, 2, s.shadows); any = true; }
-            else if (!std::strcmp(line, "sharpen")) { s.sharpen = clampInt(v, 0, 2, s.sharpen); any = true; }
-            else if (!std::strcmp(line, "vibrance")) { s.vibrance = clampInt(v, 0, 2, s.vibrance); any = true; }
-            else if (!std::strcmp(line, "fov")) { s.fov = clampInt(v, 0, 4, s.fov); any = true; }
-            else if (!std::strcmp(line, "a2c")) { s.a2c = clampInt(v, 0, 1, s.a2c); any = true; }
-            else if (!std::strcmp(line, "dof")) { s.dof = clampInt(v, 0, 1, s.dof); any = true; }
-            else if (!std::strcmp(line, "post_final")) { s.postFinal = clampInt(v, 0, 1, s.postFinal); any = true; }
-            else if (!std::strcmp(line, "density")) { s.density = clampInt(v, 0, 2, s.density); any = true; }
-            else if (!std::strcmp(line, "world")) { s.world = clampInt(v, 0, 2, s.world); any = true; }
-            else if (!std::strcmp(line, "blood")) { s.blood = clampInt(v, 0, 2, s.blood); any = true; }
-            else if (!std::strcmp(line, "weapon_fov")) { s.weaponFov = clampInt(v, 0, 5, s.weaponFov); any = true; }
-            else if (!std::strcmp(line, "ads_sens")) { s.adsSens = clampInt(v, 0, 5, s.adsSens); any = true; }
-            else if (!std::strcmp(line, "ads_zoom")) { s.adsZoom = clampInt(v, 0, 3, s.adsZoom); any = true; }
-            else if (!std::strcmp(line, "water")) { s.water = clampInt(v, 0, 1, s.water); any = true; }
-            else if (!std::strcmp(line, "dlss_route")) { s.route = clampInt(v, 0, 1, s.route); any = true; }
-            else if (!std::strcmp(line, "contrast")) { s.contrast = clampInt(v, 0, 3, s.contrast); any = true; }
-            else if (!std::strcmp(line, "saturation")) { s.saturation = clampInt(v, 0, 3, s.saturation); any = true; }
-            else if (!std::strcmp(line, "exposure")) { s.exposure = clampInt(v, 0, 4, s.exposure); any = true; }
-            else if (!std::strcmp(line, "vignette")) { s.vignette = clampInt(v, 0, 1, s.vignette); any = true; }
-            else if (!std::strcmp(line, "lighting")) { s.lighting = clampInt(v, 0, 1, s.lighting); any = true; }
-            else if (!std::strcmp(line, "water_color")) { s.waterColor = clampInt(v, 0, 1, s.waterColor); any = true; }
-            else if (!std::strcmp(line, "dx12")) { s.dx12 = clampInt(v, 0, 1, s.dx12); any = true; }
-            else if (!std::strcmp(line, "hdr")) { s.hdr = clampInt(v, 0, 1, s.hdr); any = true; }
-            else if (!std::strcmp(line, "hdr_white")) { s.hdrWhite = clampInt(v, 0, 5, s.hdrWhite); any = true; }
-            else if (!std::strcmp(line, "hd_textures")) { s.hdTextures = clampInt(v, 0, 1, s.hdTextures); any = true; }
-        }
-        line = next;
-    }
-    return any;
+    if (!ok) { logLine("menu_load_failed incomplete_or_oversized"); return false; }
+    const unsigned count = detail::parseSettings(text, got, s);
+    logLine("menu_loaded keys=%u/%d", count, detail::kRows);
+    return count != 0;
 }
 
 bool save(const Settings& s) noexcept {
+    static std::mutex lock;
+    const std::lock_guard<std::mutex> guard(lock);
     wchar_t path[MAX_PATH]{}, temp[MAX_PATH]{};
-    if (!settingsPath(path, MAX_PATH) || swprintf_s(temp, L"%s.tmp", path) < 0) { logLine("menu_save_failed no_folder"); return false; }
-    char text[4096];  // 200 was too small for the header: save() failed silently (saved=0)
-    const int n = std::snprintf(text, sizeof(text),
-        "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
-        "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M; af16 0 jeu 1 16x\r\n"
-        "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3; sharp 0 jeu 1 -1 2 -2\r\n"
-        "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte; fov 0 jeu 1 90 2 100 3 110 4 120 degres; a2c 0 jeu 1 niveau 2; dof 0 jeu 1 sans flou; post_final 0 image du jeu 1 image finale; density / world 0 jeu 1 x1.5 2 x2; blood 0 jeu 1 x1.5 2 x2\r\n"
-        "; hd_textures 0 jeu 1 textures et arbres HD de votre zip Improved Graphics (fc4e_mods.ps1 avant le lancement)\r\n"
-        "; dlss_route 0 methode Enhanced 1 methode Moteur (basse resolution du moteur)\r\n"
-        "; contrast / saturation 0 jeu 1 leger 2 fort 3 reduit; exposure 0 jeu 1..4 -0.5/-0.25/+0.25/+0.5 IL; vignette 0 jeu 1 desactive\r\n"
-        "; lighting (eclairage E3 2014) / water_color (eau emeraude) 0 jeu 1 paquet de votre Golden Path (fc4e_mods.ps1 avant le lancement)\r\n"
-        "; weapon_fov 0 jeu 1..5 70/80/90/100/110 degres; ads_sens 0 jeu 1..5 x0.5/x0.75/x1.25/x1.5/x2; ads_zoom 0 jeu 1..3 x1.25/x1.5/x2; water 0 jeu 1 reflets x2; dx12 0/1; hdr 0/1; hdr_white 0 windows 1..5 100..300 nits\r\n"
-        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
-        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\nweapon_fov=%d\r\nads_sens=%d\r\nads_zoom=%d\r\nwater=%d\r\ndx12=%d\r\nhdr=%d\r\nhdr_white=%d\r\ndlss_route=%d\r\ncontrast=%d\r\nsaturation=%d\r\nexposure=%d\r\nvignette=%d\r\nlighting=%d\r\nwater_color=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures, s.weaponFov, s.adsSens, s.adsZoom, s.water, s.dx12, s.hdr, s.hdrWhite, s.route, s.contrast, s.saturation, s.exposure, s.vignette, s.lighting, s.waterColor);
-    if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
+    if (!settingsPath(path, MAX_PATH) ||
+        swprintf_s(temp, L"%s.%lu.tmp", path, GetCurrentProcessId()) < 0) {
+        logLine("menu_save_failed no_folder"); return false;
+    }
+    char text[4096];
+    const size_t n = detail::formatSettings(s, text, sizeof(text));
+    if (!n) { logLine("menu_save_failed format"); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
     DWORD w = 0;
     const BOOL ok = WriteFile(f, text, DWORD(n), &w, nullptr) && w == DWORD(n) && FlushFileBuffers(f);
     CloseHandle(f);
-    if (!ok) { logLine("menu_save_failed write err=%lu", GetLastError()); DeleteFileW(temp); return false; }
-    if (!MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { logLine("menu_save_failed move err=%lu", GetLastError()); return false; }
+    if (!ok) { logLine("menu_save_failed write"); DeleteFileW(temp); return false; }
+    if (!MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        logLine("menu_save_failed move err=%lu", GetLastError()); DeleteFileW(temp); return false;
+    }
     return true;
 }
 

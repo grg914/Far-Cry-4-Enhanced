@@ -73,6 +73,9 @@ constexpr int kRows = 36;
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
 Settings withValue(Settings s, int row, int value) noexcept;
+bool sameSettings(const Settings& a, const Settings& b) noexcept;
+unsigned parseSettings(const char* data, size_t length, Settings& out) noexcept;
+size_t formatSettings(const Settings& s, char* text, size_t capacity) noexcept;
 // Seconds per frame the engine may spend painting virtual texture pages (0: keep the game's).
 float streamBudget(int stream) noexcept;
 // Factor applied to the game's terrain detail distances.

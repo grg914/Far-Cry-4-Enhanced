@@ -47,7 +47,9 @@ function Note([string]$Text) {
     if ($Log) { try { Add-Content -LiteralPath $Log -Value ('mods_script ' + $Text) } catch { } }
 }
 
-$work = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'FarCry4Enhanced' } else { Join-Path $env:USERPROFILE 'AppData\Local\FarCry4Enhanced' }
+$local = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+if (-not $local) { throw 'Dossier Windows LocalApplicationData introuvable.' }
+$work = Join-Path $local 'FarCry4Enhanced'
 $modsRoot = Join-Path $work 'mods'
 $sources = Join-Path $modsRoot 'sources'
 $stockDir = Join-Path $modsRoot 'stock'
