@@ -53,6 +53,26 @@ if(FC4_NGX_NR_DISCOVERY)
   target_compile_definitions(fc4_private_nr_discovery PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   target_include_directories(fc4_private_nr_discovery PRIVATE "${FC4_NGX_SDK_ROOT}/include")
   target_link_libraries(fc4_private_nr_discovery PRIVATE d3d11 d3d12 dxgi bcrypt "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+  # Optional licensed Remix NR definitions: never fetch, copy or redistribute.
+  # Caller supplies exact locally reviewed header digest; no guessed keys.
+  set(FC4_NGX_NR_DEFS_ROOT "" CACHE PATH "Authorized local NR SDK package root")
+  set(FC4_NGX_NR_DEFS_SHA256 "" CACHE STRING "Reviewed SHA256 of local nvsdk_ngx_defs_dlssnr.h")
+  if(FC4_NGX_NR_DEFS_ROOT)
+    if(NOT IS_ABSOLUTE "${FC4_NGX_NR_DEFS_ROOT}" OR
+       NOT EXISTS "${FC4_NGX_NR_DEFS_ROOT}/LICENSE.txt" OR
+       NOT EXISTS "${FC4_NGX_NR_DEFS_ROOT}/include/nvsdk_ngx_defs_dlssnr.h")
+      message(FATAL_ERROR "Use an authorized local NR package with its license and definitions")
+    endif()
+    file(SHA256 "${FC4_NGX_NR_DEFS_ROOT}/include/nvsdk_ngx_defs_dlssnr.h" actual_nr_defs_sha256)
+    string(TOLOWER "${FC4_NGX_NR_DEFS_SHA256}" expected_nr_defs_sha256)
+    if(NOT "${actual_nr_defs_sha256}" STREQUAL "${expected_nr_defs_sha256}")
+      message(FATAL_ERROR "NR definition digest mismatch or missing reviewed digest")
+    endif()
+    # Include only the explicit NR definitions header via an absolute macro;
+    # do not allow supplemental general NGX headers to shadow the pinned SDK.
+    file(TO_CMAKE_PATH "${FC4_NGX_NR_DEFS_ROOT}/include/nvsdk_ngx_defs_dlssnr.h" nr_defs_file)
+    target_compile_definitions(fc4_private_nr_discovery PRIVATE FC4_NR_CAPABILITY_DEFS=1 "FC4_NR_DEFS_FILE=\"${nr_defs_file}\"")
+  endif()
   set_target_properties(fc4_private_nr_discovery PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/nr-discovery")
 endif()
 

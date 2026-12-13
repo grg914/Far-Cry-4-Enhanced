@@ -869,8 +869,8 @@
     "code_checkpoint": "c68ec349c60196ef9dda053bd13fbd24b6513430",
     "mip_bias_toggle": "Integrated on this branch: -SansMipBias sets FC4_DIRECT_DLSS_MIPBIAS=0 only when present; unset otherwise. Sidecar SHA-256 ownership prevents overwriting or deleting pre-existing/modified files.",
     "neural_rendering": {
-      "checkpoint": "E35-NR standalone general NGX discovery",
-      "status": "e33_transport_warp_passed_private_discovery_source_only",
+      "checkpoint": "E36-NR official Remix source contract and initialized capabilities",
+      "status": "e35_public_ci_passed_e36_private_source_only",
       "available": false,
       "default_enabled": false,
       "baseline_commit": "d1be8aa3780e0730edd39450f9d8a65cc7dfc890",
@@ -880,7 +880,7 @@
       "runtime_modified": false,
       "main_modified": false,
       "game_verified": false,
-      "next": "Verify public CI, audit official Remix NR package licensing/headers and actual standard-core initialization/creation contract; do not infer runtime support from discovery. Private build and isolated paired API evidence required before live integration, grouped owner trial only.",
+      "next": "Verify public CI; obtain/review authorized local NR definitions and compile privately, then isolated paired capability/actual creation evidence under compatible contract. Do not add fake inference or repeat synthetic transport. No game trial until qualified.",
       "policy": "neural-rendering/nr_policy.hpp",
       "test": "neural-rendering/nr_policy_test.cpp",
       "prior_policy_commit": "69f9d0a4fcd49f8416d75d592db368e77df731d1",
@@ -1033,7 +1033,7 @@
         }
       },
       "community_core": {
-        "status": "standalone discovery source implemented; private build and RTX run pending",
+        "status": "standalone discovery and initialized capability source; private compile/RTX pending",
         "repo": "wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass",
         "commit": "a8a7a950c9fc1fe553a28bc607149a1178fe1a95",
         "license": "GPL-3.0",
@@ -1058,12 +1058,36 @@
           "commit": "0a93259830fefeae3985f393ce10731fba05c0eb",
           "package": "rtx-remix-ngx_sdk_dlnr",
           "version": 2,
-          "package_reviewed": false
+          "package_reviewed": false,
+          "source_reviewed": true,
+          "source_api": "Vulkan",
+          "lightweight_preset": "B",
+          "third_party_package_hash_matches_metro": true,
+          "d3d_helper_absence_reported": true
         },
         "forum_reference": {
           "topic": 386937,
           "d3d12_discovery_positive_reported": true,
           "scratch_platform_error_reported": true
+        },
+        "e35_ci": {
+          "commit": "f0325ad8947ef080eb9c5ee4085c9f7fe0d620f6",
+          "run": 49097327871,
+          "jobs": "5/5",
+          "native_ctest": "66/66",
+          "windows_job": 151027239418
+        },
+        "initialized_capabilities": {
+          "status": "source implemented; requires authorized local header and reviewed digest",
+          "mode": "--initialized-capabilities",
+          "api": [
+            "D3D11",
+            "D3D12"
+          ],
+          "creates_device": true,
+          "creates_feature": false,
+          "evaluates": false,
+          "private_compiled": false
         }
       }
     }

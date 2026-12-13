@@ -1,16 +1,23 @@
-// Standalone private NGX feature discovery. No game hooks, no Init,
-// CreateFeature, EvaluateFeature, scratch, or direct snippet entrypoints.
+// Standalone private NGX discovery and optional initialized capability query.
+// No game hooks, CreateFeature, EvaluateFeature, scratch or direct snippet calls.
 // Use the general, pinned NGX SDK with the owner's own project identity.
 // Reserved18 is a community NR candidate, NOT an official NR API contract.
 #include <windows.h>
+#include <d3d11.h>
+#include <d3d12.h>
 #include <dxgi1_2.h>
 #include <bcrypt.h>
 #include <wrl/client.h>
 #include <nvsdk_ngx.h>
+#include <nvsdk_ngx_params.h>
+#ifdef FC4_NR_CAPABILITY_DEFS
+#include FC4_NR_DEFS_FILE
+#endif
 #include <array>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <exception>
 #include <string>
 #include <string_view>
 using Microsoft::WRL::ComPtr;
@@ -124,17 +131,103 @@ bool query(bool d12,IDXGIAdapter* a,NVSDK_NGX_FeatureDiscoveryInfo& info,
     std::printf(" support_mask=0x%08x minimum_hw=%u\n",static_cast<unsigned>(req.FeatureSupported),req.MinHWArchitecture);
     return req.FeatureSupported==NVSDK_NGX_FeatureSupportResult_Supported;
 }
+#ifdef FC4_NR_CAPABILITY_DEFS
+// Capability query uses only NVIDIA's locally supplied named keys and
+// documented general SDK methods. No model parameter map is edited.
+bool capInt(NVSDK_NGX_Parameter* p,const char* key,const char* label,int& value) {
+    value=0;
+    const auto r=NVSDK_NGX_Parameter_GetI(p,key,&value);
+    std::printf("%s result=0x%08x",label,static_cast<unsigned>(r));
+    if(r!=NVSDK_NGX_Result_Success){std::puts(" value=unavailable");return false;}
+    std::printf(" value=%d (0x%08x)\n",value,static_cast<unsigned>(value));
+    return true;
+}
+int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& project,
+    const wchar_t* data,NVSDK_NGX_FeatureCommonInfo& common,
+    const fs::path& sr,const fs::path& nr) {
+    ComPtr<ID3D11Device> d11;
+    ComPtr<ID3D11DeviceContext> c11;
+    ComPtr<ID3D12Device> device12;
+    HRESULT hr;
+    if(d12) hr=D3D12CreateDevice(adapter,D3D_FEATURE_LEVEL_11_0,
+        IID_PPV_ARGS(device12.GetAddressOf()));
+    else {
+        const D3D_FEATURE_LEVEL level=D3D_FEATURE_LEVEL_11_0;
+        hr=D3D11CreateDevice(adapter,D3D_DRIVER_TYPE_UNKNOWN,nullptr,0,&level,1,
+            D3D11_SDK_VERSION,d11.GetAddressOf(),nullptr,c11.GetAddressOf());
+    }
+    std::printf("isolated_device result=0x%08lx\n",static_cast<unsigned long>(hr));
+    if(FAILED(hr))return 7;
+    const auto init=d12
+        ? NVSDK_NGX_D3D12_Init_with_ProjectID(project.c_str(),NVSDK_NGX_ENGINE_TYPE_CUSTOM,
+            "FC4Enhanced-NR-discovery",data,device12.Get(),&common)
+        : NVSDK_NGX_D3D11_Init_with_ProjectID(project.c_str(),NVSDK_NGX_ENGINE_TYPE_CUSTOM,
+            "FC4Enhanced-NR-discovery",data,d11.Get(),&common);
+    std::printf("init result=0x%08x\n",static_cast<unsigned>(init));
+    if(init!=NVSDK_NGX_Result_Success)return 8;
+    NVSDK_NGX_Parameter* params=nullptr;
+    const auto caps=d12?NVSDK_NGX_D3D12_GetCapabilityParameters(&params):
+        NVSDK_NGX_D3D11_GetCapabilityParameters(&params);
+    std::printf("capability_map result=0x%08x nonnull=%d\n",
+        static_cast<unsigned>(caps),params?1:0);
+    bool positive=false,control=false;
+    if(caps==NVSDK_NGX_Result_Success&&params) {
+        int srAvailable=0,needsDriver=0,nrAvailable=0,featureInit=0;
+        control=capInt(params,NVSDK_NGX_Parameter_SuperSampling_Available,
+            "sr_available",srAvailable)&&srAvailable==1;
+        const bool driverKnown=capInt(params,NVSDK_NGX_Parameter_DLSSNR_NeedsUpdatedDriver,
+            "nr_needs_updated_driver",needsDriver);
+        const bool availabilityKnown=capInt(params,NVSDK_NGX_Parameter_DLSSNR_Available,
+            "nr_available",nrAvailable);
+        capInt(params,NVSDK_NGX_Parameter_DLSSNR_FeatureInitResult,
+            "nr_feature_init_result",featureInit);
+        positive=driverKnown&&needsDriver==0&&availabilityKnown&&nrAvailable==1;
+    }
+    const auto srState=module(L"nvngx_dlss.dll",sr),nrState=module(L"nvngx_dlssnr.dll",nr);
+    std::printf("after_capabilities sr_module=%s nr_module=%s\n",
+        moduleName(srState),moduleName(nrState));
+    // In this process no features or GPU workloads have been submitted by us.
+    // Do not touch a parameter map returned on failure: ownership unproven.
+    if(caps!=NVSDK_NGX_Result_Success&&params){
+        std::puts("failed_capability_map_nonnull_ownership_unconfirmed");
+        std::fflush(stdout);
+        ExitProcess(9);
+    }
+    if(params) {
+        const auto r=d12?NVSDK_NGX_D3D12_DestroyParameters(params):
+            NVSDK_NGX_D3D11_DestroyParameters(params);
+        std::printf("destroy_capability_map result=0x%08x\n",static_cast<unsigned>(r));
+        if(r!=NVSDK_NGX_Result_Success){std::fflush(stdout);ExitProcess(9);}
+    }
+    const auto shutdown=d12?NVSDK_NGX_D3D12_Shutdown1(device12.Get()):
+        NVSDK_NGX_D3D11_Shutdown1(d11.Get());
+    std::printf("shutdown result=0x%08x\n",static_cast<unsigned>(shutdown));
+    if(shutdown!=NVSDK_NGX_Result_Success){std::fflush(stdout);ExitProcess(9);}
+    if(srState==ModuleState::unexpected||nrState==ModuleState::unexpected)return 4;
+    if(!control){std::puts("initialized_sr_control_failed");return 5;}
+    if(!positive){std::puts("initialized_nr_capability_not_positive");return 10;}
+    std::puts("initialized_nr_capability_positive_only; no creation or evaluation");
+    // Lack of residency is not proof of refusal, but is insufficient to
+    // attribute this capability result to the reviewed runtime.
+    if(nrState!=ModuleState::pinned)return 11;
+    return 0;
+}
+#endif
 int run(int argc,wchar_t** argv) {
-    if(argc!=6||std::wstring_view(argv[1])!=L"--confirm-authorized-nr-use"){
-        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir>");
+    const bool initialized=argc==7&&std::wstring_view(argv[6])==L"--initialized-capabilities";
+    if((argc!=6&&!initialized)||std::wstring_view(argv[1])!=L"--confirm-authorized-nr-use"){
+        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--initialized-capabilities]");
         return 2;
     }
+#ifndef FC4_NR_CAPABILITY_DEFS
+    if(initialized){std::puts("initialized_capabilities_not_built; local NR definitions required");return 2;}
+#endif
     const std::wstring_view api=argv[2];
     if(api!=L"d3d11"&&api!=L"d3d12")return 2;
     std::string project;
     const fs::path runtime=argv[4],data=argv[5];
     if(!guid(argv[3],project)||!ordinaryDirectory(runtime)||!ordinaryDirectory(data))return 2;
-    if(fs::equivalent(runtime,data))return 2;
+    if(fs::equivalent(runtime,data)||!fs::is_empty(data))return 2;
     // The user must control the entire directory and trust the installed
     // driver. Require exactly the two reviewed, unchanged runtime files.
     unsigned entries=0;
@@ -192,6 +285,9 @@ int run(int argc,wchar_t** argv) {
     if(!control){std::puts("sr_control_failed_result_inconclusive");return 5;}
     if(!nrSupport){std::puts("reserved18_not_admitted_by_discovery");return 6;}
     std::puts("reserved18_discovery_positive_only");
+#ifdef FC4_NR_CAPABILITY_DEFS
+    if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr);
+#endif
     return 0;
 }
 }
