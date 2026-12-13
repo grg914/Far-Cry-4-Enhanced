@@ -869,8 +869,8 @@
     "code_checkpoint": "c68ec349c60196ef9dda053bd13fbd24b6513430",
     "mip_bias_toggle": "Integrated on this branch: -SansMipBias sets FC4_DIRECT_DLSS_MIPBIAS=0 only when present; unset otherwise. Sidecar SHA-256 ownership prevents overwriting or deleting pre-existing/modified files.",
     "neural_rendering": {
-      "checkpoint": "E23-NR official D3D11 controlled preflight",
-      "status": "official_sdk_and_native_api_unconfirmed_preflight_ci_passed",
+      "checkpoint": "E30-NR dual-route controlled transport",
+      "status": "dual_route_preparation_ci_pending_sdk_blocked",
       "available": false,
       "default_enabled": false,
       "baseline_commit": "d1be8aa3780e0730edd39450f9d8a65cc7dfc890",
@@ -880,7 +880,7 @@
       "runtime_modified": false,
       "main_modified": false,
       "game_verified": false,
-      "next": "Native D3D11 NR remains preferred. Conditional interop study recorded; only SDK-free controlled transport if owner requests implementation; no live activation. Claude handoff.",
+      "next": "Verify CI including explicit WARP skip status; then finish controlled transport and authorized NR SDK qualification for both APIs. No owner test before grouped functional trial.",
       "policy": "neural-rendering/nr_policy.hpp",
       "test": "neural-rendering/nr_policy_test.cpp",
       "prior_policy_commit": "69f9d0a4fcd49f8416d75d592db368e77df731d1",
@@ -896,7 +896,7 @@
         "run": 49089118061,
         "jobs": "5/5"
       },
-      "priority": "official native D3D11 only; no bridge",
+      "priority": "native official D3D11 preferred for latency; develop D3D12 interop alternative in parallel; no simultaneous routes",
       "handoff": "docs/dlss5-official-d3d11-handoff.md",
       "metro_reference": {
         "status": "owner ON/OFF reports identical; module audit exhausted",
@@ -963,10 +963,14 @@
         "nr_evaluation_api_proven": false
       },
       "interop_feasibility": {
-        "status": "conditional study only; not implemented or authorized for activation",
+        "status": "controlled SDK-free fixture implemented; CI pending; no live hookup",
         "plan": "docs/dlss5-d3d11-d3d12-interop-feasibility.md",
         "native_preferred": true,
-        "authorized_sdk_required": true
+        "authorized_sdk_required": true,
+        "route_gate": "neural-rendering/nr_route.hpp",
+        "timeline": "neural-rendering/nr_interop_timeline.hpp",
+        "test": "neural-rendering/nr_interop_test.cpp",
+        "hardware_verified": false
       }
     }
   },
