@@ -8,14 +8,37 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <windows.h>
-#include <array>
+#include <algorithm>
+#include <vector>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 using namespace fc4nr;
 namespace {
-constexpr UINT width=64, height=64, frames=16;
-using Pixels=std::array<unsigned short,width*height*4>;
+UINT width=64, height=64;
+using Pixels=std::vector<unsigned short>;
+using Clock=std::chrono::steady_clock;
+double elapsed(Clock::time_point t) {
+    return std::chrono::duration<double,std::milli>(Clock::now()-t).count();
+}
+struct Samples {
+    std::vector<double> submit, complete;
+    explicit Samples(UINT count) { submit.reserve(count); complete.reserve(count); }
+    void record(double cpu,double wall) { submit.push_back(cpu); complete.push_back(wall); }
+    static void report(const char* label,std::vector<double>& values) {
+        std::sort(values.begin(),values.end());
+        double sum=0; for(double v:values) sum+=v;
+        const auto rank=static_cast<size_t>(std::ceil(values.size()*0.95))-1;
+        std::printf("%s: n=%zu mean=%.4f p50=%.4f p95=%.4f max=%.4f ms\n",
+            label,values.size(),sum/values.size(),values[(values.size()-1)/2],
+            values[rank],values.back());
+    }
+    void print(const char* label) {
+        std::printf("%s\n",label); report("  CPU submission",submit);
+        report("  submit-to-retire wall",complete);
+    }
+};
 struct Handle {
     HANDLE value{};
     ~Handle() { if (value) CloseHandle(value); }
@@ -72,13 +95,13 @@ HRESULT sharedFence(ID3D12Device* d12,ID3D11Device5* d11,
     if (FAILED(hr)) return hr;
     return d11->OpenSharedFence(h.value,IID_PPV_ARGS(f11.GetAddressOf()));
 }
-bool bounded(ID3D12Fence* f,UINT64 value) {
+template<class Fence>
+bool bounded(Fence* f,UINT64 value,HANDLE event) {
     const auto now=f->GetCompletedValue();
     if(now==UINT64_MAX) return false;
     if(now>=value) return true;
-    Handle event; event.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
-    if(!event.value || FAILED(f->SetEventOnCompletion(value,event.value))) return false;
-    if(WaitForSingleObject(event.value,5000)!=WAIT_OBJECT_0) return false;
+    if(!ResetEvent(event) || FAILED(f->SetEventOnCompletion(value,event))) return false;
+    if(WaitForSingleObject(event,5000)!=WAIT_OBJECT_0) return false;
     const auto done=f->GetCompletedValue();
     return done!=UINT64_MAX && done>=value;
 }
@@ -101,8 +124,15 @@ bool pixels(ID3D11DeviceContext* c,ID3D11Texture2D* staging,const Pixels& p) {
 }
 }
 int main(int argc,char** argv) {
-    const bool hardware=argc==2 && std::strcmp(argv[1],"--hardware")==0;
+    const bool hardware=argc>=2 && std::strcmp(argv[1],"--hardware")==0;
     if(argc!=1 && !hardware) return 2;
+    if(hardware) { width=1920; height=1080; }
+    if(argc==3 && hardware) {
+        if(std::strcmp(argv[2],"1440p")==0) { width=2560; height=1440; }
+        else if(std::strcmp(argv[2],"4k")==0) { width=3840; height=2160; }
+        else return 2;
+    } else if(argc>2) return 2;
+    const UINT warmup=hardware?8:4, frames=hardware?120:16;
     ComPtr<ID3D11Device> d11; ComPtr<ID3D11DeviceContext> c;
     HRESULT hr=D3D11CreateDevice(nullptr,hardware?D3D_DRIVER_TYPE_HARDWARE:D3D_DRIVER_TYPE_WARP,
         nullptr,0,nullptr,0,D3D11_SDK_VERSION,d11.GetAddressOf(),nullptr,c.GetAddressOf());
@@ -150,55 +180,102 @@ int main(int argc,char** argv) {
     // Reuse the D3D11 fence only for this isolated baseline (separate from interop).
     ComPtr<ID3D11Fence> nativeFence;
     if(FAILED(d5->CreateFence(0,D3D11_FENCE_FLAG_NONE,IID_PPV_ARGS(nativeFence.GetAddressOf())))) return 1;
-    double nativeMs=0,interopMs=0;
-    for(UINT i=1;i<=frames;++i) {
-        Pixels p{};
-        for(size_t k=0;k<p.size();++k) p[k]=static_cast<unsigned short>(0x3000+((k+i*31)%0x800));
-        auto t=std::chrono::steady_clock::now();
+    // Reuse one event, staging textures, fences and command allocator. CPU
+    // waits here are fixture-only retirement/readback; never a live strategy.
+    Handle event; event.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    if(!event.value) return 1;
+    UINT64 nativeValue=0;
+    const auto pixelCount=static_cast<size_t>(width)*height*4;
+    Pixels p(pixelCount), poison(pixelCount,0x4400);
+    Samples nativeSamples(frames), interopSamples(frames);
+    auto retireNative=[&]() {
+        const auto value=++nativeValue;
+        if(FAILED(c4->Signal(nativeFence.Get(),value))) failSubmitted("native signal");
+        c->Flush();
+        if(!bounded(nativeFence.Get(),value,event.value) ||
+           nativeFence->GetCompletedValue()!=value) failSubmitted("native retire");
+    };
+    auto prepare=[&](UINT i,bool interop) {
+        // Distinct content for each route/frame; poison candidate before each
+        // measured run so a stale or unwritten output cannot pass readback.
+        const unsigned short base=static_cast<unsigned short>(0x3000+2*i+(interop?1:0));
+        std::fill(p.begin(),p.end(),base);
+        for(UINT y=0;y<height;++y) {
+            const auto offset=static_cast<size_t>(y)*width*4;
+            p[offset]=static_cast<unsigned short>(0x3400+(y%256));
+            p[offset+width*4-1]=static_cast<unsigned short>(0x3800+(y%256));
+        }
         c->UpdateSubresource(reference.Get(),0,nullptr,p.data(),width*8,0);
-        c->CopyResource(candidate.Get(),reference.Get());
+        c->UpdateSubresource(candidate.Get(),0,nullptr,poison.data(),width*8,0);
+        retireNative();
+    };
+    auto verify=[&]() {
+        // Both validation readbacks are OUTSIDE the timed interval.
         c->CopyResource(staging.Get(),candidate.Get());
         c->CopyResource(referenceStage.Get(),reference.Get());
-        if(FAILED(c4->Signal(nativeFence.Get(),i))) failSubmitted("native signal");
+        retireNative();
+        if(!pixels(c.Get(),staging.Get(),p) || !pixels(c.Get(),referenceStage.Get(),p))
+            failSubmitted("candidate/reference pixels");
+        if(FAILED(d11->GetDeviceRemovedReason()) || FAILED(d12->GetDeviceRemovedReason()))
+            failSubmitted("device removal");
+    };
+    auto runNative=[&](UINT i) {
+        prepare(i,false);
+        const auto t=Clock::now();
+        c->CopyResource(candidate.Get(),reference.Get());
+        const auto value=++nativeValue;
+        if(FAILED(c4->Signal(nativeFence.Get(),value))) failSubmitted("native measured signal");
         c->Flush();
-        Handle event; event.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
-        if(!event.value || FAILED(nativeFence->SetEventOnCompletion(i,event.value)) ||
-            WaitForSingleObject(event.value,5000)!=WAIT_OBJECT_0 ||
-            nativeFence->GetCompletedValue()!=i) failSubmitted("native retire");
-        nativeMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count();
-        if(!pixels(c.Get(),staging.Get(),p) || !pixels(c.Get(),referenceStage.Get(),p)) failSubmitted("native pixels");
+        const double submit=elapsed(t);
+        if(!bounded(nativeFence.Get(),value,event.value) ||
+           nativeFence->GetCompletedValue()!=value) failSubmitted("native measured retire");
+        const double complete=elapsed(t);
+        if(i>warmup) nativeSamples.record(submit,complete);
+        verify();
+    };
+    auto runInterop=[&](UINT i) {
+        prepare(i,true);
+        const auto t=Clock::now();
         FenceValues v;
-        if(!timeline.begin(to12->GetCompletedValue(),to11->GetCompletedValue(),v)) return 1;
-        if(FAILED(alloc->Reset()) || FAILED(list->Reset(alloc.Get(),nullptr))) return 1;
+        if(!timeline.begin(to12->GetCompletedValue(),to11->GetCompletedValue(),v))
+            failSubmitted("timeline admission");
+        if(FAILED(alloc->Reset()) || FAILED(list->Reset(alloc.Get(),nullptr)))
+            failSubmitted("command recording reset");
         // Both simultaneous-access textures start/end COMMON. CopyResource
         // implicitly promotes them for the copy; they decay after execution.
         list->CopyResource(out12.Get(),in12.Get());
-        if(FAILED(list->Close())) return 1;
-        t=std::chrono::steady_clock::now();
-        c->UpdateSubresource(reference.Get(),0,nullptr,p.data(),width*8,0);
+        if(FAILED(list->Close())) failSubmitted("command recording close");
         c->CopyResource(in11.Get(),reference.Get());
         if(FAILED(c4->Signal(from11.Get(),v.input))) failSubmitted("input signal");
-        c->Flush(); // controlled first implementation; measure before tuning
+        c->Flush();
         if(FAILED(q->Wait(to12.Get(),v.input))) failSubmitted("D3D12 wait");
         ID3D12CommandList* lists[]={list.Get()};
         q->ExecuteCommandLists(1,lists);
         if(FAILED(q->Signal(to11.Get(),v.result))) failSubmitted("result signal");
         if(FAILED(c4->Wait(from12.Get(),v.result))) failSubmitted("D3D11 wait");
         c->CopyResource(candidate.Get(),out11.Get());
-        c->CopyResource(staging.Get(),candidate.Get());
-        c->CopyResource(referenceStage.Get(),reference.Get());
         if(FAILED(c4->Signal(from11.Get(),v.retired))) failSubmitted("retire signal");
         c->Flush();
-        if(!bounded(to12.Get(),v.retired) ||
+        const double submit=elapsed(t);
+        if(!bounded(to12.Get(),v.retired,event.value) ||
            !timeline.retire(to12->GetCompletedValue(),to11->GetCompletedValue()))
             failSubmitted("bounded retirement");
-        interopMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count();
-        if(!pixels(c.Get(),staging.Get(),p) || !pixels(c.Get(),referenceStage.Get(),p))
-            failSubmitted("round trip/reference pixels");
-        if(FAILED(d11->GetDeviceRemovedReason()) || FAILED(d12->GetDeviceRemovedReason()))
-            failSubmitted("device removal");
+        const double complete=elapsed(t);
+        if(i>warmup) interopSamples.record(submit,complete);
+        verify();
+    };
+    // Alternate order to reduce systematic warm/cache bias. No claim that
+    // the host wall delta is GPU timestamp or game end-to-end latency.
+    for(UINT i=1;i<=warmup+frames;++i) {
+        if(i%2) { runNative(i); runInterop(i); }
+        else { runInterop(i); runNative(i); }
     }
-    std::printf("Controlled %s %u x %u, %u verified frames: native %.3f ms, interop %.3f ms (host wall, includes fixture readback/sync; NOT game latency)\n",
-        hardware?"hardware":"WARP",width,height,frames,nativeMs/frames,interopMs/frames);
+    std::printf("Controlled %s adapter vendor=0x%04x device=0x%04x LUID=%08lx:%08lx, %u x %u, %u warmup + %u measured verified frames per route\n",
+        hardware?"hardware":"WARP",ad.VendorId,ad.DeviceId,
+        (unsigned long)ad.AdapterLuid.HighPart,(unsigned long)ad.AdapterLuid.LowPart,
+        width,height,warmup,frames);
+    std::puts("Synthetic copy transport only; excludes upload/readback validation; includes recording, submit, flush and fixture CPU fence retirement. NOT GPU-only or game latency.");
+    nativeSamples.print("Native D3D11: one texture copy");
+    interopSamples.print("D3D11/D3D12: three texture copies and shared fences");
     return 0;
 }
