@@ -64,3 +64,24 @@ Owner REAC 2023 reference: Illner/He, Far Cry Dunia Engine Shader Pipeline, 60-s
 Pass 110 — CryHook5 native scripting reference and CI reconciliation: Owner reference Force67/CryHook5 archived repository, revision 31b83c90faf02f1d3e9bb549abd3614b9a451466, reviewed README, LICENSE, D3DHook, ScriptSystem, Menu, Init, Game, ContentDumps, CustomText and InputHook. License: code/cryhook5 GPLv3; shared hooking code separately permissive (MIT-style), bundled vendor licenses not fully audited. No imports. ScriptSystem uses signature-resolved engine Lua state, ExecuteString/ExecuteFile and closure/field registration; ContentDumps entire implementation disabled by #if 0, CustomText initializer returns immediately. These are source-level leads only, not operational exports or evidence of FC4 ABI. D3DHook shows FC5 factory/Present call-site differences between builds, but uses raw global swapchain pointer, unchecked COM initialization, direct vtable patching without demonstrated protection restoration, and legacy Present drops flags; no validated resize/teardown or NGX temporal route. Init runs substantial work in DllMain; Menu executes Lua from ImGui drawing path without established game script-thread ownership; arbitrary local script loading and F8 overlay are not accepted Enhanced design. No copying offsets, signatures, hooks, loading third-party DLLs, authentication checks, or changing game assets. Future FC4 work after DLAA: require exact build identity and unique validated script entry/registration context, script-thread and VM epoch ownership, typed limited callbacks, explicit lifetime and rollback; distinguish Lua/C++ bridge from Scaleform/AVM1 host receiver. Existing FC4 FOV adapter and original menu evidence remain unchanged; no repeated receiver/FEU scans. No new evidence for current FP16 raster refusal or first NGX evaluation. Prototype CI827 5/5 verified on 2c3f25baa129f3334e582f4c62afab47ee582a42, private build and five targeted checks/receipt still required before short reversible offline main campaign AA Off trial. CI829 run 48485460769: 5/5 successful, verified; CI830 run 48485732538: 3/5 successful, not fully verified. No runtime change or game validation.
 
 - NVIDIA NVAPI (https://github.com/NVIDIA/nvapi, licence MIT) — Pass 208 : seuls les identifiants publics de nvapi_QueryInterface (NvAPI_Initialize 0x0150e828, NvAPI_D3D_SetSleepMode 0xac1ca9e0, NvAPI_D3D_Sleep 0x852cd1d2, NvAPI_D3D_SetLatencyMarker 0xd9984c05) et la disposition des structures NV_SET_SLEEP_MODE_PARAMS_V1 / NV_LATENCY_MARKER_PARAMS_V1 sont repris ; aucun en-tête ni bibliothèque NVIDIA n'est copié dans le dépôt. nvapi64.dll est chargé depuis System32 (installé par le pilote).
+
+## Owner's third-party mods (Pass 257, 2026-12-13)
+
+Integrated as local merges of the owner's own downloads, never stored or
+redistributed here (pins only, `private-ngx/mod-sources.json`). The owner
+states they have the authors' permission; credits shown in the menu rows.
+
+| Mod | Source | What is used |
+| --- | --- | --- |
+| Improved Graphics 1.1 | Nexus Mods FC4 mod 115 | its patch_hd entries (render/engine profiles, sampler states, vegetation) |
+| Blood Size Splatter 1.0 (op1344) | Nexus Mods FC4 mod 152 | generated/databases/generic/decal.ndb |
+| FC4E Weapons and Attachments 014 | Nexus Mods FC4 mod 17 | its patch_hd entries (weapons, attachments, textures) |
+| Competent Weapons 1.4 | Nexus Mods FC4 mod 59 | its patch_hd entries (weapon archetypes) |
+
+Reviewed, not integrated: FOV Mod (mod 95: its FC64.dll is another game build,
+its archive part matches native-builder/viewmodel.py), FC4Hook 1.24 (mod 185:
+Steam build, inline hooks refused by the owner's build; technique notes only),
+Fixed 16x AF (mod 126: license forbids modification; menu AF16 row exists),
+RTGI Realistic Visual 3.0 (mod 116: ReShade preset needing paid iMMERSE Pro),
+SweetFX Ultra Realism (mod 11: values only, possible own post-process later),
+Golden Path 1.48 (native-builder golden-audit.json, not yet in the menu).

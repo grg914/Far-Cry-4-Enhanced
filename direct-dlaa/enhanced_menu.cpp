@@ -50,9 +50,10 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 1, 1, 2};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
-    int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp};
+    int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
+        &s.modGraphics, &s.modBlood, &s.modWeapons};
     *fields[row] = value;
     return s;
 }
@@ -167,6 +168,7 @@ Settings gShown{};            // values shown in the rows and saved
 int gLaunchMode = 0;          // DLSS mode this launch runs with
 int gLaunchAf = 0;            // anisotropic filtering this launch runs with
 int gLaunchMip0 = 0;          // AlwaysMip0Loading this launch started with
+Settings gLaunch{};           // every value this launch started with (mods rows)
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
 
@@ -198,6 +200,8 @@ const wchar_t* const kStream[] = {L"Jeu d'origine", L"Rapide", L"Tr\u00e8s rapid
 const wchar_t* const kMip0[] = {L"Jeu d'origine", L"Toujours"};
 const wchar_t* const kDetail[] = {L"Jeu d'origine (200 m)", L"400 m", L"600 m"};
 const wchar_t* const kSharp[] = {L"Jeu d'origine", L"Nette", L"Tr\u00e8s nette"};
+const wchar_t* const kOnOff[] = {L"Jeu d'origine", L"Activ\u00e9"};
+const wchar_t* const kWeapons[] = {L"Jeu d'origine", L"FC4E Weapons 014", L"Competent Weapons"};
 
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
@@ -218,6 +222,13 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Distance jusqu'\u00e0 laquelle le sol et les routes gardent leur texture d\u00e9taill\u00e9e (gravier, terre) au lieu de la version lointaine lisse. Appliqu\u00e9 tout de suite.", kDetail, 3, gShown.detail);
     addSelector(kFirstIndex + 8, L"Enhanced : nettet\u00e9 du sol et des routes",
         L"Far Cry Enhanced. Le moteur peint le sol et les routes plus finement au loin (texture virtuelle 2x ou 4x plus d\u00e9taill\u00e9e). Plus de travail pour le moteur. Appliqu\u00e9 tout de suite.", kSharp, 3, gShown.sharp);
+    // Pass 257: third-party mods (files from the owner's PC, merged before the game starts).
+    addSelector(kFirstIndex + 9, L"Mod : Improved Graphics",
+        L"Mod d'auteur tiers (Nexus Mods, mod 115). Profils de rendu et v\u00e9g\u00e9tation am\u00e9lior\u00e9s : distances, ombres, filtrage. Pris en compte au prochain lancement du jeu.", kOnOff, 2, gShown.modGraphics);
+    addSelector(kFirstIndex + 10, L"Mod : Blood Size Splatter",
+        L"Mod d'auteur tiers (op1344, Nexus Mods, mod 152). Taches de sang trois fois plus grandes. Pris en compte au prochain lancement du jeu.", kOnOff, 2, gShown.modBlood);
+    addSelector(kFirstIndex + 11, L"Mod : armes",
+        L"Mods d'auteurs tiers (Nexus Mods). FC4E Weapons and Attachments 014 (mod 17) ou Competent Weapons (mod 59), l'un ou l'autre. Pris en compte au prochain lancement du jeu.", kWeapons, 3, gShown.modWeapons);
 }
 
 // A wrong address must end the menu, never the game.
@@ -277,9 +288,18 @@ DWORD WINAPI restartThread(void*) {
     wchar_t log[MAX_PATH]{};
     const DWORD logLen = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", log, MAX_PATH);
     if (!logLen || logLen >= MAX_PATH || std::wcschr(log, L'\'')) wcscpy_s(log, L"NUL");
+    // Pass 257: the mods rows are merged into data_win32\patch_hd by
+    // <work>\mods\fc4e_mods.ps1 (copied there by run_direct_dlaa.ps1) once
+    // the game has ended, before it starts again.
+    wchar_t mods[MAX_PATH]{};
+    const char* from = "none";
+    if (!workFolder(mods, MAX_PATH, &from) || std::wcslen(mods) + 24 >= MAX_PATH || std::wcschr(mods, L'\'')) mods[0] = 0;
+    else wcscat_s(mods, L"\\mods\\fc4e_mods.ps1");
     swprintf_s(waiter, L"$l = '%s'; Add-Content -Path $l -Value 'menu_restart_helper waiting'; Wait-Process -Id %lu -ErrorAction SilentlyContinue; "
-        L"Start-Sleep -Seconds 3; try { Start-Process -FilePath '%s' -WorkingDirectory '%s'; Add-Content -Path $l -Value 'menu_restart_helper launched' } "
-        L"catch { Add-Content -Path $l -Value ('menu_restart_helper failed ' + $_.Exception.Message) }", log, GetCurrentProcessId(), exe, dir);
+        L"Start-Sleep -Seconds 3; $s = '%s'; if ($s -and (Test-Path -LiteralPath $s)) { & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass "
+        L"-File $s -Apply -GameBin '%s' -Log $l; Add-Content -Path $l -Value ('menu_restart_helper mods exit=' + $LASTEXITCODE) } "
+        L"try { Start-Process -FilePath '%s' -WorkingDirectory '%s'; Add-Content -Path $l -Value 'menu_restart_helper launched' } "
+        L"catch { Add-Content -Path $l -Value ('menu_restart_helper failed ' + $_.Exception.Message) }", log, GetCurrentProcessId(), mods, dir, exe, dir);
     base64Utf16(waiter, waiter64, 6000);
     swprintf_s(starter, L"$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='powershell.exe -NoProfile "
         L"-NonInteractive -WindowStyle Hidden -EncodedCommand %s'}; exit [int]$r.ReturnValue", waiter64);
@@ -319,7 +339,10 @@ void applyOurs(int row, uint32_t value) noexcept {
         next.af, next.stream, next.mip0, saved ? 1 : 0);
     if (row == 7) logLine("menu_apply_detail detail=%d", next.detail);
     if (row == 8) logLine("menu_apply_sharp sharp=%d bias=%.0f", next.sharp, double(sharpBias(next.sharp)));
-    if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0))) offerRestart();
+    if (row >= 9) logLine("menu_apply_mods graphics=%d blood=%d weapons=%d", next.modGraphics, next.modBlood, next.modWeapons);
+    const bool modsChanged = next.modGraphics != gLaunch.modGraphics || next.modBlood != gLaunch.modBlood || next.modWeapons != gLaunch.modWeapons;
+    if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
+                  (row >= 9 && modsChanged))) offerRestart();
 }
 
 // Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
@@ -639,7 +662,7 @@ bool loadSaved(Settings& s) noexcept {
     if (!settingsPath(path, MAX_PATH)) return false;
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
-    char text[1024]{}; DWORD got = 0;
+    char text[2048]{}; DWORD got = 0;
     const BOOL ok = ReadFile(f, text, sizeof(text) - 1, &got, nullptr);
     CloseHandle(f);
     if (!ok || !got) return false;
@@ -658,6 +681,9 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "mip0")) { s.mip0 = clampInt(v, 0, 1, s.mip0); any = true; }
             else if (!std::strcmp(line, "detail")) { s.detail = clampInt(v, 0, 2, s.detail); any = true; }
             else if (!std::strcmp(line, "sharp")) { s.sharp = clampInt(v, 0, 2, s.sharp); any = true; }
+            else if (!std::strcmp(line, "mods_graphics")) { s.modGraphics = clampInt(v, 0, 1, s.modGraphics); any = true; }
+            else if (!std::strcmp(line, "mods_blood")) { s.modBlood = clampInt(v, 0, 1, s.modBlood); any = true; }
+            else if (!std::strcmp(line, "mods_weapons")) { s.modWeapons = clampInt(v, 0, 2, s.modWeapons); any = true; }
         }
         line = next;
     }
@@ -667,13 +693,15 @@ bool loadSaved(Settings& s) noexcept {
 bool save(const Settings& s) noexcept {
     wchar_t path[MAX_PATH]{}, temp[MAX_PATH]{};
     if (!settingsPath(path, MAX_PATH) || swprintf_s(temp, L"%s.tmp", path) < 0) { logLine("menu_save_failed no_folder"); return false; }
-    char text[768];  // 200 was too small for the header: save() failed silently (saved=0)
+    char text[1024];  // 200 was too small for the header: save() failed silently (saved=0)
     const int n = std::snprintf(text, sizeof(text),
         "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
         "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M; af16 0 jeu 1 16x\r\n"
         "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3; sharp 0 jeu 1 -1 2 -2\r\n"
-        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp);
+        "; mods_graphics / mods_blood 0 jeu 1 actif; mods_weapons 0 jeu 1 FC4E 014 2 Competent (fc4e_mods.ps1 avant le lancement)\r\n"
+        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
+        "mods_graphics=%d\r\nmods_blood=%d\r\nmods_weapons=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.modGraphics, s.modBlood, s.modWeapons);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -690,6 +718,28 @@ void applyPresetEnvironment(int preset) noexcept {
     SetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", preset >= 1 && preset <= 3 ? names[preset] : nullptr);
 }
 
+// Pass 257: mods chosen in the menu and what fc4e_mods.ps1 last put in
+// data_win32 (<work>\mods\applied.txt, first line).
+void logMods(const Settings& s) noexcept {
+    char applied[200] = "none";
+    wchar_t path[MAX_PATH]{};
+    const char* from = "none";
+    if (workFolder(path, MAX_PATH, &from) && std::wcslen(path) + 24 < MAX_PATH) {
+        wcscat_s(path, L"\\mods\\applied.txt");
+        HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (f != INVALID_HANDLE_VALUE) {
+            DWORD got = 0;
+            if (ReadFile(f, applied, sizeof(applied) - 1, &got, nullptr)) {
+                applied[got] = 0;
+                if (char* end = std::strpbrk(applied, "\r\n")) *end = 0;
+                if (!applied[0]) strcpy_s(applied, "empty");
+            }
+            CloseHandle(f);
+        }
+    }
+    logLine("mods_menu graphics=%d blood=%d weapons=%d applied=%s", s.modGraphics, s.modBlood, s.modWeapons, applied);
+}
+
 HRESULT install(const Settings& active) noexcept {
     static std::atomic<bool> once{false};
     if (once.exchange(true)) return S_FALSE;
@@ -697,6 +747,7 @@ HRESULT install(const Settings& active) noexcept {
     gLaunchMode = active.mode;
     gLaunchAf = active.af;
     gLaunchMip0 = active.mip0;
+    gLaunch = active;
     fc4direct::setTerrainMipBias(sharpBias(active.sharp));
     HMODULE fc64 = GetModuleHandleW(L"FC64.dll");
     if (!fc64) { logLine("menu_skipped no_fc64"); return S_FALSE; }
@@ -749,6 +800,7 @@ HRESULT install(const Settings& active) noexcept {
     CloseHandle(t);
     logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d", active.mode, active.preset, active.reflex,
         active.counter, active.af, active.stream, active.mip0, active.detail, active.sharp);
+    logMods(active);
     return S_OK;
 }
 

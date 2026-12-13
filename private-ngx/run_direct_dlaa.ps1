@@ -58,9 +58,25 @@ function Remove-Proxy {
     return $true
 }
 
+# Pass 257: mods chosen in the in-game menu (rows "Mod : ..."). fc4e_mods.ps1
+# and its pins are copied to <work>\mods, where the menu's restart helper also
+# runs them; -Apply merges the owner's mod files into data_win32\patch_hd
+# before the game starts, -Restore puts the stock pair back at the end.
+function Invoke-Mods([string]$Action, [string]$LogPath) {
+    $dir = Join-Path (Join-Path $env:LOCALAPPDATA 'FarCry4Enhanced') 'mods'
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    foreach ($f in 'fc4e_mods.ps1', 'mod-sources.json') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination (Join-Path $dir $f) -Force }
+    $arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $dir 'fc4e_mods.ps1'), "-$Action", '-GameBin', $GameBin)
+    if ($LogPath) { $arguments += @('-Log', $LogPath) }
+    & powershell.exe @arguments | Out-Host
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Mods ($Action) : echec, voir le message ci-dessus. Le jeu garde son patch_hd actuel."; return $false }
+    return $true
+}
+
 if ($Uninstall) {
     if (Game-Running) { throw 'Fermer Far Cry 4 avant la desinstallation.' }
-    if (-not (Remove-Proxy)) { exit 2 }
+    $modsOk = Invoke-Mods 'Restore' $null
+    if (-not (Remove-Proxy) -or -not $modsOk) { exit 2 }
     exit 0
 }
 
@@ -134,6 +150,7 @@ $vars = [ordered]@{
     FC4_DIRECT_DLSS_MIPBIAS = $(if ($SansMipBias) { '0' } else { $null })
     FC4_DIRECT_AF16 = $(if ($AF16) { '1' } else { $null })
 }
+$null = Invoke-Mods 'Apply' $log
 try {
     $lines = foreach ($k in $vars.Keys) { if ($null -ne $vars[$k]) { "$k=$($vars[$k])" } }
     [IO.File]::WriteAllText($sidecar, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding($false)))
@@ -173,6 +190,7 @@ try {
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }
     while (Game-Running) { Start-Sleep -Seconds 1 }
     $removed = Remove-Proxy
+    if (-not (Invoke-Mods 'Restore' $log)) { $removed = $false }
 }
 
 # ---------------------------------------------------------------- summary
