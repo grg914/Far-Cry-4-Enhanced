@@ -43,6 +43,58 @@ target_include_directories(fc4_private_ngx_probe PRIVATE "${FC4_NGX_SDK_ROOT}/in
 add_custom_command(TARGET fc4_private_ngx_probe POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${FC4_NGX_SDK_ROOT}/${ngx_dll}" "$<TARGET_FILE_DIR:fc4_private_ngx_probe>/nvngx_dlss.dll")
 
+# Optional standalone reserved-feature discovery. Never a runtime or game proxy.
+option(FC4_NGX_NR_DISCOVERY "Build private standalone NR discovery only" OFF)
+if(FC4_NGX_NR_DISCOVERY)
+  add_executable(fc4_private_nr_discovery EXCLUDE_FROM_ALL nr_discovery.cpp)
+  target_compile_features(fc4_private_nr_discovery PRIVATE cxx_std_17)
+  set_property(TARGET fc4_private_nr_discovery PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+  target_compile_options(fc4_private_nr_discovery PRIVATE /analyze /we6011 /we6001)
+  target_compile_definitions(fc4_private_nr_discovery PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_include_directories(fc4_private_nr_discovery PRIVATE "${FC4_NGX_SDK_ROOT}/include")
+  option(FC4_NGX_NR_NATIVE11_ONLY "Compile only the D3D11 NR host path; D3D12 comparison opt-in" ON)
+  target_link_libraries(fc4_private_nr_discovery PRIVATE d3d11 dxgi bcrypt "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+  if(FC4_NGX_NR_NATIVE11_ONLY)
+    target_compile_definitions(fc4_private_nr_discovery PRIVATE FC4_NR_NATIVE11_ONLY=1)
+  else()
+    target_link_libraries(fc4_private_nr_discovery PRIVATE d3d12)
+  endif()
+  # Optional licensed Remix NR definitions: never fetch, copy or redistribute.
+  # Caller supplies exact locally reviewed header digest; no guessed keys.
+  set(FC4_NGX_NR_DEFS_ROOT "" CACHE PATH "Authorized local NR SDK package root")
+  set(FC4_NGX_NR_DEFS_SHA256 "" CACHE STRING "Reviewed SHA256 of local nvsdk_ngx_defs_dlssnr.h")
+  if(FC4_NGX_NR_DEFS_ROOT)
+    if(NOT IS_ABSOLUTE "${FC4_NGX_NR_DEFS_ROOT}" OR
+       NOT EXISTS "${FC4_NGX_NR_DEFS_ROOT}/LICENSE.txt" OR
+       NOT EXISTS "${FC4_NGX_NR_DEFS_ROOT}/include/nvsdk_ngx_defs_dlssnr.h")
+      message(FATAL_ERROR "Use an authorized local NR package with its license and definitions")
+    endif()
+    file(SHA256 "${FC4_NGX_NR_DEFS_ROOT}/include/nvsdk_ngx_defs_dlssnr.h" actual_nr_defs_sha256)
+    string(TOLOWER "${FC4_NGX_NR_DEFS_SHA256}" expected_nr_defs_sha256)
+    if(NOT "${actual_nr_defs_sha256}" STREQUAL "${expected_nr_defs_sha256}")
+      message(FATAL_ERROR "NR definition digest mismatch or missing reviewed digest")
+    endif()
+    # Include only the explicit NR definitions header via an absolute macro;
+    # do not allow supplemental general NGX headers to shadow the pinned SDK.
+    file(TO_CMAKE_PATH "${FC4_NGX_NR_DEFS_ROOT}/include/nvsdk_ngx_defs_dlssnr.h" nr_defs_file)
+    target_compile_definitions(fc4_private_nr_discovery PRIVATE FC4_NR_CAPABILITY_DEFS=1 "FC4_NR_DEFS_FILE=\"${nr_defs_file}\"")
+  endif()
+  set_target_properties(fc4_private_nr_discovery PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/nr-discovery")
+endif()
+
+# Optional isolated Latewarp discovery, no private NR headers, no D3D12 or Streamline.
+option(FC4_NGX_LATEWARP_DISCOVERY "Build private standalone D3D11 Latewarp discovery" OFF)
+if(FC4_NGX_LATEWARP_DISCOVERY)
+  add_executable(fc4_private_latewarp_discovery EXCLUDE_FROM_ALL latewarp_discovery.cpp)
+  target_compile_features(fc4_private_latewarp_discovery PRIVATE cxx_std_17)
+  set_property(TARGET fc4_private_latewarp_discovery PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+  target_compile_options(fc4_private_latewarp_discovery PRIVATE /analyze /we6011 /we6001)
+  target_compile_definitions(fc4_private_latewarp_discovery PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_include_directories(fc4_private_latewarp_discovery PRIVATE "${FC4_NGX_SDK_ROOT}/include")
+  target_link_libraries(fc4_private_latewarp_discovery PRIVATE d3d11 dxgi bcrypt wintrust crypt32 "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+  set_target_properties(fc4_private_latewarp_discovery PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/latewarp-discovery")
+endif()
+
 # Source-only private backend, excluded from hosted CI. Common public
 # Streamline headers supply types; no Streamline runtime is loaded.
 option(FC4_NGX_FRAME_BACKEND "Build private NGX frame backend" OFF)

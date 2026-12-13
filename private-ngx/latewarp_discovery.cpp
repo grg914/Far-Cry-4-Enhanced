@@ -1,0 +1,272 @@
+// Standalone D3D11-only Latewarp discovery. No game hooks, direct snippet
+// load, feature creation, evaluation, or private NR definitions.
+// Existing FC4 NR diagnostic file guards reused; new signature verification.
+// Runtime reference hash from chasmlol/reflex2-warp-lab c29f1c27, not
+// proof of compatibility or permission to use NVIDIA's runtime.
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <bcrypt.h>
+#include <wintrust.h>
+#include <softpub.h>
+#include <wincrypt.h>
+#include <wrl/client.h>
+#include <nvsdk_ngx.h>
+#include <nvsdk_ngx_params.h>
+#include <array>
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+#include <exception>
+#include <filesystem>
+#include <string>
+#include <string_view>
+using Microsoft::WRL::ComPtr;
+namespace fs=std::filesystem;
+namespace {
+constexpr char warpHash[]="4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2";
+constexpr char srHash[]="d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e";
+static_assert(NVSDK_NGX_Feature_Reserved15==15,"Pinned SDK feature changed");
+struct PinnedFile {
+    HANDLE h{INVALID_HANDLE_VALUE};
+    PinnedFile()=default;
+    PinnedFile(const PinnedFile&)=delete;
+    PinnedFile& operator=(const PinnedFile&)=delete;
+    ~PinnedFile(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}
+    bool open(const fs::path& path,LONGLONG expectedLength,const char* digest) {
+        if(h!=INVALID_HANDLE_VALUE)return false;
+        h=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+                      FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
+        if(h==INVALID_HANDLE_VALUE)return false;
+        BY_HANDLE_FILE_INFORMATION info{};
+        LARGE_INTEGER size{};
+        if(!GetFileInformationByHandle(h,&info) ||
+           (info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)) ||
+           !GetFileSizeEx(h,&size)||size.QuadPart<=0||size.QuadPart>256ll*1024*1024||
+           (expectedLength>0&&size.QuadPart!=expectedLength))return false;
+        const LONGLONG length=size.QuadPart;
+        BCRYPT_ALG_HANDLE alg{};
+        BCRYPT_HASH_HANDLE hash{};
+        if(BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)return false;
+        bool ok=BCryptCreateHash(alg,&hash,nullptr,0,nullptr,0,0)>=0;
+        std::array<UCHAR,65536> bytes{};
+        std::array<UCHAR,32> raw{};
+        DWORD n=0; LONGLONG count=0;
+        while(ok) {
+            if(!ReadFile(h,bytes.data(),static_cast<DWORD>(bytes.size()),&n,nullptr)){ok=false;break;}
+            if(!n)break;
+            count+=n;
+            if(count>length||BCryptHashData(hash,bytes.data(),n,0)<0)ok=false;
+        }
+        ok=ok&&count==length&&BCryptFinishHash(hash,raw.data(),static_cast<ULONG>(raw.size()),0)>=0;
+        if(hash)BCryptDestroyHash(hash);
+        BCryptCloseAlgorithmProvider(alg,0);
+        if(!ok)return false;
+        constexpr char hex[]="0123456789abcdef";
+        char actual[65]{};
+        for(size_t i=0;i<raw.size();++i){actual[2*i]=hex[raw[i]>>4];actual[2*i+1]=hex[raw[i]&15];}
+        return std::strcmp(actual,digest)==0;
+    }
+};
+bool ordinaryDirectory(const fs::path& p) {
+    if(!p.is_absolute()||p.root_name().native().size()!=2||p.root_name().native()[1]!=L':'||
+       p!=p.lexically_normal())return false;
+    for(fs::path cur=p;;cur=cur.parent_path()) {
+        auto flags=GetFileAttributesW(cur.c_str());
+        if(flags==INVALID_FILE_ATTRIBUTES||!(flags&FILE_ATTRIBUTE_DIRECTORY)||
+           (flags&FILE_ATTRIBUTE_REPARSE_POINT))return false;
+        if(cur==cur.root_path())break;
+        if(cur.parent_path()==cur||cur.parent_path().empty())return false;
+    }
+    return true;
+}
+bool guid(std::wstring_view v,std::string& out) {
+    if(v.size()!=36)return false;
+    for(size_t i=0;i<v.size();++i) {
+        wchar_t c=v[i];
+        if(i==8||i==13||i==18||i==23){if(c!=L'-')return false;}
+        else if(!((c>=L'0'&&c<=L'9')||(c>=L'a'&&c<=L'f')||(c>=L'A'&&c<=L'F')))return false;
+        out.push_back(static_cast<char>(c));
+    }
+    return out!="00000000-0000-0000-0000-000000000000";
+}
+// Explicitly refuse ambiguity on systems with multiple NVIDIA adapters.
+bool adapter(ComPtr<IDXGIAdapter1>& selected) {
+    ComPtr<IDXGIFactory1> factory;
+    if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))))return false;
+    for(UINT i=0;i<32;++i) {
+        ComPtr<IDXGIAdapter1> candidate;
+        auto hr=factory->EnumAdapters1(i,candidate.GetAddressOf());
+        if(hr==DXGI_ERROR_NOT_FOUND)return selected!=nullptr;
+        if(FAILED(hr))return false;
+        DXGI_ADAPTER_DESC1 d{};
+        if(FAILED(candidate->GetDesc1(&d)))return false;
+        if(d.VendorId!=0x10de||(d.Flags&DXGI_ADAPTER_FLAG_SOFTWARE))continue;
+        if(selected){std::puts("ambiguous_nvidia_adapter");return false;}
+        selected=candidate;
+    }
+    return false;
+}
+enum class ModuleState { notResident, pinned, unexpected };
+ModuleState module(const wchar_t* name,const fs::path& expected) {
+    HMODULE h=GetModuleHandleW(name);
+    if(!h)return ModuleState::notResident;
+    std::array<wchar_t,32768> path{};
+    auto n=GetModuleFileNameW(h,path.data(),static_cast<DWORD>(path.size()));
+    std::error_code ec;
+    if(!n||n>=path.size()||!fs::equivalent(expected,path.data(),ec)||ec)
+        return ModuleState::unexpected;
+    return ModuleState::pinned;
+}
+const char* moduleName(ModuleState s){
+    return s==ModuleState::pinned?"pinned_resident":s==ModuleState::notResident?"not_resident_after_query":"unexpected_path";
+}
+
+// Validate Windows Authenticode trust on the same pinned file handle,
+// including the signer subject name. Cache-only chain checks deliberately
+// fail closed if required revocation evidence is unavailable.
+bool signedNvidia(const fs::path& path,const PinnedFile& pinned,const char* label) {
+    WINTRUST_FILE_INFO file{};
+    file.cbStruct=sizeof(file); file.pcwszFilePath=path.c_str(); file.hFile=pinned.h;
+    WINTRUST_DATA trust{};
+    trust.cbStruct=sizeof(trust); trust.dwUIChoice=WTD_UI_NONE;
+    trust.fdwRevocationChecks=WTD_REVOKE_WHOLECHAIN;
+    trust.dwUnionChoice=WTD_CHOICE_FILE; trust.pFile=&file;
+    trust.dwStateAction=WTD_STATEACTION_VERIFY;
+    trust.dwProvFlags=WTD_CACHE_ONLY_URL_RETRIEVAL|WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT;
+    GUID policy=WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    const LONG result=WinVerifyTrust(nullptr,&policy,&trust);
+    bool signerOk=false;
+    if(result==ERROR_SUCCESS&&trust.hWVTStateData) {
+        auto* provider=WTHelperProvDataFromStateData(trust.hWVTStateData);
+        auto* signer=provider?WTHelperGetProvSignerFromChain(provider,0,FALSE,0):nullptr;
+        auto* certificate=signer?WTHelperGetProvCertFromChain(signer,0):nullptr;
+        if(certificate&&certificate->pCert) {
+            wchar_t name[256]{};
+            const DWORD n=CertGetNameStringW(certificate->pCert,CERT_NAME_ATTR_TYPE,0,
+                const_cast<char*>(szOID_COMMON_NAME),name,static_cast<DWORD>((sizeof(name)/sizeof(name[0]))));
+            signerOk=n>1&&n<=(sizeof(name)/sizeof(name[0]))&&_wcsicmp(name,L"NVIDIA Corporation")==0;
+        }
+    }
+    trust.dwStateAction=WTD_STATEACTION_CLOSE;
+    const LONG closed=WinVerifyTrust(nullptr,&policy,&trust);
+    std::printf("%s authenticode=0x%08lx nvidia_signer=%d close=0x%08lx\n",label,
+        static_cast<unsigned long>(result),signerOk?1:0,static_cast<unsigned long>(closed));
+    return result==ERROR_SUCCESS&&signerOk&&closed==ERROR_SUCCESS;
+}
+bool query11(IDXGIAdapter* adapter,NVSDK_NGX_FeatureDiscoveryInfo& info,
+    NVSDK_NGX_Feature feature,const char* label) {
+    info.FeatureID=feature;
+    NVSDK_NGX_FeatureRequirement req{};
+    req.FeatureSupported=NVSDK_NGX_FeatureSupportResult_NotImplemented;
+    const auto result=NVSDK_NGX_D3D11_GetFeatureRequirements(adapter,&info,&req);
+    std::printf("%s feature=%u result=0x%08x",label,static_cast<unsigned>(feature),
+        static_cast<unsigned>(result));
+    if(result!=NVSDK_NGX_Result_Success){std::puts(" support_mask=unavailable");return false;}
+    std::printf(" support_mask=0x%08x minimum_hw=%u\n",static_cast<unsigned>(req.FeatureSupported),req.MinHWArchitecture);
+    return req.FeatureSupported==NVSDK_NGX_FeatureSupportResult_Supported;
+}
+bool modules(const fs::path& sr,const fs::path& warp,bool& exact) {
+    const auto s=module(L"nvngx_dlss.dll",sr),w=module(L"nvngx_latewarp.dll",warp);
+    std::printf("modules sr=%s latewarp=%s d3d12_resident=%d\n",
+        moduleName(s),moduleName(w),GetModuleHandleW(L"d3d12.dll")?1:0);
+    exact=s==ModuleState::pinned&&w==ModuleState::pinned;
+    return s!=ModuleState::unexpected&&w!=ModuleState::unexpected;
+}
+int run(int argc,wchar_t** argv) {
+    const bool initialized=argc==6&&std::wstring_view(argv[5])==L"--initialized-discovery";
+    if((argc!=5&&!initialized)||std::wstring_view(argv[1])!=L"--confirm-authorized-latewarp-use") {
+        std::puts("Usage: fc4_private_latewarp_discovery --confirm-authorized-latewarp-use <own-project-guid> <trusted-runtime-dir> <empty-private-data-dir> [--initialized-discovery]");
+        return 2;
+    }
+    std::string project;
+    const fs::path runtime=argv[3],data=argv[4];
+    if(!guid(argv[2],project)||!ordinaryDirectory(runtime)||!ordinaryDirectory(data)||
+       fs::equivalent(runtime,data)||!fs::is_empty(data))return 2;
+    unsigned count=0;
+    for(const auto& entry:fs::directory_iterator(runtime)) {
+        if(++count>2)return 2;
+        const auto name=entry.path().filename().native();
+        if(name!=L"nvngx_dlss.dll"&&name!=L"nvngx_latewarp.dll")return 2;
+    }
+    const auto sr=runtime/L"nvngx_dlss.dll",warp=runtime/L"nvngx_latewarp.dll";
+    PinnedFile srPin,warpPin;
+    if(count!=2||!srPin.open(sr,58956912,srHash)||!warpPin.open(warp,931952,warpHash)) {
+        std::puts("reviewed_runtime_pair_refused");return 2;
+    }
+    if(!signedNvidia(sr,srPin,"sr")||!signedNvidia(warp,warpPin,"latewarp"))return 2;
+    if(GetModuleHandleW(L"nvngx_dlss.dll")||GetModuleHandleW(L"nvngx_latewarp.dll")||
+       GetModuleHandleW(L"nvngx_dlssnr.dll")||GetModuleHandleW(L"sl.interposer.dll"))return 2;
+    if(!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32|LOAD_LIBRARY_SEARCH_APPLICATION_DIR))return 2;
+    ComPtr<IDXGIAdapter1> a;
+    if(!adapter(a))return 3;
+    DXGI_ADAPTER_DESC1 desc{};
+    if(FAILED(a->GetDesc1(&desc)))return 3;
+    std::printf("d3d11_only adapter_vendor=0x%04x device=0x%04x luid=%08lx:%08lx sdk=0x%x\n",
+        desc.VendorId,desc.DeviceId,static_cast<unsigned long>(desc.AdapterLuid.HighPart),
+        static_cast<unsigned long>(desc.AdapterLuid.LowPart),static_cast<unsigned>(NVSDK_NGX_Version_API));
+    const auto dir=runtime.wstring(),app=data.wstring();
+    const wchar_t* paths[]{dir.c_str()};
+    NVSDK_NGX_FeatureCommonInfo common{};
+    common.PathListInfo.Path=paths; common.PathListInfo.Length=1;
+    NVSDK_NGX_FeatureDiscoveryInfo info{};
+    info.SDKVersion=NVSDK_NGX_Version_API;
+    info.Identifier.IdentifierType=NVSDK_NGX_Application_Identifier_Type_Project_Id;
+    info.Identifier.v.ProjectDesc.ProjectId=project.c_str();
+    info.Identifier.v.ProjectDesc.EngineType=NVSDK_NGX_ENGINE_TYPE_CUSTOM;
+    info.Identifier.v.ProjectDesc.EngineVersion="FC4Enhanced-Latewarp-discovery";
+    info.ApplicationDataPath=app.c_str(); info.FeatureInfo=&common;
+    const bool srBefore=query11(a.Get(),info,NVSDK_NGX_Feature_SuperSampling,"sr_preinit");
+    bool exact=false;
+    if(!modules(sr,warp,exact))return 4;
+    if(!srBefore){std::puts("sr_control_failed");return 5;}
+    const bool warpBefore=query11(a.Get(),info,NVSDK_NGX_Feature_Reserved15,"latewarp_preinit_candidate");
+    if(!modules(sr,warp,exact))return 4;
+    if(!initialized) {
+        std::puts("preinit_discovery_only; no feature creation or execution");
+        return warpBefore&&exact?0:6;
+    }
+    // Isolated native D3D11 session, no swapchain or game.
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    const D3D_FEATURE_LEVEL level=D3D_FEATURE_LEVEL_11_0;
+    const auto hr=D3D11CreateDevice(a.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,0,&level,1,
+        D3D11_SDK_VERSION,device.GetAddressOf(),nullptr,context.GetAddressOf());
+    if(FAILED(hr)||!device||!context||context->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return 7;
+    const auto init=NVSDK_NGX_D3D11_Init_with_ProjectID(project.c_str(),NVSDK_NGX_ENGINE_TYPE_CUSTOM,
+        "FC4Enhanced-Latewarp-discovery",app.c_str(),device.Get(),&common);
+    std::printf("init result=0x%08x\n",static_cast<unsigned>(init));
+    if(init!=NVSDK_NGX_Result_Success)return 8;
+    if(!modules(sr,warp,exact)){std::fflush(stdout);ExitProcess(4);}
+    const bool srAfter=query11(a.Get(),info,NVSDK_NGX_Feature_SuperSampling,"sr_initialized");
+    if(!modules(sr,warp,exact)){std::fflush(stdout);ExitProcess(4);}
+    const bool warpAfter=srAfter&&query11(a.Get(),info,NVSDK_NGX_Feature_Reserved15,"latewarp_initialized_candidate");
+    if(!modules(sr,warp,exact)){std::fflush(stdout);ExitProcess(4);}
+    const bool exactAfterDiscovery=exact;
+    NVSDK_NGX_Parameter* caps=nullptr;
+    const auto capResult=NVSDK_NGX_D3D11_GetCapabilityParameters(&caps);
+    std::printf("capability_map result=0x%08x nonnull=%d\n",static_cast<unsigned>(capResult),caps?1:0);
+    if(capResult!=NVSDK_NGX_Result_Success&&caps){std::fflush(stdout);ExitProcess(9);}
+    bool srCap=false;
+    if(capResult==NVSDK_NGX_Result_Success&&caps) {
+        int available=0,driver=1;
+        const auto ar=NVSDK_NGX_Parameter_GetI(caps,NVSDK_NGX_Parameter_SuperSampling_Available,&available);
+        const auto dr=NVSDK_NGX_Parameter_GetI(caps,NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver,&driver);
+        srCap=ar==NVSDK_NGX_Result_Success&&available==1&&dr==NVSDK_NGX_Result_Success&&driver==0;
+        std::printf("sr_capability_positive=%d\n",srCap?1:0);
+        if(NVSDK_NGX_D3D11_DestroyParameters(caps)!=NVSDK_NGX_Result_Success){std::fflush(stdout);ExitProcess(9);}
+    }
+    if(!modules(sr,warp,exact)){std::fflush(stdout);ExitProcess(4);}
+    const bool deviceHealthy=SUCCEEDED(device->GetDeviceRemovedReason());
+    const auto shutdown=NVSDK_NGX_D3D11_Shutdown1(device.Get());
+    std::printf("shutdown result=0x%08x\n",static_cast<unsigned>(shutdown));
+    if(shutdown!=NVSDK_NGX_Result_Success){std::fflush(stdout);ExitProcess(9);}
+    if(!modules(sr,warp,exact))return 4;
+    std::puts("initialized_discovery_only; no Latewarp capability keys, creation, evaluation or support proof");
+    return srAfter&&srCap&&warpAfter&&exactAfterDiscovery&&deviceHealthy?0:10;
+}
+}
+int wmain(int argc,wchar_t** argv) {
+    try{return run(argc,argv);}
+    catch(const std::exception&){std::puts("private_latewarp_environment_refused");return 2;}
+}

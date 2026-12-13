@@ -1,0 +1,27 @@
+#include "nr_menu_selection.hpp"
+#include <cstdio>
+using namespace fc4nr;
+int main() {
+    int failures=0;
+#define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"line %d: %s\n",__LINE__,#x); ++failures; } } while(0)
+    const OfficialEvidence ready{true,true,true,true,true};
+    const MethodEvidence pre{ready,{}}, post{{},ready};
+    for (int a=0;a<=2;++a) for (int b=0;b<=2;++b) {
+        for (int mode=0;mode<=5;++mode) for(int route=0;route<=1;++route) {
+            auto s=selectMenu(mode,route,false,{a,b});
+            CHECK(s.effective==Request::off);
+            if(mode==5) CHECK(s.requested==Request::off);
+            else CHECK(int(s.requested)==(mode!=0&&route==1?b:a));
+        }
+    }
+    CHECK(selectMenu(1,0,false,{1,2},pre,post).effective==Request::preSR);
+    CHECK(selectMenu(1,1,false,{1,2},pre,post).effective==Request::postSR);
+    CHECK(selectMenu(1,1,false,{1,2},pre,{}).effective==Request::off);
+    CHECK(selectMenu(1,1,false,{1,1},pre,post).effective==Request::off);
+    CHECK(selectMenu(0,1,false,{1,2},pre,post).effective==Request::preSR);
+    CHECK(selectMenu(1,1,true,{1,2},pre,post).effective==Request::off);
+    CHECK(selectMenu(5,1,false,{1,2},pre,post).effective==Request::off);
+    CHECK(selectMenu(1,3,false,{1,2},pre,post).effective==Request::off);
+    CHECK(selectMenu(1,0,false,{3,2},pre,post).effective==Request::off);
+    return failures?1:0;
+}

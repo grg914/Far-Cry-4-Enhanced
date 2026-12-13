@@ -5,6 +5,7 @@
 // Rollback: delete this d3d11.dll from the game folder.
 #include "direct_dlaa_backend.hpp"
 #include "enhanced_menu.hpp"
+#include "../neural-rendering/nr_menu_selection.hpp"
 #ifndef FC4_DIRECT_TEST_PROXY
 #include "../native-runtime/game_build_guard.hpp"
 #endif
@@ -203,6 +204,12 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     { wchar_t v[4]{}; if (GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", v, 4) == 1) { const wchar_t c = wchar_t(v[0] & ~0x20); menu.preset = c == L'K' ? 1 : c == L'L' ? 2 : c == L'M' ? 3 : 0; } }
     menu.reflex = cfg.reflex; menu.counter = cfg.fpsOverlay ? 3 : 0; menu.af = cfg.af16 ? 1 : 0;
     if (fc4menu::loadSaved(menu)) {
+        // No qualified NR backend is linked. The empty evidence is deliberate;
+        // only a future verified live adapter can supply it, never the INI.
+        const auto nr = fc4nr::selectMenu(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
+            {menu.nrEnhanced, menu.nrMotor});
+        proxyNote("proxy_nr method=%d requested=%d effective=%d reason=%d enhanced=%d motor=%d",
+            int(nr.method), int(nr.requested), int(nr.effective), int(nr.reason), menu.nrEnhanced, menu.nrMotor);
         static const float scales[] = {1.f, 2.f / 3.f, 0.58f, 0.52f, 1.f / 3.f};
         static const unsigned phases[] = {8, 18, 24, 32, 72};
         if (menu.mode == 5 && !cfg.diag && !cfg.keepMask) {

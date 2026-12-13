@@ -90,7 +90,9 @@ constexpr SettingField kFields[] = {
     {"exposure", &Settings::exposure, 4},
     {"vignette", &Settings::vignette, 1},
     {"lighting", &Settings::lighting, 1},
-    {"water_color", &Settings::waterColor, 1}
+    {"water_color", &Settings::waterColor, 1},
+    {"nr_enhanced", &Settings::nrEnhanced, 2},
+    {"nr_motor", &Settings::nrMotor, 2}
 };
 static_assert(sizeof(kFields)/sizeof(kFields[0]) == kRows, "every menu row must persist");
 }
@@ -371,6 +373,8 @@ const wchar_t* const kHd[] = {L"Jeu d'origine", L"Activ\u00e9"};
 const wchar_t* const kOnOff[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9"};
 const wchar_t* const kHdrWhite[] = {L"Comme Windows", L"100 nits", L"150 nits", L"200 nits", L"250 nits", L"300 nits"};
 const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)"};
+// Preferences only, deliberately not advertised as available inference.
+const wchar_t* const kNrRequest[] = {L"D\u00e9sactiv\u00e9", L"Pre-SR (en attente)", L"Post-SR (en attente)"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
 const wchar_t* const kGrade[] = {L"Jeu d'origine", L"L\u00e9ger", L"Fort", L"R\u00e9duit"};
 const wchar_t* const kExposure[] = {L"Jeu d'origine", L"-0,5 IL", L"-0,25 IL", L"+0,25 IL", L"+0,5 IL"};
@@ -382,6 +386,10 @@ void addRows() noexcept {
     // Pass 271: second DLSS method, the engine's own lower resolution (idea from FarCry4-DLSS, MIT).
     addSelector(kFirstIndex + 29, L"Enhanced : m\u00e9thode DLSS",
         L"Far Cry Enhanced. Enhanced : effets du jeu en pleine r\u00e9solution, qualit\u00e9 maximale. Moteur : le jeu dessine lui-m\u00eame en plus petit, effets compris ; plus rapide, interface nette. Sans effet en DLAA. Pris en compte au prochain lancement du jeu.", kRoute, 2, gShown.route);
+    addSelector(kFirstIndex + 36, L"DLSS NR - Enhanced (pr\u00e9f\u00e9rence)",
+        L"Enregistre le choix NR de la m\u00e9thode Enhanced. Backend NR D3D11 indisponible dans cette version : aucune inf\u00e9rence, m\u00eame si Pre-SR ou Post-SR est s\u00e9lectionn\u00e9.", kNrRequest, 3, gShown.nrEnhanced);
+    addSelector(kFirstIndex + 37, L"DLSS NR - Moteur (pr\u00e9f\u00e9rence)",
+        L"Enregistre ind\u00e9pendamment le choix NR de la m\u00e9thode Moteur. Backend NR D3D11 indisponible dans cette version. Aucune activation, aucune g\u00e9n\u00e9ration d'images.", kNrRequest, 3, gShown.nrMotor);
     addSelector(kFirstIndex + 1, L"Enhanced : preset DLSS",
         L"Far Cry Enhanced. Mod\u00e8le DLSS. Appliqu\u00e9 tout de suite.", kPresets, 4, gShown.preset);
     addSelector(kFirstIndex + 2, L"Enhanced : NVIDIA Reflex",
@@ -582,6 +590,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
+    else if (row >= 36) logLine("menu_nr_preferences enhanced=%d motor=%d effective=0 backend_unavailable", next.nrEnhanced, next.nrMotor);
     else if (row >= 34) logLine("menu_apply_golden lighting=%d water_color=%d launch=%d/%d", next.lighting, next.waterColor, gLaunchLighting, gLaunchWaterColor);
     else if (row >= 30) logLine("menu_apply_grade contrast=%d saturation=%d exposure=%d vignette=%d", next.contrast, next.saturation, next.exposure, next.vignette);
     else if (row == 29) logLine("menu_apply_route route=%d launch=%d", next.route, gLaunchRoute);
