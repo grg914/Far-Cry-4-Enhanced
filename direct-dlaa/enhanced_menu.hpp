@@ -26,6 +26,8 @@ struct Settings {
     int lod{0};      // Pass 258: object detail distance: 0 game, 1 high, 2 extended (live)
     int vegetation{0}; // Pass 258: trees and vegetation detail distance: 0 game, 1 high, 2 ultra (live)
     int shadows{0};  // Pass 258: sun shadow distance: 0 game, 1 high, 2 extended (live)
+    int sharpen{0};  // Pass 259: our sharpening after DLSS/DLAA: 0 off, 1 light, 2 strong (live)
+    int vibrance{0}; // Pass 259: our vibrance after DLSS/DLAA: 0 off, 1 light, 2 strong (live)
 };
 
 // %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini. False: no file or no valid key.
@@ -41,8 +43,8 @@ HRESULT install(const Settings& active) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 12;
-// Row 0..11 of an entry index, false for the game's own entries.
+constexpr int kRows = 14;
+// Row 0..13 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
 Settings withValue(Settings s, int row, int value) noexcept;
@@ -56,6 +58,9 @@ float sharpBias(int sharp) noexcept;
 // value gives the game's own for a row value (1: keep the game's).
 enum class Group { Lod, Vegetation, Shadows };
 float groupFactor(Group g, int value, int field) noexcept;
+// Pass 259: strength given to the runtime's post pass (0: off).
+float sharpenAmount(int sharpen) noexcept;
+float vibranceAmount(int vibrance) noexcept;
 } // namespace detail
 
 } // namespace fc4menu

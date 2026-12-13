@@ -109,6 +109,7 @@ std::atomic<unsigned> gAf16Samplers{0};
 // writes that buffer. Lock-free table keyed by shader (creation threads write,
 // the render thread reads): bit 63 valid, cbuffer size << 32, slot << 16, offset.
 std::atomic<float> gVtBias{0.f};
+std::atomic<float> gPostSharpen{0.f}, gPostVibrance{0.f}; // Pass 259, menu rows
 constexpr unsigned kVtTable = 4096;
 struct VtEntry { std::atomic<const void*> key{}; std::atomic<uint64_t> info{}; };
 VtEntry gVtTable[kVtTable];
@@ -395,6 +396,9 @@ struct Render {
     ComPtr<ID3D11Buffer> params, engineCb; UINT engineCbBytes{};
     ComPtr<ID3D11Texture2D> motion, depth, output, colorCopy; // output at display size in Quality
     ComPtr<ID3D11UnorderedAccessView> motionUav, depthUav;
+    // Pass 259: our sharpening / vibrance pass on the DLSS output (copy -> CS -> output).
+    ComPtr<ID3D11Texture2D> postCopy; ComPtr<ID3D11ShaderResourceView> postSrv; ComPtr<ID3D11UnorderedAccessView> outputUav;
+    ComPtr<ID3D11ComputeShader> postCs; ComPtr<ID3D11Buffer> postCb; bool postFailed{}; unsigned postLogs{};
     UINT sizedW{}, sizedH{};
     UINT prepareFailures{};
     LARGE_INTEGER lastPresent{}, frequency{};
@@ -2050,6 +2054,89 @@ RWTexture2D<float> DepthOut : register(u1);
 }
 )";
 
+// Pass 259: our own post pass on the DLSS/DLAA output, before the game's
+// tone mapping and post effects (the HUD is drawn later, never touched).
+// Works on a compressed copy of the HDR scene (x / (1 + x)) so highlights
+// get no halo. Sharpening: the centre is pushed away from its 4 neighbours,
+// less where the local contrast is already high, and kept inside the
+// neighbours' min/max. Vibrance: saturation raised most on dull colours.
+constexpr char kPostShader[] = R"(
+Texture2D<float4> Src : register(t0);
+RWTexture2D<float4> Dst : register(u0);
+cbuffer Post : register(b0) { float Sharpen, Vibrance; uint W, H; };
+float3 squash(float3 x) { x = max(x, 0); return x / (1 + x); }
+float3 expand(float3 r) { r = min(r, 0.9995); return r / (1 - r); }
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= W || id.y >= H) return;
+    int2 p = int2(id.xy), m = int2(W - 1, H - 1);
+    float4 c4 = Src[p];
+    float3 c = squash(c4.rgb);
+    if (Sharpen > 0) {
+        float3 n = squash(Src[clamp(p + int2(0, -1), 0, m)].rgb), s = squash(Src[clamp(p + int2(0, 1), 0, m)].rgb);
+        float3 w = squash(Src[clamp(p + int2(-1, 0), 0, m)].rgb), e = squash(Src[clamp(p + int2(1, 0), 0, m)].rgb);
+        float3 lo = min(c, min(min(n, s), min(w, e))), hi = max(c, max(max(n, s), max(w, e)));
+        float3 room = saturate(min(lo, 1 - hi) / max(hi, 1e-4));
+        float3 amount = Sharpen * sqrt(room);
+        c = clamp(c + (4 * c - n - s - w - e) * 0.25 * amount, lo, hi);
+    }
+    if (Vibrance > 0) {
+        float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+        float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+        c = saturate(l + (c - l) * (1 + Vibrance * (1 - sat)));
+    }
+    Dst[p] = float4(expand(c), c4.a);
+}
+)";
+bool ensurePost() noexcept {
+    if (gR->postFailed) return false;
+    if (!gR->postCs) {
+        ComPtr<ID3DBlob> blob;
+        D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 16; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        if (FAILED(D3DCompile(kPostShader, sizeof(kPostShader) - 1, "fc4_direct_post", nullptr, nullptr, "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                blob.GetAddressOf(), nullptr)) ||
+            FAILED(gR->device->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, gR->postCs.ReleaseAndGetAddressOf())) ||
+            FAILED(gR->device->CreateBuffer(&bd, nullptr, gR->postCb.ReleaseAndGetAddressOf()))) {
+            gR->postFailed = true; logRaw("post_failed compile\r\n"); return false;
+        }
+    }
+    if (gR->postCopy && gR->outputUav) return true;
+    D3D11_TEXTURE2D_DESC d{}; gR->output->GetDesc(&d);
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(gR->device->CreateTexture2D(&d, nullptr, gR->postCopy.ReleaseAndGetAddressOf())) ||
+        FAILED(gR->device->CreateShaderResourceView(gR->postCopy.Get(), nullptr, gR->postSrv.ReleaseAndGetAddressOf())) ||
+        FAILED(gR->device->CreateUnorderedAccessView(gR->output.Get(), nullptr, gR->outputUav.ReleaseAndGetAddressOf()))) {
+        gR->postFailed = true; gR->postCopy.Reset(); gR->postSrv.Reset(); gR->outputUav.Reset(); logRaw("post_failed resources\r\n"); return false;
+    }
+    return true;
+}
+// Runs on the output NGX just wrote, before it is published.
+void applyPost(ID3D11DeviceContext* c) noexcept {
+    const float sharpen = gPostSharpen.load(std::memory_order_relaxed), vibrance = gPostVibrance.load(std::memory_order_relaxed);
+    if ((sharpen <= 0.f && vibrance <= 0.f) || !gR->output || !ensurePost()) return;
+    D3D11_TEXTURE2D_DESC d{}; gR->output->GetDesc(&d);
+    struct alignas(16) Params { float sharpen, vibrance; UINT w, h; } p{sharpen, vibrance, d.Width, d.Height};
+    c->UpdateSubresource(gR->postCb.Get(), 0, nullptr, &p, 0, 0);
+    c->CopyResource(gR->postCopy.Get(), gR->output.Get());
+    {
+        ComputeScope scope(c);
+        ID3D11ShaderResourceView* srvs[]{gR->postSrv.Get()};
+        ID3D11Buffer* cbs[]{gR->postCb.Get(), nullptr};
+        ID3D11UnorderedAccessView* uavs[]{gR->outputUav.Get(), nullptr};
+        c->CSSetShader(gR->postCs.Get(), nullptr, 0);
+        c->CSSetShaderResources(0, 1, srvs);
+        c->CSSetConstantBuffers(0, 2, cbs);
+        c->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+        c->Dispatch((d.Width + 7) / 8, (d.Height + 7) / 8, 1);
+    }
+    ++gR->st.postPasses;
+    if (gR->postLogs < 4) {
+        ++gR->postLogs;
+        char line[128]; std::snprintf(line, sizeof(line), "post_apply sharpen=%.2f vibrance=%.2f size=%ux%u\r\n", double(sharpen), double(vibrance), d.Width, d.Height);
+        logRaw(line);
+    }
+}
+
 HRESULT ensureProgram() noexcept {
     if (gR->prepareCs && gR->params) return S_OK;
     ComPtr<ID3DBlob> blob;
@@ -2065,6 +2152,7 @@ HRESULT ensureProgram() noexcept {
 void releaseSized() noexcept {
     gR->motion.Reset(); gR->depth.Reset(); gR->output.Reset(); gR->colorCopy.Reset(); gR->outputSrv.Reset();
     gR->motionUav.Reset(); gR->depthUav.Reset(); gR->sizedW = gR->sizedH = 0;
+    gR->postCopy.Reset(); gR->postSrv.Reset(); gR->outputUav.Reset();
 }
 
 // DLSS Quality: the output is at display size; DLAA: at render size.
@@ -2200,6 +2288,7 @@ void onAnchor() noexcept {
     gpuMark(2);
     gR->st.lastBackend = hr;
     if (FAILED(hr)) { gR->backendFailed = true; return; }
+    applyPost(c);
     if (gCfg.quality) {
         gR->publishedScene = res.Get();
         beginFullPhase(c, res.Get()); // the rest of the frame runs on full-size twins
@@ -3423,6 +3512,10 @@ bool installed() noexcept { return gInstalled.load() && !gDead.load(); }
 void setReflexLevel(int level) noexcept { gReflexLevel = level < 0 ? 0 : level > 2 ? 2 : level; }
 void setCounterMode(int mode) noexcept { gCounterMode = mode < 0 ? 0 : mode > 3 ? 3 : mode; }
 void requestFeatureRecreate() noexcept { gRecreateFeature = true; }
+void setPostEffects(float sharpen, float vibrance) noexcept {
+    gPostSharpen = sharpen < 0.f ? 0.f : sharpen > 1.f ? 1.f : sharpen;
+    gPostVibrance = vibrance < 0.f ? 0.f : vibrance > 1.f ? 1.f : vibrance;
+}
 void setTerrainMipBias(float levels) noexcept { gVtBias = levels < -4.f ? -4.f : levels > 0.f ? 0.f : levels; }
 
 RuntimeStats stats() noexcept {

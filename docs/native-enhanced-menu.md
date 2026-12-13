@@ -620,9 +620,9 @@ render config objects the streaming rows already find (CRenderBaseConfig):
 
 | Row | ini | Fields (offset in the config) | Jeu / 1 / 2 |
 | --- | --- | --- | --- |
-| 0x7E0A "Enhanced : distance des détails" | `lod` | geometry +0x868: LodScale +0x74, KillLodScale +0x78 | x1 / x0.75 / x0.5 |
-| 0x7E0B "Enhanced : distance de la végétation" | `vegetation` | geometry: RealTreesLodScale +0x54, ClustersLodScale +0x6c, RealTreeLeafMinSize +0x9c, RealTreeHLeafMinSize +0xa0 | x1 / x0.75 / x0.5 |
-| 0x7E0C "Enhanced : distance des ombres" | `shadows` | both sun shadow configs +0xa98 and +0xb68: SunShadowRange0 +0x30 (kept), Range1 +0x34, Range2 +0x38, NightRange +0x3c | x1 / x1.5, x2 far / x2, x3 far |
+| 0x7E0A "Enhanced : distance des détails" | `lod` | geometry +0x868: LodScale +0x74, KillLodScale +0x78 | x1 / x0.75 / x0.5 (Pass 259: x0.6 / x0.35) |
+| 0x7E0B "Enhanced : distance de la végétation" | `vegetation` | geometry: RealTreesLodScale +0x54, ClustersLodScale +0x6c, RealTreeLeafMinSize +0x9c, RealTreeHLeafMinSize +0xa0 | x1 / x0.75 / x0.5 (Pass 259: x0.6 / x0.3) |
+| 0x7E0C "Enhanced : distance des ombres" | `shadows` | both sun shadow configs +0xa98 and +0xb68: SunShadowRange0 +0x30 (kept), Range1 +0x34, Range2 +0x38, NightRange +0x3c | x1 / x1.5, x2 far / x2, x3 far (Pass 259: x2, x3 far / x3, x5 far) |
 
 Lower LOD scales keep detailed models farther (the game's low quality uses
 the highest scale). Offsets are descriptor id >> 6 of the float field
@@ -636,6 +636,28 @@ writes later (quality changed in its menu) becomes the game's own. Logs:
 `distance_config`, `distance_apply`, `distance_skipped`,
 `menu_apply_distances`. Shadow map size is unchanged, so the far shadows
 are softer; changing it needs the shadow textures recreated (not done).
+
+## Pass 259 — stronger distances, image sharpness and colour vibrance (2026-12-13)
+
+d6c3e95 trial (DLAA, the three distance rows at their maximum): applied from
+launch, re-applied after the game rewrote them once, 2-3 FPS cost. The owner
+asked to push them further: LOD x0.6 / x0.35, vegetation x0.6 / x0.3,
+shadows middle cascade x2 / x3 and far cascade x3 / x5 (80 m becomes 240 or
+400 m), nearest cascade kept.
+
+Two live rows run our own compute pass on the DLSS/DLAA output, right after
+NGX and before publication, so the game's tone mapping, post effects and
+HUD come after it (the HUD is never sharpened): 0x7E0D "Enhanced : netteté
+de l'image" (ini `sharpen`, 0.35 / 0.7) and 0x7E0E "Enhanced : vibrance des
+couleurs" (ini `vibrance`, 0.15 / 0.3). The idea comes from post-process
+presets (sharpen + vibrance); the shader and the values are ours. It works
+on x / (1 + x) of the HDR scene so highlights get no halo; sharpening pushes
+the centre away from its 4 neighbours, less where local contrast is already
+high, clamped to the neighbours' min/max; vibrance raises saturation most
+on dull colours. Cost: one copy and one 8x8 compute dispatch at output size.
+Logs: `post_apply`, `post_failed`, `menu_apply_post`; RuntimeStats
+`postPasses`, checked in the WARP test (section 6e). Off in mode
+"Désactivé" (no runtime).
 
 ## Owner FOV choices
 
