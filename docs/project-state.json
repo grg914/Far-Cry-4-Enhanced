@@ -880,7 +880,7 @@
       "runtime_modified": false,
       "main_modified": false,
       "game_verified": false,
-      "next": "Compare fresh Metro process NR off/on with identical SR; document actual evaluation API before official SDK implementation; no bridge or main changes.",
+      "next": "No repeated module snapshots. Require per-feature evaluation witness or authorized official native D3D11 SDK contract; retain NR disabled and Claude handoff.",
       "policy": "neural-rendering/nr_policy.hpp",
       "test": "neural-rendering/nr_policy_test.cpp",
       "prior_policy_commit": "69f9d0a4fcd49f8416d75d592db368e77df731d1",
@@ -899,7 +899,7 @@
       "priority": "official native D3D11 only; no bridge",
       "handoff": "docs/dlss5-official-d3d11-handoff.md",
       "metro_reference": {
-        "status": "live inventory received; evaluation API unresolved",
+        "status": "owner ON/OFF reports identical; module audit exhausted",
         "script": "audit/inspect_metro_nr.ps1",
         "update_date": "2026-10-22",
         "nr_observed": true,
@@ -919,7 +919,17 @@
         "d3d12_loaded": true,
         "d3d12core_loaded": true,
         "streamline_loaded_observed": false,
-        "fidelityfx_dx12_import": true
+        "fidelityfx_dx12_import": true,
+        "ab_comparison": {
+          "byte_identical": true,
+          "json_equal": true,
+          "observed_modules_on": 10,
+          "observed_modules_off": 10,
+          "d3d11_both": true,
+          "d3d12_both": true,
+          "nr_dll_both": true,
+          "setting_or_restart_independently_verified": false
+        }
       },
       "e23_commit": "2aeb6387f6f718a85916374086517f2dc5c1b4c0",
       "e23_ci_run": 49092753177,
