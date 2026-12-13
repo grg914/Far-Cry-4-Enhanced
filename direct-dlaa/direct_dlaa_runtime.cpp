@@ -2702,7 +2702,7 @@ void subresRestore() noexcept {
     if (!gSubresSettings || !gSubresLease.object) return;
     int seenW=0,seenH=0;bool changed=false;
     const int result=subresWrite(gSubresSettings,false,0,0,0,0,&seenW,&seenH,&changed);
-    char line[100];std::snprintf(line,sizeof(line),"subres_restore result=%d restored=%d\\r\\n",result,changed?1:0);
+    char line[100];std::snprintf(line,sizeof(line),"subres_restore result=%d restored=%d\r\n",result,changed?1:0);
     logRaw(line);
 }
 // Every Present: asks the engine for the render size of the chosen mode.

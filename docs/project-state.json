@@ -704,7 +704,7 @@
       "jobs": "5/5",
       "verified": true
     },
-    "source_checkpoint": "9f5ac94a622a9b535a9f6e1fc60d45b2009a3f4e",
+    "source_checkpoint": "7fac9e85f2ea97559323b9d3987af414e3de4eba",
     "claude_branches_checked": 16,
     "t01": "a0c5e28783b9e99b7b19c4a2f7741b85db4d2053",
     "t02": "eebc57bab37d4efd0f54f5f406742a1c4e0b8985",
@@ -729,7 +729,7 @@
       "jobs": "5/5",
       "verified": true,
       "source_commit": "468165c7bec4d8e8f2bbeb2fcda2e70e43af656b",
-      "new_ci": "T13 CI 49174841470 observed 4/5 success; windows in_progress/null; T14 pending"
+      "new_ci": "T13 CI 49174841470 observed 4/5 success; windows in_progress/null; T14 pending; T14a pending"
     },
     "next": "Verify T14 CI fully; grouped six-case private RTX execution and actual live backend qualification. No game trial until real integration.",
     "owner_trial": {
@@ -848,7 +848,8 @@
       "subres_terminal_restore": true,
       "restore_exact_setting_ownership": true,
       "permanent_publication_failure_terminal": true,
-      "game_verified": false
+      "game_verified": false,
+      "restore_log_crlf": true
     }
   }
 }
