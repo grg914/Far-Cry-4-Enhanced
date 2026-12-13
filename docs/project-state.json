@@ -880,7 +880,7 @@
       "runtime_modified": false,
       "main_modified": false,
       "game_verified": false,
-      "next": "Read-only Metro module observation with NR active; continue official SDK/native D3D11 support gate, no guessed ABI; Claude port isolated module after validation.",
+      "next": "Compare fresh Metro process NR off/on with identical SR; document actual evaluation API before official SDK implementation; no bridge or main changes.",
       "policy": "neural-rendering/nr_policy.hpp",
       "test": "neural-rendering/nr_policy_test.cpp",
       "prior_policy_commit": "69f9d0a4fcd49f8416d75d592db368e77df731d1",
@@ -899,7 +899,7 @@
       "priority": "official native D3D11 only; no bridge",
       "handoff": "docs/dlss5-official-d3d11-handoff.md",
       "metro_reference": {
-        "status": "static inventory received, live module observation pending",
+        "status": "live inventory received; evaluation API unresolved",
         "script": "audit/inspect_metro_nr.ps1",
         "update_date": "2026-10-22",
         "nr_observed": true,
@@ -912,11 +912,22 @@
         "owner_authenticode": "both Valid NVIDIA",
         "d3d11_exports_observed": 10,
         "streamline_matched_files": 0,
-        "loaded_modules_status": "not_requested",
-        "script_fix": "Schema 2 parser correction: reconstructed from schema 1, literal line edits; Windows parser validation pending"
+        "loaded_modules_status": "observed",
+        "script_fix": "owner schema 2 report successful",
+        "sr_nr_loaded_together": true,
+        "d3d11_loaded": true,
+        "d3d12_loaded": true,
+        "d3d12core_loaded": true,
+        "streamline_loaded_observed": false,
+        "fidelityfx_dx12_import": true
       },
       "e23_commit": "2aeb6387f6f718a85916374086517f2dc5c1b4c0",
-      "e23_ci_run": 49092753177
+      "e23_ci_run": 49092753177,
+      "nr_d3d11_preflight_ci": {
+        "commit": "e13b8ef978ec7bd9466365b2f0ce65eaad51be85",
+        "run": 49092841323,
+        "jobs": "5/5"
+      }
     }
   },
   "pending_ci": null
