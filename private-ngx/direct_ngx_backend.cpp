@@ -47,6 +47,7 @@ bool ordinaryDirectory(const std::wstring& p) noexcept {
 
 class NgxBackend final : public Backend {
 public:
+    explicit NgxBackend(bool ldrScene) noexcept : ldrScene_(ldrScene) {}
     HRESULT prepare(ID3D11DeviceContext* c, UINT w, UINT h, UINT ow, UINT oh) noexcept override {
         if (broken_ || !c || w < 64 || h < 36 || ow < w || oh < h) return E_INVALIDARG;
         const bool quality = ow != w || oh != h; // any upscaling mode
@@ -83,8 +84,11 @@ public:
         create.Feature.InWidth = w; create.Feature.InHeight = h;
         create.Feature.InTargetWidth = ow; create.Feature.InTargetHeight = oh;
         create.Feature.InPerfQualityValue = perf;
-        create.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure |
-            NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
+        // Enhanced/DLAA consumes the linear HDR scene; Moteur consumes the
+        // game's already tone-mapped LDR picture. Match that real contract.
+        create.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
+        if (!ldrScene_) create.InFeatureCreateFlags |= NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
+        note(ldrScene_ ? "ngx_scene_encoding=ldr\r\n" : "ngx_scene_encoding=hdr\r\n");
         const auto made = NGX_D3D11_CREATE_DLSS_EXT(c, &feature_, params_, &create);
         unsigned preset = 0;
         const bool readback = ok(NVSDK_NGX_Parameter_GetUI(params_, presetHint, &preset));
@@ -175,12 +179,13 @@ private:
     NVSDK_NGX_FeatureCommonInfo common_{};
     NVSDK_NGX_Parameter* caps_{}, *params_{};
     NVSDK_NGX_Handle* feature_{};
+    const bool ldrScene_;
     bool initialized_{}, broken_{};
 };
 } // namespace
 
 // The SDK is intentionally never shut down: the process owns it until exit,
 // matching the existing private host's quarantine policy.
-Backend* createBackend() noexcept { return new (std::nothrow) NgxBackend(); }
+Backend* createBackend(bool ldrScene) noexcept { return new (std::nothrow) NgxBackend(ldrScene); }
 
 } // namespace fc4direct

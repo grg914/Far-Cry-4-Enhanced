@@ -11,5 +11,5 @@ public:
     void release(ID3D11DeviceContext*) noexcept override {}
 };
 }
-Backend* createBackend() noexcept { return new (std::nothrow) NullBackend(); }
+Backend* createBackend(bool) noexcept { return new (std::nothrow) NullBackend(); }
 }

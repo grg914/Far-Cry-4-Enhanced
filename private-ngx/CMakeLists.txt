@@ -149,8 +149,9 @@ if(FC4_NGX_FRAME_BACKEND)
       COMMAND "$<TARGET_FILE:enhanced_menu_test>"
       COMMAND "$<TARGET_FILE:neural_rendering_menu_test>"
       COMMAND "$<TARGET_FILE:warp_dx12_present_test>"
+      COMMAND "$<TARGET_FILE:warp_subres_color_test>"
       VERBATIM USES_TERMINAL)
-    add_dependencies(FC4DirectDlaaChecks FC4DirectDlaaProxy warp_direct_dlaa_test direct_dlaa_core_test enhanced_menu_test neural_rendering_menu_test warp_dx12_present_test)
+    add_dependencies(FC4DirectDlaaChecks FC4DirectDlaaProxy warp_direct_dlaa_test direct_dlaa_core_test enhanced_menu_test neural_rendering_menu_test warp_dx12_present_test warp_subres_color_test)
   endif()
   option(FC4_NGX_PRIVATE_PROXY "Build explicit-host private NGX proxy (not a release kit)" OFF)
   option(FC4_NGX_PRIVATE_PERMISSIVE_DIAGNOSTIC "Private opt-in partial-raster camera-only experiment; never distribute" OFF)

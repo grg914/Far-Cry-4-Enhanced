@@ -1,5 +1,6 @@
 // Direct DLAA route — Windows runtime. See direct_dlaa_runtime.hpp.
 #include "direct_dlaa_runtime.hpp"
+#include "subres_color.hpp"
 #include "af16_scope.hpp"
 #include "dxbc_rdef.hpp"
 #include "enhanced_menu.hpp"
@@ -2314,9 +2315,9 @@ RWTexture2D<float> DepthOut : register(u1);
 constexpr char kPostShader[] = R"(
 Texture2D<float4> Src : register(t0);
 RWTexture2D<float4> Dst : register(u0);
-cbuffer Post : register(b0) { float Sharpen, Vibrance; uint W, H; float Contrast, Saturation, Gain, Pad; };
-float3 squash(float3 x) { x = max(x, 0); return x / (1 + x); }
-float3 expand(float3 r) { r = min(r, 0.9995); return r / (1 - r); }
+cbuffer Post : register(b0) { float Sharpen, Vibrance; uint W, H; float Contrast, Saturation, Gain, Ldr; };
+float3 squash(float3 x) { x = max(x, 0); return Ldr != 0 ? saturate(x) : x / (1 + x); }
+float3 expand(float3 r) { if (Ldr != 0) return saturate(r); r = min(r, 0.9995); return r / (1 - r); }
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     if (id.x >= W || id.y >= H) return;
@@ -2379,7 +2380,7 @@ void applyPost(ID3D11DeviceContext* c) noexcept {
     if (!postActive() || gPostFinal.load(std::memory_order_relaxed) || !gR->output || !ensurePost()) return;
     D3D11_TEXTURE2D_DESC d{}; gR->output->GetDesc(&d);
     struct alignas(16) Params { float sharpen, vibrance; UINT w, h; float contrast, saturation, gain, pad; } p{sharpen, vibrance, d.Width, d.Height,
-        contrast, saturation, std::exp2(exposure), 0.f};
+        contrast, saturation, std::exp2(exposure), gCfg.subres ? 1.f : 0.f};
     c->UpdateSubresource(gR->postCb.Get(), 0, nullptr, &p, 0, 0);
     c->CopyResource(gR->postCopy.Get(), gR->output.Get());
     {
@@ -2705,35 +2706,6 @@ void subresApply() noexcept {
     }
 }
 
-constexpr char kSubresInShader[] = R"(
-Texture2D<float4> Src : register(t0);
-RWTexture2D<float4> Dst : register(u0);
-cbuffer P : register(b0) { uint W, H, Pad0, Pad1; };
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= W || id.y >= H) return;
-    float3 r = min(saturate(Src[id.xy].rgb), 0.9995);
-    Dst[id.xy] = float4(r / (1 - r), 1);
-}
-)";
-constexpr char kSubresOutShader[] = R"(
-Texture2D<float4> Src : register(t0);
-Texture2D<float4> Game : register(t1);
-RWTexture2D<unorm float4> Dst : register(u0);
-cbuffer P : register(b0) { uint W, H, KeepAlpha, Encode; };
-float3 toSrgb(float3 c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055; }
-float3 toLinear(float3 c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= W || id.y >= H) return;
-    float3 x = max(Src[id.xy].rgb, 0);
-    float3 c = saturate(x / (1 + x));
-    // The game wrote its small picture and its enlarged one through views of
-    // different kinds (sRGB / not): the bytes it would have stored.
-    if (Encode == 1) c = toSrgb(c); else if (Encode == 2) c = toLinear(c);
-    Dst[id.xy] = float4(c, KeepAlpha ? Game[id.xy].a : 1);
-}
-)";
 DXGI_FORMAT unormOf(DXGI_FORMAT f) noexcept {
     switch (f) {
     case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: return DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -2921,11 +2893,15 @@ void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStenci
         logRaw(line);
     }
     if (!ldr || dsv) return;
-    // The scene is over (LDR picture, no depth): never shift what follows,
-    // even if the hash-listed anchor was not drawn (another shader variant).
+    // Do not end scene jitter on a small unrelated LDR target. Only a
+    // render-size finished-picture candidate or its full-size destination
+    // can be the SubResolution seam.
+    const bool small = d.Width == gR->width && d.Height == gR->height;
+    const bool large = gR->subresSmall && count == 1 && d.Width == outputWidth() && d.Height == outputHeight();
+    if (!small && !large) return;
     if (!gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
-    if (d.Width == gR->width && d.Height == gR->height) { gR->subresSmall = tex; gR->subresSmallSrgb = srgb; }
-    else if (gR->subresSmall && count == 1 && d.Width == outputWidth() && d.Height == outputHeight()) {
+    if (small) { gR->subresSmall = tex; gR->subresSmallSrgb = srgb; }
+    else if (large) {
         gR->subresLarge = tex; gR->subresLargeDraws = 0; gR->subresLargeSrgb = srgb;
     }
 }

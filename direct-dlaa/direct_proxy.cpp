@@ -246,7 +246,7 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", cfg.logPath, 260);
     if (!n || n >= 260 || cfg.logPath[1] != L':') cfg.logPath[0] = 0;
     static CopyBackend copy;
-    fc4direct::Backend* backend = copyStage() ? static_cast<fc4direct::Backend*>(&copy) : fc4direct::createBackend();
+    fc4direct::Backend* backend = copyStage() ? static_cast<fc4direct::Backend*>(&copy) : fc4direct::createBackend(cfg.subres);
     if (!backend) { proxyNote("proxy_backend_alloc_failed"); return; }
     const HRESULT installed = fc4direct::install(device.Get(), chain ? *chain : nullptr, backend, cfg);
     proxyNote("proxy_install hr=0x%08lx", (unsigned long)installed);

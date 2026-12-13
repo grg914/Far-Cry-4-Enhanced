@@ -83,6 +83,9 @@ if(WIN32 AND MSVC)
   # PUBLIC: consumers outside this directory (private-ngx) need C++17 too.
   target_compile_features(FC4DirectRuntime PUBLIC cxx_std_17)
   target_link_libraries(FC4DirectRuntime PUBLIC minhook d3d11 dxgi d3dcompiler bcrypt user32 shell32)
+  add_executable(warp_subres_color_test ../direct-dlaa/warp_subres_color_test.cpp)
+  target_link_libraries(warp_subres_color_test PRIVATE d3d11 d3dcompiler)
+  add_test(NAME native_warp_subres_color COMMAND warp_subres_color_test)
   add_executable(warp_direct_dlaa_test ../direct-dlaa/warp_direct_dlaa_test.cpp)
   target_link_libraries(warp_direct_dlaa_test PRIVATE FC4DirectRuntime user32 dbghelp)
   # Pass 271: debug info in the objects and a PDB next to the test, so that a
