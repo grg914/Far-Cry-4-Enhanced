@@ -12,6 +12,14 @@ constexpr bool latewarpRequested(int mode, int route, bool diagnostic, Preferenc
     return !diagnostic && mode >= 0 && mode <= 4 && route >= 0 && route <= 1 &&
         (mode != 0 && route == 1 ? p.motor : p.enhanced) == 1;
 }
+// Frame Warp request raises the classic Reflex floor to Low Latency.
+ // Retain the user's original classic preference, including Boost; removing
+ // the Frame Warp request restores it. Native mode has no Reflex runtime.
+constexpr int reflexLevel(int mode, int route, bool diagnostic, int classic, Preferences warp) noexcept {
+    if (mode < 0 || mode > 4) return 0;
+    const int level = classic < 0 ? 0 : classic > 2 ? 2 : classic;
+    return level == 0 && latewarpRequested(mode, route, diagnostic, warp) ? 1 : level;
+}
 struct MethodEvidence { OfficialEvidence pre{}, post{}; };
 struct MenuSelection {
     Method method{Method::enhanced};

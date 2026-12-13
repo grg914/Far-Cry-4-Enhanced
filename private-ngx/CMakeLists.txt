@@ -59,6 +59,13 @@ if(FC4_NGX_NR_DISCOVERY)
   else()
     target_link_libraries(fc4_private_nr_discovery PRIVATE d3d12)
   endif()
+  option(FC4_NGX_NR_PUBLIC_EXECUTION "Isolated experimental native D3D11 NR/SR evaluation using public general SDK, default OFF" OFF)
+  if(FC4_NGX_NR_PUBLIC_EXECUTION)
+    if(NOT FC4_NGX_NR_NATIVE11_ONLY)
+      message(FATAL_ERROR "Public NR execution candidate is D3D11-only")
+    endif()
+    target_compile_definitions(fc4_private_nr_discovery PRIVATE FC4_NR_PUBLIC_EXECUTION=1)
+  endif()
   # Optional licensed Remix NR definitions: never fetch, copy or redistribute.
   # Caller supplies exact locally reviewed header digest; no guessed keys.
   set(FC4_NGX_NR_DEFS_ROOT "" CACHE PATH "Authorized local NR SDK package root")
@@ -135,8 +142,11 @@ if(FC4_NGX_FRAME_BACKEND)
     add_custom_target(FC4DirectDlaaChecks
       COMMAND "$<TARGET_FILE:direct_dlaa_core_test>"
       COMMAND "$<TARGET_FILE:warp_direct_dlaa_test>"
+      COMMAND "$<TARGET_FILE:enhanced_menu_test>"
+      COMMAND "$<TARGET_FILE:neural_rendering_menu_test>"
+      COMMAND "$<TARGET_FILE:warp_dx12_present_test>"
       VERBATIM USES_TERMINAL)
-    add_dependencies(FC4DirectDlaaChecks FC4DirectDlaaProxy warp_direct_dlaa_test direct_dlaa_core_test)
+    add_dependencies(FC4DirectDlaaChecks FC4DirectDlaaProxy warp_direct_dlaa_test direct_dlaa_core_test enhanced_menu_test neural_rendering_menu_test warp_dx12_present_test)
   endif()
   option(FC4_NGX_PRIVATE_PROXY "Build explicit-host private NGX proxy (not a release kit)" OFF)
   option(FC4_NGX_PRIVATE_PERMISSIVE_DIAGNOSTIC "Private opt-in partial-raster camera-only experiment; never distribute" OFF)

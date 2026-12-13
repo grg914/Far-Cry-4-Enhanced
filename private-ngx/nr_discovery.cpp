@@ -206,7 +206,7 @@ int publicNativePreflight(IDXGIAdapter* adapter,const std::string& project,
         "public_native11_preflight_inconclusive_for_NR; no creation or evaluation");
     return evidence?0:15;
 }
-#ifdef FC4_NR_CAPABILITY_DEFS
+#if defined(FC4_NR_CAPABILITY_DEFS) || defined(FC4_NR_PUBLIC_EXECUTION)
 // Real general NGX API, not a feature-specific NR creation contract.
 // Independent maps so the SR control cannot seed the NR query.
 bool scratchQuery(bool d12,NVSDK_NGX_Feature feature,const char* label) {
@@ -570,7 +570,7 @@ void releaseSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query* 
     retire11(device,context,event);
 }
 bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
-    const fs::path& sr,const fs::path& nr,bool evaluate,bool coexist) {
+    const fs::path& sr,const fs::path& nr,bool evaluate,bool coexist,bool publicTrial) {
     if(!device||!context||context->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
        module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
        module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)return false;
@@ -599,8 +599,11 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
     NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Enabled",1u);
     NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Width",nrWidth);
     NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Height",nrHeight);
-    NVSDK_NGX_Parameter_SetI(p,NVSDK_NGX_Parameter_DLSSNR_Hint_Render_Preset,
+#ifdef FC4_NR_CAPABILITY_DEFS
+    if(!publicTrial) NVSDK_NGX_Parameter_SetI(p,NVSDK_NGX_Parameter_DLSSNR_Hint_Render_Preset,
         NVSDK_NGX_DLSSNR_Hint_Render_Preset_B);
+#endif
+    if(publicTrial) std::puts("nr_public_candidate_runtime_default_preset; no private capability or model claim");
     if(module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
        module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)
         creationAbort("nr_d3d11_module_changed_before_create");
@@ -850,7 +853,7 @@ bool createNr12(ID3D12Device* device,const fs::path& sr,const fs::path& nr,bool 
 #endif
 int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& project,
     const wchar_t* data,NVSDK_NGX_FeatureCommonInfo& common,
-    const fs::path& sr,const fs::path& nr,bool scratch,bool create,bool evaluate,bool coexist) {
+    const fs::path& sr,const fs::path& nr,bool scratch,bool create,bool evaluate,bool coexist,bool publicTrial) {
     ComPtr<ID3D11Device> d11;
     ComPtr<ID3D11DeviceContext> c11;
     HRESULT hr;
@@ -892,16 +895,29 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
         static_cast<unsigned>(caps),params?1:0);
     bool positive=false,control=false;
     if(caps==NVSDK_NGX_Result_Success&&params) {
-        int srAvailable=0,needsDriver=0,nrAvailable=0,featureInit=0;
+        int srAvailable=0,srNeedsDriver=1;
         control=capInt(params,NVSDK_NGX_Parameter_SuperSampling_Available,
             "sr_available",srAvailable)&&srAvailable==1;
-        const bool driverKnown=capInt(params,NVSDK_NGX_Parameter_DLSSNR_NeedsUpdatedDriver,
-            "nr_needs_updated_driver",needsDriver);
-        const bool availabilityKnown=capInt(params,NVSDK_NGX_Parameter_DLSSNR_Available,
-            "nr_available",nrAvailable);
-        capInt(params,NVSDK_NGX_Parameter_DLSSNR_FeatureInitResult,
-            "nr_feature_init_result",featureInit);
-        positive=driverKnown&&needsDriver==0&&availabilityKnown&&nrAvailable==1;
+        if(publicTrial) {
+            // Caller required positive generic Reserved18 discovery first.
+            // This is only admission to an isolated experimental Create/Evaluate,
+            // never an NR capability-positive result. No invented capability keys.
+            control=control&&capInt(params,NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver,
+                "sr_needs_updated_driver",srNeedsDriver)&&srNeedsDriver==0;
+            positive=control;
+        }
+#ifdef FC4_NR_CAPABILITY_DEFS
+        else {
+            int needsDriver=0,nrAvailable=0,featureInit=0;
+            const bool driverKnown=capInt(params,NVSDK_NGX_Parameter_DLSSNR_NeedsUpdatedDriver,
+                "nr_needs_updated_driver",needsDriver);
+            const bool availabilityKnown=capInt(params,NVSDK_NGX_Parameter_DLSSNR_Available,
+                "nr_available",nrAvailable);
+            capInt(params,NVSDK_NGX_Parameter_DLSSNR_FeatureInitResult,
+                "nr_feature_init_result",featureInit);
+            positive=driverKnown&&needsDriver==0&&availabilityKnown&&nrAvailable==1;
+        }
+#endif
     }
     const auto srState=module(L"nvngx_dlss.dll",sr),nrState=module(L"nvngx_dlssnr.dll",nr);
     std::printf("after_capabilities sr_module=%s nr_module=%s\n",
@@ -941,10 +957,10 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
     bool createPositive=false;
     if(create&&control&&positive&&srState==ModuleState::pinned&&nrState==ModuleState::pinned) {
 #ifdef FC4_NR_NATIVE11_ONLY
-        createPositive=createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist);
+        createPositive=createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist,publicTrial);
 #else
         createPositive=d12?createNr12(device12.Get(),sr,nr,evaluate):
-            createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist);
+            createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist,publicTrial);
 #endif
     }
 #ifdef FC4_NR_NATIVE11_ONLY
@@ -958,7 +974,8 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
     if(srState==ModuleState::unexpected||nrState==ModuleState::unexpected||unexpectedScratchModule)return 4;
     if(!control){std::puts("initialized_sr_control_failed");return 5;}
     if(!positive){std::puts("initialized_nr_capability_not_positive");return 10;}
-    std::puts(create?"initialized_nr_capability_positive; see separate creation result":"initialized_nr_capability_positive_only; no creation or evaluation");
+    if(publicTrial) std::puts("public_nr_candidate_admission_only; see actual create/evaluate/readback results; no private capability claim");
+    else std::puts(create?"initialized_nr_capability_positive; see separate creation result":"initialized_nr_capability_positive_only; no creation or evaluation");
     // Lack of residency is not proof of refusal, but is insufficient to
     // attribute this capability result to the reviewed runtime.
     if(nrState!=ModuleState::pinned)return 11;
@@ -970,7 +987,11 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
 int run(int argc,wchar_t** argv) {
     const bool scratch=argc==7&&std::wstring_view(argv[6])==L"--generic-scratch";
     const std::wstring_view mode=argc==7?std::wstring_view(argv[6]):std::wstring_view{};
-    const bool coexist=mode==L"--coexist-nr-sr-d3d11";
+    const bool publicTrial=mode==L"--evaluate-nr-sr-public-d3d11";
+#ifndef FC4_NR_PUBLIC_EXECUTION
+    if(publicTrial){std::puts("public_nr_execution_not_built; explicit experimental opt-in required");return 2;}
+#endif
+    const bool coexist=publicTrial||mode==L"--coexist-nr-sr-d3d11";
     const bool nativeMode=coexist||mode==L"--create-nr-d3d11"||mode==L"--evaluate-nr-d3d11";
     const bool bridgeMode=mode==L"--create-nr-d3d12"||mode==L"--evaluate-nr-d3d12";
     const bool evaluate=coexist||mode==L"--evaluate-nr-d3d11"||mode==L"--evaluate-nr-d3d12";
@@ -978,11 +999,11 @@ int run(int argc,wchar_t** argv) {
     const bool publicPreflight=mode==L"--native-public-preflight";
     const bool initialized=create||scratch||mode==L"--initialized-capabilities";
     if((argc!=6&&!initialized&&!publicPreflight)||std::wstring_view(argv[1])!=L"--confirm-authorized-nr-use"){
-        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--native-public-preflight|--initialized-capabilities|--generic-scratch|--create-nr-d3d11|--evaluate-nr-d3d11|--coexist-nr-sr-d3d11|--create-nr-d3d12|--evaluate-nr-d3d12]");
+        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--native-public-preflight|--initialized-capabilities|--generic-scratch|--create-nr-d3d11|--evaluate-nr-d3d11|--coexist-nr-sr-d3d11|--evaluate-nr-sr-public-d3d11|--create-nr-d3d12|--evaluate-nr-d3d12]");
         return 2;
     }
 #ifndef FC4_NR_CAPABILITY_DEFS
-    if(initialized){std::puts("initialized_capabilities_not_built; local NR definitions required");return 2;}
+    if(initialized&&!publicTrial){std::puts("initialized_capabilities_not_built; local NR definitions required");return 2;}
 #endif
     const std::wstring_view api=argv[2];
     if(api!=L"d3d11"&&api!=L"d3d12")return 2;
@@ -1048,14 +1069,14 @@ int run(int argc,wchar_t** argv) {
     // A query may unload the DLL before returning. Do not attribute the result
     // to the pinned file unless residency is observed; even then no execution
     // or actual NR support is established by this query.
-    std::puts("discovery_only; no device, session, feature creation or evaluation; not NR availability");
+    std::puts("discovery_phase_only; not NR availability or execution evidence");
     if(!control){std::puts("sr_control_failed_result_inconclusive");return 5;}
     if(publicPreflight)
         return publicNativePreflight(a.Get(),project,app.c_str(),common,sr,nr,nrSupport);
     if(!nrSupport){std::puts("reserved18_not_admitted_by_discovery");return 6;}
     std::puts("reserved18_discovery_positive_only");
-#ifdef FC4_NR_CAPABILITY_DEFS
-    if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr,scratch,create,evaluate,coexist);
+#if defined(FC4_NR_CAPABILITY_DEFS) || defined(FC4_NR_PUBLIC_EXECUTION)
+    if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr,scratch,create,evaluate,coexist,publicTrial);
 #endif
     return 0;
 }

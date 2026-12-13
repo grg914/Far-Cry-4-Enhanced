@@ -27,9 +27,18 @@ int main() {
         for (int mode=0;mode<=5;++mode) for(int route=0;route<=1;++route) {
             CHECK(latewarpRequested(mode,route,false,{a,b}) == (mode<5 && (mode!=0&&route==1?b:a)==1));
             CHECK(!latewarpRequested(mode,route,true,{a,b}));
+            for (int classic=0;classic<=2;++classic) {
+                const bool warp=mode<5 && (mode!=0&&route==1?b:a)==1;
+                CHECK(reflexLevel(mode,route,false,classic,{a,b}) == (mode==5?0:classic==0&&warp?1:classic));
+                CHECK(reflexLevel(mode,route,true,classic,{a,b}) == (mode==5?0:classic));
+            }
         }
     }
     CHECK(!latewarpRequested(1,3,false,{1,1}));
     CHECK(!latewarpRequested(1,1,false,{1,2}));
+    CHECK(reflexLevel(0,1,false,0,{1,0})==1);
+    CHECK(reflexLevel(1,1,false,0,{1,0})==0);
+    CHECK(reflexLevel(1,1,false,2,{0,1})==2);
+    CHECK(reflexLevel(1,1,false,0,{0,0})==0);
     return failures?1:0;
 }

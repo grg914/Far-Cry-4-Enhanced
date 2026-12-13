@@ -33,6 +33,7 @@
 //              Two such objects in the dump (both written here).
 #include "enhanced_menu.hpp"
 #include "direct_dlaa_runtime.hpp"
+#include "../neural-rendering/nr_menu_selection.hpp"
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
@@ -328,6 +329,7 @@ int gLaunchHd = 0;            // HD textures (patch_hd) this launch started with
 int gLaunchDx12 = 0;          // Pass 269: Direct3D 12 presentation this launch started with
 int gLaunchLighting = 0;      // Pass 273: Golden Path lighting / water packages (patch_hd) this launch started with
 int gLaunchWaterColor = 0;
+bool gLaunchDiagnostic = false;
 int gLaunchRoute = 0;         // Pass 271: DLSS method this launch runs with
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
@@ -400,9 +402,9 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 2, L"Enhanced : NVIDIA Reflex",
         L"Far Cry Enhanced. R\u00e9duit la latence. Appliqu\u00e9 tout de suite.", kReflex, 3, gShown.reflex);
     addSelector(kFirstIndex + 38, L"Reflex 2 - Enhanced (pr\u00e9f\u00e9rence)",
-        L"Frame Warp pour la m\u00e9thode Enhanced, ind\u00e9pendant de Reflex classique. Backend Latewarp non qualifi\u00e9 : choix enregistr\u00e9, sans effet pour cette version.", kLatewarpRequest, 2, gShown.latewarpEnhanced);
+        L"Frame Warp pour la m\u00e9thode Enhanced. Active au minimum Reflex classique, conserve Boost. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpEnhanced);
     addSelector(kFirstIndex + 39, L"Reflex 2 - Moteur (pr\u00e9f\u00e9rence)",
-        L"Frame Warp pour la m\u00e9thode Moteur. Backend Latewarp non qualifi\u00e9 : choix enregistr\u00e9, sans effet pour cette version.", kLatewarpRequest, 2, gShown.latewarpMotor);
+        L"Frame Warp pour la m\u00e9thode Moteur. Active au minimum Reflex classique, conserve Boost. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpMotor);
     addSelector(kFirstIndex + 3, L"Enhanced : compteur",
         L"Far Cry Enhanced. Compteur en haut \u00e0 gauche. Appliqu\u00e9 tout de suite.", kCounter, 4, gShown.counter);
     addSelector(kFirstIndex + 4, L"Enhanced : filtrage anisotrope",
@@ -576,7 +578,15 @@ void applyOurs(int row, uint32_t value) noexcept {
         if (gSettingsDirty) gSettingsDirty = !save(gShown);
         return;
     }
-    if (next.reflex != gShown.reflex) fc4direct::setReflexLevel(next.reflex);
+    // Use the actual launch route, not a method change pending restart.
+    const auto reflexFor = [](const Settings& s) {
+        return fc4nr::reflexLevel(gLaunchMode, gLaunchRoute, gLaunchDiagnostic, s.reflex,
+            {s.latewarpEnhanced, s.latewarpMotor});
+    };
+    if (reflexFor(next) != reflexFor(gShown)) {
+        fc4direct::setReflexLevel(reflexFor(next));
+        logLine("menu_reflex_classic requested=%d effective=%d launch_route=%d", next.reflex, reflexFor(next), gLaunchRoute);
+    }
     if (next.counter != gShown.counter) fc4direct::setCounterMode(next.counter);
     if (next.preset != gShown.preset) { applyPresetEnvironment(next.preset); fc4direct::requestFeatureRecreate(); }
     if (next.sharp != gShown.sharp) fc4direct::setTerrainMipBias(sharpBias(next.sharp));
@@ -1435,7 +1445,7 @@ void logMods(const Settings& s) noexcept {
     logLine("mods_menu hd_textures=%d lighting=%d water_color=%d applied=%s", s.hdTextures, s.lighting, s.waterColor, applied);
 }
 
-HRESULT install(const Settings& active) noexcept {
+HRESULT install(const Settings& active, bool diagnostic) noexcept {
     static std::atomic<bool> once{false};
     if (once.exchange(true)) return S_FALSE;
     gShown = active;
@@ -1444,6 +1454,7 @@ HRESULT install(const Settings& active) noexcept {
     gLaunchMip0 = active.mip0;
     gLaunchHd = active.hdTextures;
     gLaunchRoute = active.route;
+    gLaunchDiagnostic = diagnostic;
     gLaunchLighting = active.lighting;
     gLaunchWaterColor = active.waterColor;
     gLaunchDx12 = active.dx12;

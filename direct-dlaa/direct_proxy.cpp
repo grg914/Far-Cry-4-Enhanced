@@ -232,7 +232,10 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
             // Pass 271: the engine's SubResolution instead of render-scale textures.
             if (menu.route == 1 && mode != 0) { cfg.subres = true; cfg.quality = false; proxyNote("proxy_subres scale=%.3f phases=%u", double(cfg.scale), phases[mode]); }
         }
-        cfg.reflex = menu.reflex; cfg.fpsOverlay = menu.counter != 0; cfg.counter = menu.counter ? menu.counter : 3;
+        cfg.reflex = fc4nr::reflexLevel(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
+            menu.reflex, {menu.latewarpEnhanced, menu.latewarpMotor});
+        proxyNote("proxy_reflex_classic requested=%d effective=%d", menu.reflex, cfg.reflex);
+        cfg.fpsOverlay = menu.counter != 0; cfg.counter = menu.counter ? menu.counter : 3;
         cfg.af16 = menu.af == 1;
         fc4menu::applyPresetEnvironment(menu.preset);
         proxyNote("proxy_menu_settings mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d",
@@ -247,7 +250,7 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     if (!backend) { proxyNote("proxy_backend_alloc_failed"); return; }
     const HRESULT installed = fc4direct::install(device.Get(), chain ? *chain : nullptr, backend, cfg);
     proxyNote("proxy_install hr=0x%08lx", (unsigned long)installed);
-    if (SUCCEEDED(installed)) proxyNote("proxy_menu hr=0x%08lx", (unsigned long)fc4menu::install(menu));
+    if (SUCCEEDED(installed)) proxyNote("proxy_menu hr=0x%08lx", (unsigned long)fc4menu::install(menu, copyStage() || cfg.diag || cfg.keepMask != 0));
     OutputDebugStringA(SUCCEEDED(installed) ? "fc4_direct_dlaa_installed" : "fc4_direct_dlaa_install_failed");
 }
 } // namespace

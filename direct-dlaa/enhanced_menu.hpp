@@ -67,7 +67,7 @@ void applyPresetEnvironment(int preset) noexcept;
 
 // Starts the page watcher (background thread). `active` = settings the runtime started with.
 // S_FALSE: unknown FC64.dll bytes, nothing done.
-HRESULT install(const Settings& active) noexcept;
+HRESULT install(const Settings& active, bool diagnostic = false) noexcept;
 
 // Pure helpers, shared with the portable test.
 namespace detail {
