@@ -897,7 +897,16 @@
         "jobs": "5/5"
       },
       "priority": "official native D3D11 only; no bridge",
-      "handoff": "docs/dlss5-official-d3d11-handoff.md"
+      "handoff": "docs/dlss5-official-d3d11-handoff.md",
+      "metro_reference": {
+        "status": "owner-installed reference metadata pending",
+        "script": "audit/inspect_metro_nr.ps1",
+        "update_date": "2026-10-22",
+        "nr_observed": true,
+        "d3d11_evaluation_proven": false
+      },
+      "e23_commit": "2aeb6387f6f718a85916374086517f2dc5c1b4c0",
+      "e23_ci_run": 49092753177
     }
   },
   "pending_ci": null
