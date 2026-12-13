@@ -14,6 +14,7 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ('fc4e-mods-test-' + [Guid]::NewGui
 $tool = Join-Path $root 'tool'; $game = Join-Path $root 'game'; $search = Join-Path $root 'search'; $local = Join-Path $root 'local'
 foreach ($d in $tool, (Join-Path $game 'bin'), (Join-Path $game 'data_win32'), $search, $local) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
 $failures = 0
+$originalLocalAppData = $env:LOCALAPPDATA
 function Check([bool]$Ok, [string]$What) { if (-not $Ok) { Write-Host "FAIL $What"; $script:failures++ } else { Write-Host "ok   $What" } }
 function Sha([byte[]]$Data) { $s = [Security.Cryptography.SHA256]::Create(); try { -join ($s.ComputeHash($Data) | ForEach-Object { $_.ToString('x2') }) } finally { $s.Dispose() } }
 function ShaFile([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
@@ -99,7 +100,12 @@ try {
         }
         golden = [ordered]@{ title = 'test golden'; zip = 'FC4GoldenPath*.zip'; inner = '_FC4_GoldenPath.bin'; size = $binBytes.Length; sha256 = (Sha $binBytes); packages = $goldenPins }
     }
-    Copy-Item -LiteralPath (Join-Path $repo 'private-ngx\fc4e_mods.ps1') -Destination $tool
+    # Only the disposable fixture copy gets an isolated known-folder resolver.
+    # Never use or delete the real user's LocalApplicationData during tests.
+    $resolver = '$local = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)'
+    if ([regex]::Matches($source, [regex]::Escape($resolver)).Count -ne 1) { throw 'Unexpected production work-root resolver' }
+    $fixtureSource = $source.Replace($resolver, '$local = $env:LOCALAPPDATA')
+    [IO.File]::WriteAllText((Join-Path $tool 'fc4e_mods.ps1'), $fixtureSource)
     [IO.File]::WriteAllText((Join-Path $tool 'mod-sources.json'), ($pins | ConvertTo-Json -Depth 8))
     $shell = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh' } else { 'powershell.exe' }
     $env:LOCALAPPDATA = $local
@@ -158,6 +164,7 @@ try {
     $r = Run @('-Apply')
     Check ($r.Code -eq 1 -and $r.Text -match "n'est pas celui d'origine|FAT non pris en charge|Entree FAT invalide") 'unknown patch_hd is refused'
 } finally {
+    $env:LOCALAPPDATA = $originalLocalAppData
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
 if ($failures) { Write-Host "test_fc4e_mods failed ($failures)"; exit 1 }

@@ -14,7 +14,11 @@ def read(name):
 class LocalFolders(unittest.TestCase):
     def test_scripts_use_single_work_folder(self):
         paths = read('fc4_paths.ps1')
-        self.assertIn("Join-Path $env:LOCALAPPDATA 'FarCry4Enhanced'", paths)
+        self.assertIn("[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)", paths)
+        self.assertIn("Join-Path $local 'FarCry4Enhanced'", paths)
+        mods = read('fc4e_mods.ps1')
+        self.assertIn("[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)", mods)
+        self.assertIn("Join-Path $local 'FarCry4Enhanced'", mods)
         build = read('build_private_proxy.ps1')
         self.assertIn(". (Join-Path $PSScriptRoot 'fc4_paths.ps1')", build)
         self.assertIn('$work = Ensure-Directory (Get-FC4WorkRoot)', build)
