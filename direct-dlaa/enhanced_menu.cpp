@@ -99,7 +99,11 @@ float groupFactor(Group g, int value, int field) noexcept {
     if (value < 1 || value > 2) return 1.f;
     switch (g) {
     // Pass 259: pushed further after the d6c3e95 trial (all at max cost only 2-3 FPS in DLAA).
-    case Group::Lod: return value == 1 ? 0.6f : 0.35f;
+    // Pass 274: 0.6/0.35 made trees and rocks in front of the player vanish
+    // with the view angle (owner, 2026-12-13, with FOV 120): back to the
+    // range the d6c3e95 trial had shown clean, and KillLodScale (field 1)
+    // stays the game's, so nothing is culled earlier than in the game.
+    case Group::Lod: return field == 1 ? 1.f : value == 1 ? 0.7f : 0.5f;
     case Group::Vegetation: return value == 1 ? 0.6f : 0.3f;
     case Group::Shadows:
         if (field == 0) return 1.f;
@@ -669,7 +673,7 @@ constexpr size_t kCfgGeometry = 0x868, kCfgShadow[2] = {0xa98, 0xb68};
 struct Tweak { size_t offset; Group group; int field; };
 constexpr Tweak kTweaks[] = {
     {kCfgGeometry + 0x74, Group::Lod, 0},          // LodScale
-    {kCfgGeometry + 0x78, Group::Lod, 0},          // KillLodScale
+    {kCfgGeometry + 0x78, Group::Lod, 1},          // KillLodScale (Pass 274: kept at the game's value)
     {kCfgGeometry + 0x54, Group::Vegetation, 0},   // RealTreesLodScale
     {kCfgGeometry + 0x6c, Group::Vegetation, 0},   // ClustersLodScale
     {kCfgGeometry + 0x9c, Group::Vegetation, 0},   // RealTreeLeafMinSize
@@ -825,7 +829,7 @@ void applyStream() noexcept {
         }
         if (applyTweaks(c) && gDistanceLogs < 24) {
             ++gDistanceLogs;
-            logLine("distance_apply at=%p lod=%.3f trees=%.3f leaf=%.3f shadow_m=%.0f/%.0f/%.0f fov=%.3f a2c=%d", static_cast<void*>(c.at), double(c.tweak[0]),
+            logLine("distance_apply at=%p lod=%.3f kill=%.3f trees=%.3f leaf=%.3f shadow_m=%.0f/%.0f/%.0f fov=%.3f a2c=%d", static_cast<void*>(c.at), double(c.tweak[0]), double(c.tweak[1]),
                 double(c.tweak[2]), double(c.tweak[4]), double(c.tweak[6]), double(c.tweak[7]), double(c.tweak[8]), double(c.fov), int(c.a2c));
         }
         if (changed && gStreamLogs < 12) {
