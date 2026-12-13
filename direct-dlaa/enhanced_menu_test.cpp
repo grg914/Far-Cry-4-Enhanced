@@ -119,7 +119,8 @@ int main() {
     s = withValue(s, 35, 1); check(s.waterColor == 1 && s.lighting == 1, "water color");
     s = withValue(s, 35, 2); check(s.waterColor == 1, "water color range");
     s = withValue(s, 36, 0); check(s.waterColor == 1 && s.lighting == 1 && s.vignette == 1 && s.exposure == 4 && s.saturation == 3 && s.contrast == 2 && s.route == 1 && s.hdrWhite == 5 && s.hdr == 1 && s.dx12 == 1 && s.water == 1 && s.adsZoom == 3 && s.adsSens == 1 && s.weaponFov == 5 && s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
-    check(groupFactor(Group::Lod, 0, 0) == 1.f && groupFactor(Group::Lod, 1, 0) == 0.6f && groupFactor(Group::Lod, 2, 0) == 0.35f, "lod factor");
+    check(groupFactor(Group::Lod, 0, 0) == 1.f && groupFactor(Group::Lod, 1, 0) == 0.7f && groupFactor(Group::Lod, 2, 0) == 0.5f &&
+        groupFactor(Group::Lod, 2, 1) == 1.f && groupFactor(Group::Lod, 1, 1) == 1.f, "lod factor (kill scale kept)");
     check(groupFactor(Group::Vegetation, 2, 0) == 0.3f && groupFactor(Group::Vegetation, 3, 0) == 1.f, "vegetation factor");
     check(groupFactor(Group::Shadows, 2, 0) == 1.f && groupFactor(Group::Shadows, 1, 1) == 2.f && groupFactor(Group::Shadows, 2, 2) == 5.f &&
         groupFactor(Group::Shadows, 2, 3) == 3.f && groupFactor(Group::Shadows, 0, 2) == 1.f, "shadow factor");

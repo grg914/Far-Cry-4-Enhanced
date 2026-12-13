@@ -620,7 +620,7 @@ render config objects the streaming rows already find (CRenderBaseConfig):
 
 | Row | ini | Fields (offset in the config) | Jeu / 1 / 2 |
 | --- | --- | --- | --- |
-| 0x7E0A "Enhanced : distance des détails" | `lod` | geometry +0x868: LodScale +0x74, KillLodScale +0x78 | x1 / x0.75 / x0.5 (Pass 259: x0.6 / x0.35) |
+| 0x7E0A "Enhanced : distance des détails" | `lod` | geometry +0x868: LodScale +0x74, KillLodScale +0x78 | x1 / x0.7 / x0.5 on LodScale only; KillLodScale stays the game's (Pass 274; Pass 259 x0.6 / x0.35 on both made objects vanish with the view angle) |
 | 0x7E0B "Enhanced : distance de la végétation" | `vegetation` | geometry: RealTreesLodScale +0x54, ClustersLodScale +0x6c, RealTreeLeafMinSize +0x9c, RealTreeHLeafMinSize +0xa0 | x1 / x0.75 / x0.5 (Pass 259: x0.6 / x0.3) |
 | 0x7E0C "Enhanced : distance des ombres" | `shadows` | both sun shadow configs +0xa98 and +0xb68: SunShadowRange0 +0x30 (kept), Range1 +0x34, Range2 +0x38, NightRange +0x3c | x1 / x1.5, x2 far / x2, x3 far (Pass 259: x2, x3 far / x3, x5 far) |
 
