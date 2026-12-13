@@ -93,6 +93,27 @@ with the DLSS mip bias), instead of per draw: no per-frame cost. Logs:
 `proxy_af16`, `af16_sampler n= game_aniso=`. No effect in mode "Désactivé"
 (runtime not installed).
 
+Pass 253 adds two rows for texture streaming (owner: road textures appear
+late in a fast vehicle). Both write into the game's render config objects
+(vtable 0x26d0190, recognised with the texture resolution config embedded at
++0x670, vtable 0x26cfb00), found by the menu's memory scans; the game's own
+values are kept and put back on "Jeu d'origine". Works in every DLSS mode,
+"Désactivé" included.
+- 0x7E06 "Enhanced : affichage du sol et des routes" (ini `stream`, live):
+  VirtualTextureRenderingTimeThreshold at +0x1b8, the time per frame the
+  engine may spend painting terrain virtual texture pages (roads are decals
+  painted into them). Game 2 ms; Rapide 6 ms, Très rapide 12 ms. Read every
+  frame at 0x41db63 (stops after the budget once 6 pages are done, at most
+  128 pages a frame). Setting the attribute in GamerProfile.xml did nothing
+  (the profile reader ignores it; 2026-12-13 trial).
+- 0x7E07 "Enhanced : textures pleine résolution" (ini `mip0`): the active
+  TextureResolution AlwaysMip0Loading (+0x670 +0x14), ChatGPT's
+  `--detail-mip0` choice without rebuilding patch.dat. Read when textures
+  load, so the restart prompt is offered.
+Field offsets come from the engine's own descriptors (0xd03e0, id >> 6).
+Logs: `stream_config at= game_budget_ms= game_mip0=`, `stream_apply`,
+`stream_skipped`, `stream_config_gone`.
+
 # Required final UI: native Options > Enhanced
 The user explicitly requires the original game settings screen (both main menu and pause menu), not an F8 overlay, external launcher, config-only controls or a mockup. Original FEU front-end assets and AVM1 callback structure have been recovered in prior sessions; see the evidence sections below. The actual native host receiver and registration ABI remain unverified. Do not repeat the original FEU handoffs or the complete on-disk anchor scan. Do not guess a GFx address, ActionScript class, menu identifier or callable engine setter. Public Dunia modding documentation identifies unpacked gfx assets and unpacking FAT archives, but not a verified FC4 Options injection path. FC4Hook F8 remains separate and is not acceptance of this requirement.
 ## Backend status
