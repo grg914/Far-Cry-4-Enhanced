@@ -379,6 +379,10 @@ int main() {
         fc4direct::setPostEffects(0.7f, 0.f);
         r = frame(); // flat image: sharpening changes nothing
         CHECK(stats().postPasses == passes + 2 && std::fabs(r.scene[0] - 1.f) < 1e-2f && std::fabs(r.scene[2] - 3.f) < 2e-2f && r.scene[3] == 4.f);
+        fc4direct::setPostTargetFinal(true); // Pass 262: on the final image instead: the DLSS output is left as is
+        r = frame();
+        CHECK(stats().postPasses == passes + 2 && std::fabs(r.scene[0] - 1.f) < 1e-3f && stats().mode == Mode::armed);
+        fc4direct::setPostTargetFinal(false);
         fc4direct::setPostEffects(0.f, 0.f);
         r = frame();
         CHECK(stats().postPasses == passes + 2 && r.scene[0] == 1.f && stats().mode == Mode::armed);

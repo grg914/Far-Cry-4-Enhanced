@@ -29,7 +29,9 @@ struct Settings {
     int sharpen{0};  // Pass 259: our sharpening after DLSS/DLAA: 0 off, 1 light, 2 strong (live)
     int vibrance{0}; // Pass 259: our vibrance after DLSS/DLAA: 0 off, 1 light, 2 strong (live)
     int a2c{0};      // Pass 260: alpha to coverage (foliage edges): 0 game, 1 level 2 (written live, may need a reload)
-    int fov{0};      // Pass 260: field of view: 0 game, 1 +10 %, 2 +20 %, 3 +30 % of the game's FOVScaleFactor (live)
+    int fov{0};      // Pass 262: horizontal field of view: 0 game, 1 90, 2 100, 3 110, 4 120 degrees (live)
+    int dof{0};      // Pass 262: depth of field blur: 0 game, 1 off (live, DLAA/DLSS modes)
+    int postFinal{0}; // Pass 262: sharpen/vibrance on: 0 the DLSS/DLAA output (no interface), 1 the final image (live; always 1 in mode Off)
 };
 
 // %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini. False: no file or no valid key.
@@ -45,7 +47,7 @@ HRESULT install(const Settings& active) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 16;
+constexpr int kRows = 18;
 // Row 0..15 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
@@ -58,8 +60,11 @@ int detailScale(int detail) noexcept;
 float sharpBias(int sharp) noexcept;
 // Pass 258: which group a render config field belongs to, and the factor our
 // value gives the game's own for a row value (1: keep the game's).
-enum class Group { Lod, Vegetation, Shadows, Fov };
+enum class Group { Lod, Vegetation, Shadows };
 float groupFactor(Group g, int value, int field) noexcept;
+// Pass 262: the row's horizontal angle (0: the game's) and the vertical angle of a horizontal one.
+float horizontalFovDegrees(int fov) noexcept;
+float verticalFromHorizontal(float horizontal, float aspect) noexcept;
 // Pass 259: strength given to the runtime's post pass (0: off).
 float sharpenAmount(int sharpen) noexcept;
 float vibranceAmount(int vibrance) noexcept;

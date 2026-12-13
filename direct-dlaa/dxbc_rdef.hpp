@@ -37,7 +37,8 @@ inline bool nameEndsWith(const unsigned char* p, size_t n, uint32_t at, const ch
 
 // `name` matches a variable whose name is `name` or ends with it (FC4 prefixes
 // some with '_'). Returns false when the bytecode has no RDEF or no such variable.
-inline bool findCbVariable(const void* code, size_t size, const char* name, CbVariable* out) noexcept {
+// `cbuffer`: only a buffer with exactly that name (Pass 262), any when null.
+inline bool findCbVariable(const void* code, size_t size, const char* name, CbVariable* out, const char* cbuffer = nullptr) noexcept {
     using namespace rdef_detail;
     const auto* b = static_cast<const unsigned char*>(code);
     if (!b || size < 32 || std::memcmp(b, "DXBC", 4)) return false;
@@ -58,6 +59,7 @@ inline bool findCbVariable(const void* code, size_t size, const char* name, CbVa
             uint32_t cbName = 0, varCount = 0, varOff = 0, cbBytes = 0, cbType = 0;
             if (!rd32(r, n, cb, cbName) || !rd32(r, n, cb + 4, varCount) || !rd32(r, n, cb + 8, varOff) || !rd32(r, n, cb + 12, cbBytes) || !rd32(r, n, cb + 20, cbType)) return false;
             if (cbType != 0 || varCount > 4096) continue; // D3D_CT_CBUFFER only
+            if (cbuffer && !nameIs(r, n, cbName, cbuffer)) continue;
             for (uint32_t v = 0; v < varCount; ++v) {
                 const size_t vd = varOff + varStride * size_t(v);
                 uint32_t vName = 0, vStart = 0, vSize = 0;
