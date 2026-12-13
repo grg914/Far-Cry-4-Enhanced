@@ -140,6 +140,8 @@ uint64_t gDx12Presents = 0; unsigned gDx12Fails = 0; const char* gDx12Why = null
 struct HdrCapture {
     ComPtr<ID3D11Texture2D> tex[3]; ComPtr<ID3D11ShaderResourceView> srv[3]; D3D11_TEXTURE2D_DESC desc[3]{};
     bool fresh[3]{}, pending{}; unsigned logs{};
+    DXGI_FORMAT viewFormat[3]{};
+    ComPtr<ID3D11Texture2D> composeOutput;
 } gHdrCap; // slots: 0 scene (compose t0), 1 bloom (t2), 2 compose output (RT0)
 // Pass 262: depth of field off. The DOF pixel shaders keep cbuffer
 // CPostFxDepthOfFieldParameterProvider with _BlurScale; the same table and
@@ -2807,6 +2809,7 @@ void subresPrepare() noexcept {
     dispatchPrepare(gR->ctx.Get());
     gR->subresPrepared = true; ++gR->subresPreparedFrames;
 }
+bool hdrCopy(int i, ID3D11Resource* src, DXGI_FORMAT view) noexcept;
 // The game has drawn its enlarged picture: DLSS replaces it. why: what triggered it.
 void subresRun(const char* why) noexcept {
     Inside inside;
@@ -2873,6 +2876,14 @@ void subresRun(const char* why) noexcept {
         scope.unbindPrivateViews();
         // Copy before restoring the original RTV, with CS reads/writes detached.
         c->CopyResource(largeTex.Get(), gR->subresResult.Get());
+        // The HDR shader compares exact output pixels against a pre-UI reference.
+        // Only promote the reference if the captured compose output is the very
+        // small texture consumed by this successful SR dispatch.
+        if (gHdrCapture && gHdrCap.fresh[0] && gHdrCap.fresh[2] &&
+            gHdrCap.composeOutput.Get() == smallTex.Get()) {
+            gHdrCap.fresh[2] = false;
+            hdrCopy(2, gR->subresResult.Get(), lf);
+        }
     }
     gR->published = true; ++gR->st.copies; ++gR->subresRuns;
     if (gR->subresRunLogs < 8) {
@@ -4229,7 +4240,8 @@ bool hdrCopy(int i, ID3D11Resource* src, DXGI_FORMAT view) noexcept {
     if (d.SampleDesc.Count != 1 || !d.Width || !d.Height) return false;
     if (view == DXGI_FORMAT_UNKNOWN) view = d.Format;
     auto& c = gHdrCap;
-    if (!c.tex[i] || c.desc[i].Width != d.Width || c.desc[i].Height != d.Height || c.desc[i].Format != d.Format) {
+    c.fresh[i] = false;
+    if (!c.tex[i] || c.desc[i].Width != d.Width || c.desc[i].Height != d.Height || c.desc[i].Format != d.Format || c.viewFormat[i] != view) {
         c.srv[i].Reset(); c.tex[i].Reset(); c.desc[i] = {};
         D3D11_TEXTURE2D_DESC n{}; n.Width = d.Width; n.Height = d.Height; n.MipLevels = n.ArraySize = n.SampleDesc.Count = 1;
         n.Format = d.Format; n.Usage = D3D11_USAGE_DEFAULT; n.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -4243,7 +4255,7 @@ bool hdrCopy(int i, ID3D11Resource* src, DXGI_FORMAT view) noexcept {
             logRaw(line);
         }
         if (!ok) { c.srv[i].Reset(); c.tex[i].Reset(); return false; }
-        c.desc[i] = d;
+        c.desc[i] = d; c.viewFormat[i] = view;
     }
     oCopySubresourceRegion(gR->ctx.Get(), c.tex[i].Get(), 0, 0, 0, 0, src, 0, nullptr);
     c.fresh[i] = true;
@@ -4251,10 +4263,14 @@ bool hdrCopy(int i, ID3D11Resource* src, DXGI_FORMAT view) noexcept {
 }
 void hdrBeforeCompose() noexcept { // after the runtime's view swaps: t0 is what the compose pass reads
     Inside inside;
+    // Never pair inputs from different compose draws, even within one frame.
+    gHdrCap.fresh[0] = gHdrCap.fresh[1] = gHdrCap.fresh[2] = false;
+    gHdrCap.composeOutput.Reset();
     ID3D11ShaderResourceView* v[3]{}; gR->ctx->PSGetShaderResources(0, 3, v);
     for (int k = 0; k < 3; k += 2) {
         if (!v[k]) continue;
         D3D11_SHADER_RESOURCE_VIEW_DESC vd{}; v[k]->GetDesc(&vd);
+        if (vd.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || vd.Texture2D.MostDetailedMip != 0) continue;
         ComPtr<ID3D11Resource> r; v[k]->GetResource(r.GetAddressOf());
         hdrCopy(k ? 1 : 0, r.Get(), vd.Format);
     }
@@ -4268,7 +4284,8 @@ void hdrAfterCompose() noexcept {
     if (!rtv) return;
     D3D11_RENDER_TARGET_VIEW_DESC rd{}; rtv->GetDesc(&rd);
     ComPtr<ID3D11Resource> r; rtv->GetResource(r.GetAddressOf());
-    hdrCopy(2, r.Get(), noSrgb(rd.Format)); // encoded values, like the back buffer the HDR pass compares with
+    if (rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D && rd.Texture2D.MipSlice == 0 &&
+        hdrCopy(2, r.Get(), noSrgb(rd.Format))) r.As(&gHdrCap.composeOutput); // encoded output
 }
 // Our Direct3D 12 chain instead of the game's Present. false: present the game's chain.
 bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c, UINT sync, UINT flags, HRESULT& hr) noexcept {
@@ -4280,7 +4297,7 @@ bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c,
     fc4native::HdrSources s{};
     const bool have = cap.fresh[0] && cap.fresh[2];
     if (have) { s.scene = cap.srv[0].Get(); s.sdr = cap.srv[2].Get(); if (cap.fresh[1]) s.bloom = cap.srv[1].Get(); }
-    cap.fresh[0] = cap.fresh[1] = cap.fresh[2] = false; cap.pending = false;
+    cap.fresh[0] = cap.fresh[1] = cap.fresh[2] = false; cap.pending = false; cap.composeOutput.Reset();
     HRESULT r;
     { Inside inside; r = gPresenter->present(chain, d, c, sync, flags, o, have ? &s : nullptr); }
     const bool used = r != S_FALSE;

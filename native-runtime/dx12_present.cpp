@@ -74,6 +74,17 @@ float4 main(float4 pos : SV_Position) : SV_Target {
 }
 )";
 
+bool exactReferenceGrid(ID3D11ShaderResourceView* srv, UINT w, UINT h) noexcept {
+    if (!srv || !w || !h) return false;
+    D3D11_SHADER_RESOURCE_VIEW_DESC vd{}; srv->GetDesc(&vd);
+    if (vd.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || vd.Texture2D.MostDetailedMip != 0) return false;
+    ComPtr<ID3D11Resource> resource; srv->GetResource(resource.GetAddressOf());
+    ComPtr<ID3D11Texture2D> texture;
+    if (!resource || FAILED(resource.As(&texture))) return false;
+    D3D11_TEXTURE2D_DESC td{}; texture->GetDesc(&td);
+    return td.Width == w && td.Height == h && td.SampleDesc.Count == 1;
+}
+
 struct SharedTexture {
     ComPtr<ID3D11Texture2D> d11;
     ComPtr<ID3D12Resource> d12;
@@ -303,7 +314,9 @@ struct Dx12Presenter::Impl {
             copyDesc = td;
         }
         (void)o;
-        const bool expand = s && s->scene && s->sdr && peak > paper * 1.05f;
+        // Sdr.Load uses output pixel coordinates. A smaller reference is not
+        // a HUD mask; keep paper-white conversion without highlight expansion.
+        const bool expand = s && s->scene && exactReferenceGrid(s->sdr, td.Width, td.Height) && peak > paper * 1.05f;
         struct alignas(16) Params { float scale, knee, maxRatio, hudTol; float invW, invH; UINT expand, hasBloom; } p{
             paper / 80.f, 1.0f, peak / paper, 3.5f / 255.f, 1.f / float(td.Width), 1.f / float(td.Height), expand ? 1u : 0u, expand && s->bloom ? 1u : 0u};
         ComPtr<ID3D11DeviceContext1> ctx; if (FAILED(c11.As(&ctx))) return false;

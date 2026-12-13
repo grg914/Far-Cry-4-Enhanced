@@ -76,12 +76,19 @@ int run(ID3D11Device* d, ID3D11DeviceContext* c, HWND window) {
     if (st.format != DXGI_FORMAT_R16G16B16A16_FLOAT || st.hdrFrames != 2 || st.expandedFrames != 1 || st.paperNits != 200.f || st.peakNits != 400.f) return 12;
     c->IAGetPrimitiveTopology(&topology); restored.Reset(); c->OMGetRenderTargets(1, restored.GetAddressOf(), nullptr);
     if (topology != D3D11_PRIMITIVE_TOPOLOGY_POINTLIST || restored.Get() != target.Get()) return 13;
+    // Engine-sized SDR compose cannot serve as an output-sized HUD reference.
+    auto smallRef = view(d, DXGI_FORMAT_B8G8R8A8_UNORM, 32, 16, enc);
+    if (!smallRef) return 26;
+    fc4native::HdrSources invalid{scene.Get(), bloom.Get(), smallRef.Get()};
+    if (presenter.present(game.Get(), d, c, 0, 0, hdr, &invalid) != S_OK) return 27;
+    st = presenter.stats();
+    if (st.hdrFrames != 3 || st.expandedFrames != 1) return 28;
     // Game resize: our chain follows; back to SDR.
     c->ClearState(); rt = nullptr; target.Reset(); back.Reset(); restored.Reset();
     if (FAILED(game->ResizeBuffers(1, 96, 48, DXGI_FORMAT_UNKNOWN, 0))) return 14;
     if (FAILED(presenter.present(game.Get(), d, c, 0, 0, sdr, nullptr))) return 15;
     st = presenter.stats();
-    if (st.width != 96 || st.height != 48 || st.format != DXGI_FORMAT_B8G8R8A8_UNORM || st.frames != 7) return 16;
+    if (st.width != 96 || st.height != 48 || st.format != DXGI_FORMAT_B8G8R8A8_UNORM || st.frames != 8) return 16;
     std::printf("warp_dx12_present_test passed (tearing=%d)\n", st.tearing ? 1 : 0);
     return 0;
 }
