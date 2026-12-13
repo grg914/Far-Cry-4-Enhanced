@@ -154,10 +154,11 @@ int main(int argc,char** argv) {
     for(UINT i=1;i<=frames;++i) {
         Pixels p{};
         for(size_t k=0;k<p.size();++k) p[k]=static_cast<unsigned short>(0x3000+((k+i*31)%0x800));
-        c->UpdateSubresource(reference.Get(),0,nullptr,p.data(),width*8,0);
         auto t=std::chrono::steady_clock::now();
+        c->UpdateSubresource(reference.Get(),0,nullptr,p.data(),width*8,0);
         c->CopyResource(candidate.Get(),reference.Get());
         c->CopyResource(staging.Get(),candidate.Get());
+        c->CopyResource(referenceStage.Get(),reference.Get());
         if(FAILED(c4->Signal(nativeFence.Get(),i))) failSubmitted("native signal");
         c->Flush();
         Handle event; event.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
@@ -165,7 +166,7 @@ int main(int argc,char** argv) {
             WaitForSingleObject(event.value,5000)!=WAIT_OBJECT_0 ||
             nativeFence->GetCompletedValue()!=i) failSubmitted("native retire");
         nativeMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count();
-        if(!pixels(c.Get(),staging.Get(),p)) failSubmitted("native pixels");
+        if(!pixels(c.Get(),staging.Get(),p) || !pixels(c.Get(),referenceStage.Get(),p)) failSubmitted("native pixels");
         FenceValues v;
         if(!timeline.begin(to12->GetCompletedValue(),to11->GetCompletedValue(),v)) return 1;
         if(FAILED(alloc->Reset()) || FAILED(list->Reset(alloc.Get(),nullptr))) return 1;
@@ -174,6 +175,7 @@ int main(int argc,char** argv) {
         list->CopyResource(out12.Get(),in12.Get());
         if(FAILED(list->Close())) return 1;
         t=std::chrono::steady_clock::now();
+        c->UpdateSubresource(reference.Get(),0,nullptr,p.data(),width*8,0);
         c->CopyResource(in11.Get(),reference.Get());
         if(FAILED(c4->Signal(from11.Get(),v.input))) failSubmitted("input signal");
         c->Flush(); // controlled first implementation; measure before tuning

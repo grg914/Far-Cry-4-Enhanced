@@ -38,6 +38,65 @@ static void pixels(ID3D11Device* d, ID3D11DeviceContext* c, ID3D11Texture2D* t,
     }
     c->Unmap(staging.Get(),0);
 }
+
+// A real GPU copy surrogate, deliberately NOT NVIDIA inference. Exercises
+// the existing Controller with actual independent private D3D11 textures.
+struct NativeCopy final : Backend {
+    ID3D11DeviceContext* context;
+    ID3D11Texture2D* source;
+    ID3D11Texture2D* output;
+    int probes{}, calls{};
+    bool fail{};
+    NativeCopy(ID3D11DeviceContext* c, ID3D11Texture2D* r, ID3D11Texture2D* n)
+        : context(c), source(r), output(n) {}
+    Capability capability() noexcept override { ++probes; return {true,true,true}; }
+    Result evaluate(const Frame& f,bool) noexcept override {
+        ++calls;
+        if(fail) {
+            std::array<unsigned short,64> poison{}; poison.fill(0x4400);
+            context->UpdateSubresource(output,0,nullptr,poison.data(),32,0);
+            return {};
+        }
+        context->CopyResource(output,source);
+        // Copy and the fixture's subsequent readback are on the same
+        // immediate context. Actual pixels are checked after selection.
+        return {Status::complete,f.candidate,true,true};
+    }
+};
+static void nativeSelection(ID3D11Device* d, ID3D11DeviceContext* c,
+    ID3D11Texture2D* r,ID3D11Texture2D* n) {
+    D3D11_TEXTURE2D_DESC rd{},nd{}; r->GetDesc(&rd); n->GetDesc(&nd);
+    CHECK(validateOutputPair(d,c,r,rd,n,nd,{4,4})==D3D11Refusal::none);
+    NativeCopy mock(c,r,n);
+    Controller off, enabled({true});
+    Frame f{}; f.renderExtent=f.outputExtent={4,4};
+    f.srSucceeded=f.hudFree=f.queriesSafe=f.ownershipSafe=f.inputsOrdered=true;
+    std::array<unsigned short,64> p{},sentinel{}; sentinel.fill(0x4000);
+    c->UpdateSubresource(n,0,nullptr,sentinel.data(),32,0);
+    for(unsigned i=1;i<=32;++i) {
+        f.stamp={1,i}; f.reference={1,1,{4,4},f.stamp}; f.candidate={2,1,{4,4},f.stamp};
+        for(unsigned j=0;j<p.size();++j) p[j]=static_cast<unsigned short>(0x3000+(i*17+j)%0x800);
+        c->UpdateSubresource(r,0,nullptr,p.data(),32,0);
+        const auto disabled=off.select(f,&mock);
+        CHECK(disabled.reason==Reason::disabled && !disabled.useCandidate);
+        if(i==1) { CHECK(mock.probes==0 && mock.calls==0); pixels(d,c,n,sentinel); }
+        const auto active=enabled.select(f,&mock);
+        CHECK(active.useCandidate && active.resetHistory==(i==1));
+        pixels(d,c,active.useCandidate?n:r,p);
+        pixels(d,c,r,p);
+    }
+    CHECK(mock.probes==1 && mock.calls==32);
+    f.stamp={1,33}; f.reference.stamp=f.candidate.stamp=f.stamp;
+    mock.fail=true;
+    const auto rejected=enabled.select(f,&mock);
+    CHECK(!rejected.useCandidate && rejected.reason==Reason::evaluation_failed);
+    pixels(d,c,rejected.useCandidate?n:r,p);
+    sentinel.fill(0x4400); pixels(d,c,n,sentinel);
+    f.stamp={1,34}; f.reference.stamp=f.candidate.stamp=f.stamp;
+    CHECK(enabled.select(f,&mock).reason==Reason::session_disabled);
+    CHECK(mock.calls==33);
+}
+
 int main() {
     CHECK(!officialMenuAvailable());
     CHECK(officialD3D11Admission(false,0,false)==OfficialReason::disabled);
@@ -86,6 +145,7 @@ int main() {
     }
     // Actual GPU texture bytes after all preflight calls: neither surface changed.
     pixels(d.Get(),c.Get(),r.Get(),a); pixels(d.Get(),c.Get(),n.Get(),b);
-    if (!failures) std::puts("NR official gate and WARP output resource checks passed");
+    nativeSelection(d.Get(),c.Get(),r.Get(),n.Get());
+    if (!failures) std::puts("NR official gate, WARP resource and native selection checks passed");
     return failures ? 1 : 0;
 }
