@@ -143,6 +143,17 @@ or a value outside +-8 is left alone. Logs: `vt_shader`, `vt_buffer`,
 `vt_buffer_mixed`, `vt_bias_patch game= new= next=`, `vt_bias` summary every
 ~20 s.
 
+780da92 trial: 13 terrain shaders found (slots 3/4/6, offset 16, cbuffer 32 B)
+but `draws=0`: only ~90-100 draws per frame reach the immediate context; the
+terrain is recorded on deferred contexts by worker threads, which the
+render-thread filter skipped. Pass 256: the last pixel shader is kept per
+thread, buffers go into a lock-free table, Map/Unmap/UpdateSubresource patch
+on every context and thread; CreateDeferredContext (device slot 27) compares
+the deferred methods with the immediate ones and hooks them separately if they
+differ (`vt_deferred_context same_methods=`, `vt_deferred_hooks`,
+`vt_context deferred`). Summary: `vt_bias ... draws_immediate= draws_deferred=
+contexts=`.
+
 # Required final UI: native Options > Enhanced
 The user explicitly requires the original game settings screen (both main menu and pause menu), not an F8 overlay, external launcher, config-only controls or a mockup. Original FEU front-end assets and AVM1 callback structure have been recovered in prior sessions; see the evidence sections below. The actual native host receiver and registration ABI remain unverified. Do not repeat the original FEU handoffs or the complete on-disk anchor scan. Do not guess a GFx address, ActionScript class, menu identifier or callable engine setter. Public Dunia modding documentation identifies unpacked gfx assets and unpacking FAT archives, but not a verified FC4 Options injection path. FC4Hook F8 remains separate and is not acceptance of this requirement.
 ## Backend status
