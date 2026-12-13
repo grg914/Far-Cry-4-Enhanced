@@ -973,6 +973,13 @@ int clampInt(const char* text, int lo, int hi, int fallback) noexcept {
 
 } // namespace
 
+bool workFolderPath(wchar_t* path, size_t cap) noexcept {
+    const char* from = "none";
+    if (!workFolder(path, cap, &from)) return false;
+    CreateDirectoryW(path, nullptr);
+    return true;
+}
+
 bool loadSaved(Settings& s) noexcept {
     wchar_t path[MAX_PATH]{};
     if (!settingsPath(path, MAX_PATH)) return false;
