@@ -50,10 +50,10 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 3};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
     int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
-        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance};
+        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov};
     *fields[row] = value;
     return s;
 }
@@ -68,11 +68,13 @@ float sharpBias(int sharp) noexcept { return sharp == 1 ? -1.f : sharp == 2 ? -2
 float sharpenAmount(int sharpen) noexcept { return sharpen == 1 ? 0.35f : sharpen == 2 ? 0.7f : 0.f; }
 float vibranceAmount(int vibrance) noexcept { return vibrance == 1 ? 0.15f : vibrance == 2 ? 0.3f : 0.f; }
 float groupFactor(Group g, int value, int field) noexcept {
+    if (g == Group::Fov) return value == 1 ? 1.1f : value == 2 ? 1.2f : value == 3 ? 1.3f : 1.f;
     if (value < 1 || value > 2) return 1.f;
     switch (g) {
     // Pass 259: pushed further after the d6c3e95 trial (all at max cost only 2-3 FPS in DLAA).
     case Group::Lod: return value == 1 ? 0.6f : 0.35f;
     case Group::Vegetation: return value == 1 ? 0.6f : 0.3f;
+    case Group::Fov: return 1.f;
     case Group::Shadows:
         if (field == 0) return 1.f;
         if (field == 2) return value == 1 ? 3.f : 5.f;
@@ -221,6 +223,7 @@ const wchar_t* const kSharp[] = {L"Jeu d'origine", L"Nette", L"Tr\u00e8s nette"}
 const wchar_t* const kLod[] = {L"Jeu d'origine", L"\u00c9lev\u00e9e", L"\u00c9tendue"};
 const wchar_t* const kVegetation[] = {L"Jeu d'origine", L"\u00c9lev\u00e9e", L"Ultra"};
 const wchar_t* const kShadows[] = {L"Jeu d'origine", L"\u00c9lev\u00e9e", L"\u00c9tendue"};
+const wchar_t* const kFov[] = {L"Jeu d'origine", L"+10 %", L"+20 %", L"+30 %"};
 const wchar_t* const kPostLevels[] = {L"D\u00e9sactiv\u00e9e", L"L\u00e9g\u00e8re", L"Forte"};
 
 void addRows() noexcept {
@@ -252,6 +255,8 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Rend l'image plus nette apr\u00e8s le DLSS/DLAA, sans toucher l'interface. Appliqu\u00e9 tout de suite.", kPostLevels, 3, gShown.sharpen);
     addSelector(kFirstIndex + 13, L"Enhanced : vibrance des couleurs",
         L"Far Cry Enhanced. Ravive les couleurs ternes sans saturer celles d\u00e9j\u00e0 vives ni la peau. Appliqu\u00e9 tout de suite.", kPostLevels, 3, gShown.vibrance);
+    addSelector(kFirstIndex + 14, L"Enhanced : champ de vision",
+        L"Far Cry Enhanced. \u00c9largit le champ de vision au-del\u00e0 du r\u00e9glage du jeu (en plus de son curseur). Appliqu\u00e9 tout de suite.", kFov, 4, gShown.fov);
 }
 
 // A wrong address must end the menu, never the game.
@@ -355,7 +360,8 @@ void applyOurs(int row, uint32_t value) noexcept {
         next.af, next.stream, next.mip0, saved ? 1 : 0);
     if (row == 7) logLine("menu_apply_detail detail=%d", next.detail);
     if (row == 8) logLine("menu_apply_sharp sharp=%d bias=%.0f", next.sharp, double(sharpBias(next.sharp)));
-    if (row >= 12) logLine("menu_apply_post sharpen=%d vibrance=%d", next.sharpen, next.vibrance);
+    if (row == 14) logLine("menu_apply_fov fov=%d", next.fov);
+    else if (row >= 12) logLine("menu_apply_post sharpen=%d vibrance=%d", next.sharpen, next.vibrance);
     else if (row >= 9) logLine("menu_apply_distances lod=%d vegetation=%d shadows=%d", next.lod, next.vegetation, next.shadows);
     if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0))) offerRestart();
 }
@@ -548,6 +554,9 @@ constexpr Tweak kTweaks[] = {
     {kCfgShadow[0] + 0x38, Group::Shadows, 2}, {kCfgShadow[0] + 0x3c, Group::Shadows, 3},
     {kCfgShadow[1] + 0x30, Group::Shadows, 0}, {kCfgShadow[1] + 0x34, Group::Shadows, 1},
     {kCfgShadow[1] + 0x38, Group::Shadows, 2}, {kCfgShadow[1] + 0x3c, Group::Shadows, 3},
+    // Pass 260: FOVScaleFactor ("Set a scale factor for FOV", descriptor 0x14ed74, id >> 6 = 0x54;
+    // 1.5 in the owner's dump, the game's own FOV slider writes it).
+    {0x54, Group::Fov, 0},
 };
 constexpr int kTweakCount = int(sizeof(kTweaks) / sizeof(kTweaks[0]));
 constexpr size_t kCfgEnd = kCfgShadow[1] + 0x40;  // last field read, past kCfgMip0 and the terrain fields
@@ -569,7 +578,9 @@ bool tweakVtables(const unsigned char* at) noexcept {
     return *reinterpret_cast<const uintptr_t*>(at + kCfgGeometry) == geometry && *reinterpret_cast<const uintptr_t*>(at + kCfgShadow[0]) == shadow &&
         *reinterpret_cast<const uintptr_t*>(at + kCfgShadow[1]) == shadow;
 }
-int groupValue(Group g) noexcept { return g == Group::Lod ? gShown.lod : g == Group::Vegetation ? gShown.vegetation : gShown.shadows; }
+int groupValue(Group g) noexcept {
+    return g == Group::Lod ? gShown.lod : g == Group::Vegetation ? gShown.vegetation : g == Group::Fov ? gShown.fov : gShown.shadows;
+}
 // Our distances for one config: the game's own values times our factors.
 bool applyTweaks(StreamConfig& c) noexcept {
     if (!c.tweaksOk) return false;
@@ -606,9 +617,9 @@ void noteConfig(uintptr_t* p) noexcept {
     gConfigs[n] = c;
     gConfigCount = n + 1;
     if (c.tweaksOk)
-        logLine("distance_config at=%p lod=%.3f kill=%.3f trees=%.3f clusters=%.3f leaf=%.3f shadow_m=%.0f/%.0f/%.0f night_m=%.0f", static_cast<void*>(at),
+        logLine("distance_config at=%p lod=%.3f kill=%.3f trees=%.3f clusters=%.3f leaf=%.3f shadow_m=%.0f/%.0f/%.0f night_m=%.0f fov=%.3f", static_cast<void*>(at),
             double(c.gameTweak[0]), double(c.gameTweak[1]), double(c.gameTweak[2]), double(c.gameTweak[3]), double(c.gameTweak[4]),
-            double(c.gameTweak[6]), double(c.gameTweak[7]), double(c.gameTweak[8]), double(c.gameTweak[9]));
+            double(c.gameTweak[6]), double(c.gameTweak[7]), double(c.gameTweak[8]), double(c.gameTweak[9]), double(c.gameTweak[kTweakCount - 1]));
     else logLine("distance_skipped at=%p", static_cast<void*>(at));
     logLine("stream_config at=%p game_budget_ms=%.2f game_mip0=%u detail_m=%.0f blend_m=%.0f vista_m=%.0f", static_cast<void*>(at),
         double(budget) * 1000.0, mip0, double(terrain[0]), double(terrain[1]), double(terrain[2]));
@@ -643,10 +654,10 @@ void applyStream() noexcept {
             if (now != t) { *v = t; changed = true; }
             c.terrain[k] = t;
         }
-        if (applyTweaks(c) && gDistanceLogs < 12) {
+        if (applyTweaks(c) && gDistanceLogs < 24) {
             ++gDistanceLogs;
-            logLine("distance_apply at=%p lod=%.3f trees=%.3f leaf=%.3f shadow_m=%.0f/%.0f/%.0f", static_cast<void*>(c.at), double(c.tweak[0]),
-                double(c.tweak[2]), double(c.tweak[4]), double(c.tweak[6]), double(c.tweak[7]), double(c.tweak[8]));
+            logLine("distance_apply at=%p lod=%.3f trees=%.3f leaf=%.3f shadow_m=%.0f/%.0f/%.0f fov=%.3f", static_cast<void*>(c.at), double(c.tweak[0]),
+                double(c.tweak[2]), double(c.tweak[4]), double(c.tweak[6]), double(c.tweak[7]), double(c.tweak[8]), double(c.tweak[kTweakCount - 1]));
         }
         if (changed && gStreamLogs < 12) {
             ++gStreamLogs;
@@ -764,6 +775,7 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "shadows")) { s.shadows = clampInt(v, 0, 2, s.shadows); any = true; }
             else if (!std::strcmp(line, "sharpen")) { s.sharpen = clampInt(v, 0, 2, s.sharpen); any = true; }
             else if (!std::strcmp(line, "vibrance")) { s.vibrance = clampInt(v, 0, 2, s.vibrance); any = true; }
+            else if (!std::strcmp(line, "fov")) { s.fov = clampInt(v, 0, 3, s.fov); any = true; }
         }
         line = next;
     }
@@ -778,10 +790,10 @@ bool save(const Settings& s) noexcept {
         "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
         "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M; af16 0 jeu 1 16x\r\n"
         "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3; sharp 0 jeu 1 -1 2 -2\r\n"
-        "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte\r\n"
+        "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte; fov 0 jeu 1 +10% 2 +20% 3 +30%\r\n"
         "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
-        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance);
+        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -856,9 +868,9 @@ HRESULT install(const Settings& active) noexcept {
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d", active.mode,
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d", active.mode,
         active.preset, active.reflex, active.counter, active.af, active.stream, active.mip0, active.detail, active.sharp, active.lod, active.vegetation,
-        active.shadows, active.sharpen, active.vibrance);
+        active.shadows, active.sharpen, active.vibrance, active.fov);
     return S_OK;
 }
 
