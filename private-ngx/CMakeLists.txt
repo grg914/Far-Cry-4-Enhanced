@@ -66,6 +66,15 @@ if(FC4_NGX_NR_DISCOVERY)
     endif()
     target_compile_definitions(fc4_private_nr_discovery PRIVATE FC4_NR_PUBLIC_EXECUTION=1)
   endif()
+  # Separate public D3D12 comparison after actual D3D11 Create refusal.
+  # Never enables the native game runtime or the public native test route.
+  option(FC4_NGX_NR_PUBLIC_D3D12_COMPARISON "Isolated public D3D12 NR comparison; default OFF" OFF)
+  if(FC4_NGX_NR_PUBLIC_D3D12_COMPARISON)
+    if(FC4_NGX_NR_NATIVE11_ONLY OR FC4_NGX_NR_PUBLIC_EXECUTION)
+      message(FATAL_ERROR "D3D12 comparison requires a separate non-native-only build")
+    endif()
+    target_compile_definitions(fc4_private_nr_discovery PRIVATE FC4_NR_PUBLIC_D3D12_COMPARISON=1)
+  endif()
   # Optional licensed Remix NR definitions: never fetch, copy or redistribute.
   # Caller supplies exact locally reviewed header digest; no guessed keys.
   set(FC4_NGX_NR_DEFS_ROOT "" CACHE PATH "Authorized local NR SDK package root")

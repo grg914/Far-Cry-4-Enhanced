@@ -7,10 +7,12 @@ param(
     [string]$NrRuntimeDir,
     [string]$LatewarpRuntimeDir,
     [switch]$NrOnly,
+    [switch]$NrD3D12,
     [switch]$ConfirmPrivateLicense
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($NrD3D12) { $NrOnly=$true }
 if (-not $ConfirmPrivateLicense) { throw 'Review your NVIDIA licenses and confirm authorized private use.' }
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Windows x64 PowerShell required.' }
 if (Get-Process -Name FarCry4 -ErrorAction SilentlyContinue) { throw 'Close Far Cry 4 normally first.' }
@@ -162,10 +164,14 @@ try {
     }
     $runtimeStaged=$true
     Write-Host 'Requested pinned runtime pairs prepared.'
-    BuildChecked 'configure' @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
+    $nrOptions=if ($NrD3D12) {
+        @('-DFC4_NGX_NR_NATIVE11_ONLY=OFF','-DFC4_NGX_NR_PUBLIC_EXECUTION=OFF','-DFC4_NGX_NR_PUBLIC_D3D12_COMPARISON=ON')
+    } else {
+        @('-DFC4_NGX_NR_NATIVE11_ONLY=ON','-DFC4_NGX_NR_PUBLIC_EXECUTION=ON','-DFC4_NGX_NR_PUBLIC_D3D12_COMPARISON=OFF')
+    }
+    BuildChecked 'configure' (@('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
         '-DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON',"-DFC4_NGX_SDK_ROOT=$sdk",
-        '-DFC4_NGX_NR_DISCOVERY=ON','-DFC4_NGX_NR_NATIVE11_ONLY=ON','-DFC4_NGX_NR_PUBLIC_EXECUTION=ON',
-        '-DFC4_NGX_LATEWARP_DISCOVERY=ON','-DFC4_NGX_LATEWARP_PUBLIC_EXECUTION=ON')
+        '-DFC4_NGX_NR_DISCOVERY=ON','-DFC4_NGX_LATEWARP_DISCOVERY=ON','-DFC4_NGX_LATEWARP_PUBLIC_EXECUTION=ON')+$nrOptions)
     $targets=@('fc4_private_nr_discovery')
     if (-not $NrOnly) { $targets+= 'fc4_private_latewarp_discovery' }
     BuildChecked 'compile' (@('--build',$build,'--config','Release','--target')+$targets+@('--parallel','4'))
@@ -184,25 +190,28 @@ try {
         $null = New-Item -ItemType Directory -Path $data
         $stop = ExecuteProbe 'latewarp' $warpExe @('--confirm-authorized-latewarp-use',$guid.ToString(),$warp,$data,'--evaluate-public-d3d11') 'latewarp_public_synthetic_camera_response_positive_only'
     } else { Write-Host 'NR-only continuation: Latewarp not repeated.' }
-    $cases = @(
+    $cases = if ($NrD3D12) {
+        @(@{ name='nr-d3d12-comparison'; mode='--compare-nr-public-d3d12'; marker='nr_d3d12_public_comparison_positive_only' })
+    } else { @(
         @{ name='nr-independent'; mode='--evaluate-nr-sr-public-d3d11'; marker='nr_sr_d3d11_same_session_synthetic_coexistence_observed' },
         @{ name='nr-pre-hdr'; mode='--chain-pre-hdr-d3d11'; marker='nr_sr_d3d11_chain=pre_hdr synthetic=positive' },
         @{ name='nr-post-hdr'; mode='--chain-post-hdr-d3d11'; marker='nr_sr_d3d11_chain=post_hdr synthetic=positive' },
         @{ name='nr-pre-ldr'; mode='--chain-pre-ldr-d3d11'; marker='nr_sr_d3d11_chain=pre_ldr synthetic=positive' },
         @{ name='nr-post-ldr'; mode='--chain-post-ldr-d3d11'; marker='nr_sr_d3d11_chain=post_ldr synthetic=positive' }
-    )
+    ) }
+    $api=if ($NrD3D12) { 'd3d12' } else { 'd3d11' }
     foreach ($case in $cases) {
         if ($stop) { $results.Add([ordered]@{ name=$case.name; skipped='previous probe unsafe or timed out'; positive=$false }); continue }
         $data = Join-Path $root ('data-' + $case.name)
         $null = New-Item -ItemType Directory -Path $data
-        $stop = ExecuteProbe $case.name $nrExe @('--confirm-authorized-nr-use','d3d11',$guid.ToString(),$nr,$data,$case.mode) $case.marker
+        $stop = ExecuteProbe $case.name $nrExe @('--confirm-authorized-nr-use',$api,$guid.ToString(),$nr,$data,$case.mode) $case.marker
     }
 } catch {
     $failure = Redact $_.Exception.Message
     Write-Warning $failure
 } finally {
-    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; nr_only=[bool]$NrOnly; compiled=$built; game_verified=$false;
-        scope='isolated synthetic native D3D11 execution only'; failure=$failure; tests=@($results.ToArray()) }
+    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; nr_only=[bool]$NrOnly; nr_d3d12_comparison=[bool]$NrD3D12; compiled=$built; game_verified=$false;
+        scope=$(if ($NrD3D12) { 'isolated synthetic D3D12 comparison only; no interop' } else { 'isolated synthetic native D3D11 execution only' }); failure=$failure; tests=@($results.ToArray()) }
     $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $report 'neural-execution-report.json') -Encoding UTF8
     # Only text and report files; raw driver data, DLLs, executables, game
     # resources and settings remain local. Review the ZIP before sharing.
@@ -214,5 +223,5 @@ try {
     Write-Host 'No game launched or game files modified. Synthetic positives do not enable the game backend.'
 }
 if ($failure) { throw $failure }
-$expectedCount=if ($NrOnly) { 5 } else { 6 }
+$expectedCount=if ($NrD3D12) { 1 } elseif ($NrOnly) { 5 } else { 6 }
 if ($results.Count -ne $expectedCount -or @($results | Where-Object { -not $_.positive }).Count) { throw 'Campaign incomplete or inconclusive; preserve and return the report.' }

@@ -188,3 +188,7 @@ After T15 real positive synthetic Latewarp execution (exit status unavailable in
 ### T17 SR-first NR diagnostic
 
 T16 confirmed real exit 13 and NR CreateFeature FAIL_NotInitialized (0xbad00007). `-NrOnly` now tests actual SR Create/Evaluate/retirement before NR Create in the same D3D11 session, with bounded general SDK logging. No unsafe retry. Review redacted ZIP before sharing.
+
+### T18 D3D12 comparator after repeated native NR refusal
+
+`run_neural_execution.ps1 -ConfirmPrivateLicense -NrD3D12` runs one isolated D3D12 NR test only. It reuses the authorized local SDK and pinned NR/SR files, does not launch Far Cry 4, does not repeat D3D11 or Latewarp, and does not activate the game backend. A positive result establishes synthetic NR execution on D3D12, not interop, SR coexistence or game support. No files are copied to the permanent SDK runtime folder. Preserve the ZIP even on failure.

@@ -218,7 +218,7 @@ int publicNativePreflight(IDXGIAdapter* adapter,const std::string& project,
     return evidence?0:15;
 }
 enum class Chain11 { independent,preHDR,postHDR,preLDR,postLDR };
-#if defined(FC4_NR_CAPABILITY_DEFS) || defined(FC4_NR_PUBLIC_EXECUTION)
+#if defined(FC4_NR_CAPABILITY_DEFS) || defined(FC4_NR_PUBLIC_EXECUTION) || defined(FC4_NR_PUBLIC_D3D12_COMPARISON)
 // Real general NGX API, not a feature-specific NR creation contract.
 // Independent maps so the SR control cannot seed the NR query.
 bool scratchQuery(bool d12,NVSDK_NGX_Feature feature,const char* label) {
@@ -800,7 +800,7 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
     return true;
 }
 #ifndef FC4_NR_NATIVE11_ONLY
-bool createNr12(ID3D12Device* device,const fs::path& sr,const fs::path& nr,bool evaluate) {
+bool createNr12(ID3D12Device* device,const fs::path& sr,const fs::path& nr,bool evaluate,bool publicTrial) {
     if(!device||device->GetNodeCount()!=1||
        module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
        module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)return false;
@@ -845,17 +845,24 @@ bool createNr12(ID3D12Device* device,const fs::path& sr,const fs::path& nr,bool 
     NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Height",nrHeight);
     NVSDK_NGX_Parameter_SetUI(p,NVSDK_NGX_Parameter_CreationNodeMask,1u);
     NVSDK_NGX_Parameter_SetUI(p,NVSDK_NGX_Parameter_VisibilityNodeMask,1u);
-    NVSDK_NGX_Parameter_SetI(p,NVSDK_NGX_Parameter_DLSSNR_Hint_Render_Preset,
+#ifdef FC4_NR_CAPABILITY_DEFS
+    if(!publicTrial) NVSDK_NGX_Parameter_SetI(p,NVSDK_NGX_Parameter_DLSSNR_Hint_Render_Preset,
         NVSDK_NGX_DLSSNR_Hint_Render_Preset_B);
+#endif
+    if(publicTrial) std::puts("nr_d3d12_public_candidate_runtime_default_preset; isolated comparison only");
     // Scratch-size result is NOT an admission criterion: the observed
     // community direct CreateFeature route does not require that query.
     if(module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
        module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)
         creationAbort("nr_create_module_changed_before_call");
     NVSDK_NGX_Handle* feature=nullptr;
+    // Start a fresh bounded log budget for the discriminating Create call.
+    if(publicTrial)ngxLogLines.store(0,std::memory_order_relaxed);
     const auto result=NVSDK_NGX_D3D12_CreateFeature(list.Get(),
         NVSDK_NGX_Feature_Reserved18,p,&feature);
     std::printf("nr_create result=0x%08x nonnull=%d\n",static_cast<unsigned>(result),feature?1:0);
+    if(result==NVSDK_NGX_Result_FAIL_NotInitialized)
+        std::puts("nr_d3d12_create_not_initialized");
     if(result!=NVSDK_NGX_Result_Success||!feature)
         creationAbort("nr_create_refused_or_partial; no command submission; inconclusive recipe");
     if(module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
@@ -1053,7 +1060,7 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
 #ifdef FC4_NR_NATIVE11_ONLY
         createPositive=createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist,publicTrial,chain);
 #else
-        createPositive=d12?createNr12(device12.Get(),sr,nr,evaluate):
+        createPositive=d12?createNr12(device12.Get(),sr,nr,evaluate,publicTrial):
             createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist,publicTrial,chain);
 #endif
     }
@@ -1075,6 +1082,14 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
     if(nrState!=ModuleState::pinned)return 11;
     if(scratch&&!scratchPositive)return 12;
     if(create&&!createPositive)return evaluate?14:13;
+#ifndef FC4_NR_NATIVE11_ONLY
+    if(d12&&publicTrial&&createPositive) {
+        if(FAILED(device12->GetDeviceRemovedReason())||
+           module(L"nvngx_dlss.dll",sr)==ModuleState::unexpected||
+           module(L"nvngx_dlssnr.dll",nr)==ModuleState::unexpected)return 4;
+        std::puts("nr_d3d12_public_comparison_positive_only; no D3D11 interop or game proof");
+    }
+#endif
     return 0;
 }
 #endif
@@ -1086,19 +1101,24 @@ int run(int argc,wchar_t** argv) {
     else if(mode==L"--chain-post-hdr-d3d11")chain=Chain11::postHDR;
     else if(mode==L"--chain-pre-ldr-d3d11")chain=Chain11::preLDR;
     else if(mode==L"--chain-post-ldr-d3d11")chain=Chain11::postLDR;
-    const bool publicTrial=mode==L"--evaluate-nr-sr-public-d3d11"||chain!=Chain11::independent;
+    const bool publicNative=mode==L"--evaluate-nr-sr-public-d3d11"||chain!=Chain11::independent;
+    const bool publicCompare=mode==L"--compare-nr-public-d3d12";
+    const bool publicTrial=publicNative||publicCompare;
 #ifndef FC4_NR_PUBLIC_EXECUTION
-    if(publicTrial){std::puts("public_nr_execution_not_built; explicit experimental opt-in required");return 2;}
+    if(publicNative){std::puts("public_nr_execution_not_built; explicit experimental opt-in required");return 2;}
 #endif
-    const bool coexist=publicTrial||mode==L"--coexist-nr-sr-d3d11";
+#ifndef FC4_NR_PUBLIC_D3D12_COMPARISON
+    if(publicCompare){std::puts("public_nr_d3d12_comparison_not_built");return 2;}
+#endif
+    const bool coexist=publicNative||mode==L"--coexist-nr-sr-d3d11";
     const bool nativeMode=coexist||mode==L"--create-nr-d3d11"||mode==L"--evaluate-nr-d3d11";
-    const bool bridgeMode=mode==L"--create-nr-d3d12"||mode==L"--evaluate-nr-d3d12";
-    const bool evaluate=coexist||mode==L"--evaluate-nr-d3d11"||mode==L"--evaluate-nr-d3d12";
+    const bool bridgeMode=publicCompare||mode==L"--create-nr-d3d12"||mode==L"--evaluate-nr-d3d12";
+    const bool evaluate=publicCompare||coexist||mode==L"--evaluate-nr-d3d11"||mode==L"--evaluate-nr-d3d12";
     const bool create=nativeMode||bridgeMode;
     const bool publicPreflight=mode==L"--native-public-preflight";
     const bool initialized=create||scratch||mode==L"--initialized-capabilities";
     if((argc!=6&&!initialized&&!publicPreflight)||std::wstring_view(argv[1])!=L"--confirm-authorized-nr-use"){
-        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--native-public-preflight|--initialized-capabilities|--generic-scratch|--create-nr-d3d11|--evaluate-nr-d3d11|--coexist-nr-sr-d3d11|--evaluate-nr-sr-public-d3d11|--chain-pre-hdr-d3d11|--chain-post-hdr-d3d11|--chain-pre-ldr-d3d11|--chain-post-ldr-d3d11|--create-nr-d3d12|--evaluate-nr-d3d12]");
+        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--native-public-preflight|--initialized-capabilities|--generic-scratch|--create-nr-d3d11|--evaluate-nr-d3d11|--coexist-nr-sr-d3d11|--evaluate-nr-sr-public-d3d11|--chain-pre-hdr-d3d11|--chain-post-hdr-d3d11|--chain-pre-ldr-d3d11|--chain-post-ldr-d3d11|--create-nr-d3d12|--evaluate-nr-d3d12|--compare-nr-public-d3d12]");
         return 2;
     }
 #ifndef FC4_NR_CAPABILITY_DEFS
@@ -1179,7 +1199,7 @@ int run(int argc,wchar_t** argv) {
         return publicNativePreflight(a.Get(),project,app.c_str(),common,sr,nr,nrSupport);
     if(!nrSupport){std::puts("reserved18_not_admitted_by_discovery");return 6;}
     std::puts("reserved18_discovery_positive_only");
-#if defined(FC4_NR_CAPABILITY_DEFS) || defined(FC4_NR_PUBLIC_EXECUTION)
+#if defined(FC4_NR_CAPABILITY_DEFS) || defined(FC4_NR_PUBLIC_EXECUTION) || defined(FC4_NR_PUBLIC_D3D12_COMPARISON)
     if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr,scratch,create,evaluate,coexist,publicTrial,chain);
 #endif
     return 0;

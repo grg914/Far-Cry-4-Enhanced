@@ -148,3 +148,5 @@ GPT T01–T03 (2026-12-13) — owner explicitly requests gpt-test consolidation:
 - T10: s1910238061/FarCry4-DLSS MIT pinned 41debd3a869329e584679b3b53b0b9827950c0c93ff38e9b7a8922d947712647: src/upscaler.cpp 245–280 distinguishes LDR engine SR and HDR DLAA; src/shaders.h LoadPicture/Finish. Adopted color contract only, original implementation; no proof of FC4 blue-band root cause.
 
 - T17: pinned NVIDIA/DLSS 9981c635 include/nvsdk_ngx_defs.h inspected for FAIL_NotInitialized (Fail|7), SDK >=0x14 LoggingInfo, AppLogCallback calling convention and concurrency. Original bounded callback, no imported source, no undocumented keys or identity change. T16 hardware evidence is NR-first creation refusal only.
+
+- T18: reuse original E41/E42 D3D12 isolated queue/fence and synthetic surfaces, previously reviewed community wilsjo2/OptiScaler a8a7a950 and general SDK 9981c635; no additional external code imported. Public comparison uses runtime default preset rather than guessing private enum. Actual T17 SR-first refusal justifies comparing API, not declaring D3D12 support.
