@@ -210,6 +210,10 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
             {menu.nrEnhanced, menu.nrMotor});
         proxyNote("proxy_nr method=%d requested=%d effective=%d reason=%d enhanced=%d motor=%d",
             int(nr.method), int(nr.requested), int(nr.effective), int(nr.reason), menu.nrEnhanced, menu.nrMotor);
+        const bool latewarp = fc4nr::latewarpRequested(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
+            {menu.latewarpEnhanced, menu.latewarpMotor});
+        proxyNote("proxy_latewarp method=%d requested=%d effective=0 backend_unavailable enhanced=%d motor=%d",
+            int(nr.method), int(latewarp), menu.latewarpEnhanced, menu.latewarpMotor);
         static const float scales[] = {1.f, 2.f / 3.f, 0.58f, 0.52f, 1.f / 3.f};
         static const unsigned phases[] = {8, 18, 24, 32, 72};
         if (menu.mode == 5 && !cfg.diag && !cfg.keepMask) {

@@ -23,5 +23,13 @@ int main() {
     CHECK(selectMenu(5,1,false,{1,2},pre,post).effective==Request::off);
     CHECK(selectMenu(1,3,false,{1,2},pre,post).effective==Request::off);
     CHECK(selectMenu(1,0,false,{3,2},pre,post).effective==Request::off);
+    for (int a=0;a<=1;++a) for (int b=0;b<=1;++b) {
+        for (int mode=0;mode<=5;++mode) for(int route=0;route<=1;++route) {
+            CHECK(latewarpRequested(mode,route,false,{a,b}) == (mode<5 && (mode!=0&&route==1?b:a)==1));
+            CHECK(!latewarpRequested(mode,route,true,{a,b}));
+        }
+    }
+    CHECK(!latewarpRequested(1,3,false,{1,1}));
+    CHECK(!latewarpRequested(1,1,false,{1,2}));
     return failures?1:0;
 }

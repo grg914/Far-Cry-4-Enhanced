@@ -59,6 +59,8 @@ public:
     bool running() const noexcept;
     // Why the presenter is not running ("" while it runs or before the first frame).
     const char* reason() const noexcept;
+    HRESULT failureResult() const noexcept;
+    HRESULT initialSwapChainResult() const noexcept;
     PresenterStats stats() noexcept;
 };
 

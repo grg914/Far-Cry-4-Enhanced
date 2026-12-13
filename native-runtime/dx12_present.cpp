@@ -126,6 +126,7 @@ struct Restore {
 struct Dx12Presenter::Impl {
     enum class State { undecided, running, off } state{State::undecided};
     const char* why{""};
+    HRESULT failureHr{S_OK}, initialSwapHr{S_OK};
     HWND window{};
     ComPtr<ID3D11Device5> d11;
     ComPtr<ID3D11DeviceContext4> c11;
@@ -152,7 +153,7 @@ struct Dx12Presenter::Impl {
     double copyAcc{}; unsigned copyN{};
     LARGE_INTEGER qpf{};
 
-    bool fail(const char* reason) noexcept { why = reason; state = State::off; return false; }
+    bool fail(const char* reason, HRESULT hr = E_FAIL) noexcept { why = reason; failureHr = hr; state = State::off; return false; }
 
     void waitFor(UINT64 value) noexcept {
         if (!value || d12Done.d12->GetCompletedValue() >= value) return;
@@ -238,8 +239,20 @@ struct Dx12Presenter::Impl {
         cd.Flags = tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
         // From here on the window shows Direct3D 12 pictures.
         ComPtr<IDXGISwapChain1> c1;
-        if (FAILED(factory->CreateSwapChainForHwnd(queue.Get(), window, &cd, nullptr, nullptr, c1.GetAddressOf())) || FAILED(c1.As(&chain)))
-            return fail("swap_chain");
+        HRESULT hr = factory->CreateSwapChainForHwnd(queue.Get(), window, &cd, nullptr, nullptr, c1.GetAddressOf());
+        initialSwapHr = hr;
+        // The tearing flag is optional. The upstream engine-method presenter
+        // creates its flip chain without it. Retry only an unsupported/invalid
+        // descriptor failure, with no chain returned, on the same window.
+        if (FAILED(hr) && !c1 && tearing &&
+            (hr == DXGI_ERROR_INVALID_CALL || hr == E_INVALIDARG || hr == DXGI_ERROR_UNSUPPORTED)) {
+            cd.Flags = 0;
+            tearing = false;
+            hr = factory->CreateSwapChainForHwnd(queue.Get(), window, &cd, nullptr, nullptr, c1.GetAddressOf());
+        }
+        if (FAILED(hr) || !c1) return fail("swap_chain", FAILED(hr) ? hr : E_UNEXPECTED);
+        hr = c1.As(&chain);
+        if (FAILED(hr)) return fail("swap_chain", hr);
         factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
         setColorSpace();
         if (!takeBuffers()) return fail("buffers");
@@ -367,6 +380,8 @@ Dx12Presenter::~Dx12Presenter() {
 }
 bool Dx12Presenter::running() const noexcept { return impl_ && impl_->state == Impl::State::running; }
 const char* Dx12Presenter::reason() const noexcept { return impl_ ? impl_->why : ""; }
+HRESULT Dx12Presenter::failureResult() const noexcept { return impl_ ? impl_->failureHr : S_OK; }
+HRESULT Dx12Presenter::initialSwapChainResult() const noexcept { return impl_ ? impl_->initialSwapHr : S_OK; }
 PresenterStats Dx12Presenter::stats() noexcept {
     if (!impl_) return {};
     PresenterStats s = impl_->st;

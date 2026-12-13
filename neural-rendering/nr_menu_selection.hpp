@@ -6,6 +6,12 @@ namespace fc4nr {
 enum class Method { enhanced, motor };
 enum class Request { off, preSR, postSR };
 struct Preferences { int enhanced{}, motor{}; };
+// Reflex 2 Frame Warp is independent from NR and from ordinary Reflex.
+// This selector returns a REQUEST, never a claim of Latewarp availability.
+constexpr bool latewarpRequested(int mode, int route, bool diagnostic, Preferences p) noexcept {
+    return !diagnostic && mode >= 0 && mode <= 4 && route >= 0 && route <= 1 &&
+        (mode != 0 && route == 1 ? p.motor : p.enhanced) == 1;
+}
 struct MethodEvidence { OfficialEvidence pre{}, post{}; };
 struct MenuSelection {
     Method method{Method::enhanced};

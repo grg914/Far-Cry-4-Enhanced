@@ -2460,6 +2460,8 @@ void forgetScene() noexcept {
     gR->lastScene.Reset(); gR->preReaderCount = gR->adoptedCount = gR->missCandidateCount = 0;
     for (auto& rt : gR->anchorRts) rt.Reset();
     gR->anchorRtCount = gR->anchorRtNext = 0;
+    // Invalidate the same-frame engine route on depth/scene identity change.
+    gR->subresPrepared = gR->subresEnlarged = gR->subresRan = false; gR->subresLargeDraws = 0;
     gR->subresSmall.Reset(); gR->subresLarge.Reset(); gR->subresResult.Reset(); gR->subresResultUav.Reset(); // Pass 271
     gR->subresSmallViewTex.Reset(); gR->subresSmallView.Reset(); gR->subresLargeViewTex.Reset(); gR->subresLargeView.Reset();
     gR->depthSrv.Reset(); gR->mainDepth.Reset(); gR->mainBound = false;
@@ -2787,6 +2789,7 @@ bool ensureSubresResult(DXGI_FORMAT f, UINT w, UINT h) noexcept {
 }
 // At the motion pass of an armed frame: motion and depth for DLSS.
 void subresPrepare() noexcept {
+    gR->subresPrepared = false; // a subsequent failed capture must not reuse the previous prepared inputs
     if (gR->controller.mode() != Mode::armed || !gR->decision.jitter || !gR->depthSrv || !gR->engineCb) return;
     if (gCfg.jitter && !gR->jitteredThisFrame) { ++gR->st.unjitteredFrames; return; }
     const UINT dw = outputWidth(), dh = outputHeight();
@@ -2812,7 +2815,10 @@ void subresRun(const char* why) noexcept {
     const UINT draws = gR->subresLargeDraws;
     gR->subresLarge.Reset();
     if (!gR->subresPrepared || !draws || !gR->subresEnlarged) return; // preserve native output
-    if (!smallTex || !largeTex || !ensureSubres()) return;
+    if (!smallTex || !largeTex || !gBackend || !gR->colorCopy || !gR->colorUav || !gR->depth || !gR->motion ||
+        !gR->output || !gR->outputSrv || !sameSizedResources(gR->width, gR->height, outputWidth(), outputHeight(),
+            gR->sizedW, gR->sizedH, gR->sizedOutW, gR->sizedOutH)) { subresSkip("invalidated_inputs"); return; }
+    if (!ensureSubres()) return;
     D3D11_TEXTURE2D_DESC sd{}, ld{}; realDesc(smallTex.Get(), &sd); realDesc(largeTex.Get(), &ld);
     if (sd.Width != gR->width || sd.Height != gR->height || ld.Width != outputWidth() || ld.Height != outputHeight()) { subresSkip("sizes"); return; }
     const DXGI_FORMAT sf = unormOf(sd.Format), lf = unormOf(ld.Format);
@@ -4282,7 +4288,7 @@ bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c,
     char line[320];
     if (!used) {
         const char* why = gPresenter->reason();
-        if (why && why[0] && why != gDx12Why) { gDx12Why = why; std::snprintf(line, sizeof(line), "dx12_not_used why=%s\r\n", why); logRaw(line); }
+        if (why && why[0] && why != gDx12Why) { gDx12Why = why; std::snprintf(line, sizeof(line), "dx12_not_used why=%s hr=0x%08lx initial_swap_chain_hr=0x%08lx\r\n", why, (unsigned long)gPresenter->failureResult(), (unsigned long)gPresenter->initialSwapChainResult()); logRaw(line); }
         return false;
     }
     if (FAILED(r) && gDx12Fails < 4) { ++gDx12Fails; std::snprintf(line, sizeof(line), "dx12_present_failed hr=0x%08lx\r\n", (unsigned long)r); logRaw(line); }

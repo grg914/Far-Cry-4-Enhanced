@@ -51,6 +51,8 @@ struct Settings {
     int lighting{0};   // Pass 273: E3 2014 lighting package of the owner's Golden Path file: 0 game, 1 on (next launch, fc4e_mods.ps1)
     int nrEnhanced{0}; // requested only: 0 off, 1 pre-SR, 2 post-SR
     int nrMotor{0};    // independent preference, no automatic route fallback
+    int latewarpEnhanced{0}; // Reflex 2 Frame Warp preference, not Reflex LowLatency/Boost
+    int latewarpMotor{0};    // independent, default off
     int waterColor{0}; // Pass 273: vibrant water package of the owner's Golden Path file: 0 game, 1 on (next launch, fc4e_mods.ps1)
 };
 
@@ -70,7 +72,7 @@ HRESULT install(const Settings& active) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 38;
+constexpr int kRows = 40;
 // Row 0..15 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.

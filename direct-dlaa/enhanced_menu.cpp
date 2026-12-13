@@ -92,7 +92,9 @@ constexpr SettingField kFields[] = {
     {"lighting", &Settings::lighting, 1},
     {"water_color", &Settings::waterColor, 1},
     {"nr_enhanced", &Settings::nrEnhanced, 2},
-    {"nr_motor", &Settings::nrMotor, 2}
+    {"nr_motor", &Settings::nrMotor, 2},
+    {"latewarp_enhanced", &Settings::latewarpEnhanced, 1},
+    {"latewarp_motor", &Settings::latewarpMotor, 1}
 };
 static_assert(sizeof(kFields)/sizeof(kFields[0]) == kRows, "every menu row must persist");
 }
@@ -316,7 +318,9 @@ AssignFn gAssign{}; CopyFn gCopy{}; InsertFn gInsert{}; FreeFn gFree{}; AddRowFn
 BuildFn oBuild{}; ApplyFn oApply{};
 void* gTable[kVtableSlots]{};  // the pages' new vtable (never freed)
 Settings gShown{};            // values shown in the rows and saved
-bool gSettingsDirty{};        // UI thread: failed save must be retried
+std::atomic<bool> gSettingsDirty{false}; // UI writes; restart worker checks before relaunch
+bool gRestartPending{};       // UI thread, process the whole Apply batch before offering restart
+ULONGLONG gNextSaveRetry{};    // bounded retry on UI update
 int gLaunchMode = 0;          // DLSS mode this launch runs with
 int gLaunchAf = 0;            // anisotropic filtering this launch runs with
 int gLaunchMip0 = 0;          // AlwaysMip0Loading this launch started with
@@ -375,6 +379,7 @@ const wchar_t* const kHdrWhite[] = {L"Comme Windows", L"100 nits", L"150 nits", 
 const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)"};
 // Preferences only, deliberately not advertised as available inference.
 const wchar_t* const kNrRequest[] = {L"D\u00e9sactiv\u00e9", L"Pre-SR (en attente)", L"Post-SR (en attente)"};
+const wchar_t* const kLatewarpRequest[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9 (en attente)"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
 const wchar_t* const kGrade[] = {L"Jeu d'origine", L"L\u00e9ger", L"Fort", L"R\u00e9duit"};
 const wchar_t* const kExposure[] = {L"Jeu d'origine", L"-0,5 IL", L"-0,25 IL", L"+0,25 IL", L"+0,5 IL"};
@@ -394,6 +399,10 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Mod\u00e8le DLSS. Appliqu\u00e9 tout de suite.", kPresets, 4, gShown.preset);
     addSelector(kFirstIndex + 2, L"Enhanced : NVIDIA Reflex",
         L"Far Cry Enhanced. R\u00e9duit la latence. Appliqu\u00e9 tout de suite.", kReflex, 3, gShown.reflex);
+    addSelector(kFirstIndex + 38, L"Reflex 2 - Enhanced (pr\u00e9f\u00e9rence)",
+        L"Frame Warp pour la m\u00e9thode Enhanced, ind\u00e9pendant de Reflex classique. Backend Latewarp non qualifi\u00e9 : choix enregistr\u00e9, sans effet pour cette version.", kLatewarpRequest, 2, gShown.latewarpEnhanced);
+    addSelector(kFirstIndex + 39, L"Reflex 2 - Moteur (pr\u00e9f\u00e9rence)",
+        L"Frame Warp pour la m\u00e9thode Moteur. Backend Latewarp non qualifi\u00e9 : choix enregistr\u00e9, sans effet pour cette version.", kLatewarpRequest, 2, gShown.latewarpMotor);
     addSelector(kFirstIndex + 3, L"Enhanced : compteur",
         L"Far Cry Enhanced. Compteur en haut \u00e0 gauche. Appliqu\u00e9 tout de suite.", kCounter, 4, gShown.counter);
     addSelector(kFirstIndex + 4, L"Enhanced : filtrage anisotrope",
@@ -511,6 +520,7 @@ DWORD WINAPI restartThread(void*) {
         L"Ce r\u00e9glage sera appliqu\u00e9 au prochain lancement du jeu.\n\nRelancer Far Cry 4 maintenant ?",
         L"Far Cry Enhanced", MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND);
     if (answer != IDYES) { logLine("menu_restart declined"); gAsking = false; return 0; }
+    if (gSettingsDirty.load()) { logLine("menu_restart refused_unsaved"); gAsking = false; return 0; }
     wchar_t exe[MAX_PATH]{};
     const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
     if (!n || n >= MAX_PATH || std::wcschr(exe, L'\'')) { logLine("menu_restart failed path"); gAsking = false; return 0; }
@@ -590,6 +600,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
+    else if (row >= 38) logLine("menu_latewarp_preferences enhanced=%d motor=%d effective=0 backend_unavailable", next.latewarpEnhanced, next.latewarpMotor);
     else if (row >= 36) logLine("menu_nr_preferences enhanced=%d motor=%d effective=0 backend_unavailable", next.nrEnhanced, next.nrMotor);
     else if (row >= 34) logLine("menu_apply_golden lighting=%d water_color=%d launch=%d/%d", next.lighting, next.waterColor, gLaunchLighting, gLaunchWaterColor);
     else if (row >= 30) logLine("menu_apply_grade contrast=%d saturation=%d exposure=%d vignette=%d", next.contrast, next.saturation, next.exposure, next.vignette);
@@ -601,10 +612,10 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row >= 18) logLine("menu_apply_world density=%d world=%d", next.density, next.world);
     else if (row >= 12) logLine("menu_apply_post sharpen=%d vibrance=%d", next.sharpen, next.vibrance);
     else if (row >= 9) logLine("menu_apply_distances lod=%d vegetation=%d shadows=%d", next.lod, next.vegetation, next.shadows);
-    if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
-                  (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.dx12 != gLaunchDx12) ||
-                  (row == 29 && next.route != gLaunchRoute) || (row == 34 && next.lighting != gLaunchLighting) ||
-                  (row == 35 && next.waterColor != gLaunchWaterColor))) offerRestart();
+    if ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
+        (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.dx12 != gLaunchDx12) ||
+        (row == 29 && next.route != gLaunchRoute) || (row == 34 && next.lighting != gLaunchLighting) ||
+        (row == 35 && next.waterColor != gLaunchWaterColor)) gRestartPending = true;
 }
 
 // Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
@@ -674,6 +685,18 @@ void __fastcall hkApply3(void* self, uint32_t index, uint32_t value, void* setti
 }
 void __fastcall hkUpdate(void* self) {
     oUpdate(self);
+    // The original update has finished dispatching Apply entries. Do not
+    // terminate the process from the first changed row in a multi-row payload.
+    if (gSettingsDirty.load() && GetTickCount64() >= gNextSaveRetry) {
+        gNextSaveRetry = GetTickCount64() + 1000;
+        gSettingsDirty = !save(gShown);
+    }
+    if (gRestartPending && !gSettingsDirty.load()) {
+        gRestartPending = false;
+        if (gShown.mode != gLaunchMode || gShown.af != gLaunchAf || gShown.mip0 != gLaunchMip0 ||
+            gShown.hdTextures != gLaunchHd || gShown.dx12 != gLaunchDx12 || gShown.route != gLaunchRoute ||
+            gShown.lighting != gLaunchLighting || gShown.waterColor != gLaunchWaterColor) offerRestart();
+    }
     void* dispatcher = *reinterpret_cast<void**>(static_cast<char*>(self) + 8);
     if (!dispatcher || gBroken.load()) return;
     Registered* free = nullptr;
@@ -1324,20 +1347,32 @@ bool workFolderPath(wchar_t* path, size_t cap) noexcept {
     return true;
 }
 
+namespace {
+bool readSettingsBytes(const wchar_t* path, char* text, DWORD capacity, DWORD& got) noexcept {
+    got = 0;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) { logLine("menu_read_failed open err=%lu", GetLastError()); return false; }
+    LARGE_INTEGER size{};
+    const bool ok = GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart <= capacity &&
+        ReadFile(f, text, DWORD(size.QuadPart), &got, nullptr) && got == DWORD(size.QuadPart);
+    CloseHandle(f);
+    if (!ok) logLine("menu_read_failed incomplete_or_oversized");
+    return ok;
+}
+void logPersisted(const char* phase, unsigned count, const Settings& s) noexcept {
+    logLine("menu_%s keys=%u/%d density=%d world=%d blood=%d contrast=%d saturation=%d hdr=%d nr_enhanced=%d nr_motor=%d latewarp_enhanced=%d latewarp_motor=%d",
+        phase, count, detail::kRows, s.density, s.world, s.blood, s.contrast, s.saturation, s.hdr,
+        s.nrEnhanced, s.nrMotor, s.latewarpEnhanced, s.latewarpMotor);
+}
+}
 bool loadSaved(Settings& s) noexcept {
     wchar_t path[MAX_PATH]{};
     if (!settingsPath(path, MAX_PATH)) { logLine("menu_load_failed no_folder"); return false; }
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
-        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) { logLine("menu_load_failed open err=%lu", GetLastError()); return false; }
     char text[16384]; DWORD got = 0;
-    LARGE_INTEGER size{};
-    const BOOL ok = GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart <= sizeof(text) &&
-        ReadFile(f, text, DWORD(size.QuadPart), &got, nullptr) && got == DWORD(size.QuadPart);
-    CloseHandle(f);
-    if (!ok) { logLine("menu_load_failed incomplete_or_oversized"); return false; }
+    if (!readSettingsBytes(path, text, DWORD(sizeof(text)), got)) return false;
     const unsigned count = detail::parseSettings(text, got, s);
-    logLine("menu_loaded keys=%u/%d", count, detail::kRows);
+    logPersisted("loaded", count, s);
     return count != 0;
 }
 
@@ -1361,6 +1396,15 @@ bool save(const Settings& s) noexcept {
     if (!MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         logLine("menu_save_failed move err=%lu", GetLastError()); DeleteFileW(temp); return false;
     }
+    // A successful rename alone is not evidence that the next launch reads
+    // the intended values. Reopen the real file and verify every field.
+    char verify[4096]; DWORD got = 0; Settings readback{};
+    if (!readSettingsBytes(path, verify, DWORD(sizeof(verify)), got) || got != n ||
+        std::memcmp(text, verify, n) != 0 || detail::parseSettings(verify, got, readback) != detail::kRows ||
+        !detail::sameSettings(s, readback)) {
+        logLine("menu_save_failed readback"); return false;
+    }
+    logPersisted("saved_verified", detail::kRows, readback);
     return true;
 }
 
