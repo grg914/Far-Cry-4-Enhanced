@@ -15,10 +15,8 @@ int main() {
     check(ourRow(0x7E05, &row) && row == 4, "af16 row");
     check(ourRow(0x7E07, &row) && row == 6, "mip0 row");
     check(ourRow(0x7E08, &row) && row == 7, "detail row");
-    check(ourRow(0x7E09, &row) && row == 8, "sharp row");
-    check(ourRow(0x7E0A, &row) && row == 9, "graphics mod row");
-    check(ourRow(0x7E0C, &row) && row == 11, "last row");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E0D, &row) && !ourRow(0x48, &row), "game rows");
+    check(ourRow(0x7E09, &row) && row == 8, "last row");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E0A, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -38,13 +36,7 @@ int main() {
     s = withValue(s, 8, 2); check(s.sharp == 2 && s.detail == 2, "sharp");
     s = withValue(s, 8, 3); check(s.sharp == 2, "sharp range");
     check(sharpBias(0) == 0.f && sharpBias(1) == -1.f && sharpBias(2) == -2.f, "sharp bias");
-    s = withValue(s, 9, 1); check(s.modGraphics == 1 && s.sharp == 2, "graphics mod");
-    s = withValue(s, 9, 2); check(s.modGraphics == 1, "graphics mod range");
-    s = withValue(s, 10, 1); check(s.modBlood == 1 && s.modGraphics == 1, "blood mod");
-    s = withValue(s, 10, 2); check(s.modBlood == 1, "blood mod range");
-    s = withValue(s, 11, 2); check(s.modWeapons == 2 && s.modBlood == 1, "weapons mod");
-    s = withValue(s, 11, 3); check(s.modWeapons == 2, "weapons mod range");
-    s = withValue(s, 12, 1); check(s.modWeapons == 2 && s.modBlood == 1 && s.modGraphics == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2, "unknown row");
+    s = withValue(s, 9, 1); check(s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2, "unknown row");
     check(detailScale(0) == 1 && detailScale(1) == 2 && detailScale(2) == 3, "detail scale");
     check(streamBudget(0) == 0.f && streamBudget(1) == 0.006f && streamBudget(2) == 0.012f, "stream budget");
     s = withValue(s, 1, -1); check(s.preset == 3, "negative");
