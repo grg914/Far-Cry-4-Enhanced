@@ -1,5 +1,6 @@
 // Standalone private NGX discovery and optional initialized capability query.
-// No game hooks, CreateFeature, EvaluateFeature, scratch or direct snippet calls.
+// No game hooks, CreateFeature, EvaluateFeature or direct snippet calls.
+// Optional generic scratch-size queries only; no scratch allocations.
 // Use the general, pinned NGX SDK with the owner's own project identity.
 // Reserved18 is a community NR candidate, NOT an official NR API contract.
 #include <windows.h>
@@ -18,6 +19,7 @@
 #include <cstring>
 #include <filesystem>
 #include <exception>
+#include <limits>
 #include <string>
 #include <string_view>
 using Microsoft::WRL::ComPtr;
@@ -142,9 +144,40 @@ bool capInt(NVSDK_NGX_Parameter* p,const char* key,const char* label,int& value)
     std::printf(" value=%d (0x%08x)\n",value,static_cast<unsigned>(value));
     return true;
 }
+// Real general NGX API, not a feature-specific NR creation contract.
+// Independent maps so the SR control cannot seed the NR query.
+bool scratchQuery(bool d12,NVSDK_NGX_Feature feature,const char* label) {
+    NVSDK_NGX_Parameter* p=nullptr;
+    const auto alloc=d12?NVSDK_NGX_D3D12_AllocateParameters(&p):
+        NVSDK_NGX_D3D11_AllocateParameters(&p);
+    std::printf("%s map result=0x%08x nonnull=%d\n",label,static_cast<unsigned>(alloc),p?1:0);
+    if(alloc!=NVSDK_NGX_Result_Success&&p) {
+        std::puts("failed_scratch_map_nonnull_ownership_unconfirmed");
+        std::fflush(stdout); ExitProcess(9);
+    }
+    if(alloc!=NVSDK_NGX_Result_Success||!p)return false;
+    // Generic same-size 1080p, NOT a validated NR parameter recipe.
+    NVSDK_NGX_Parameter_SetUI(p,NVSDK_NGX_Parameter_Width,1920);
+    NVSDK_NGX_Parameter_SetUI(p,NVSDK_NGX_Parameter_Height,1080);
+    NVSDK_NGX_Parameter_SetUI(p,NVSDK_NGX_Parameter_OutWidth,1920);
+    NVSDK_NGX_Parameter_SetUI(p,NVSDK_NGX_Parameter_OutHeight,1080);
+    constexpr auto unset=(std::numeric_limits<size_t>::max)();
+    size_t bytes=unset;
+    const auto r=d12?NVSDK_NGX_D3D12_GetScratchBufferSize(feature,p,&bytes):
+        NVSDK_NGX_D3D11_GetScratchBufferSize(feature,p,&bytes);
+    std::printf("%s scratch result=0x%08x",label,static_cast<unsigned>(r));
+    const bool ok=r==NVSDK_NGX_Result_Success&&bytes!=unset;
+    if(ok)std::printf(" bytes=%zu\n",bytes);
+    else std::puts(" bytes=unavailable");
+    const auto destroy=d12?NVSDK_NGX_D3D12_DestroyParameters(p):
+        NVSDK_NGX_D3D11_DestroyParameters(p);
+    std::printf("%s destroy result=0x%08x\n",label,static_cast<unsigned>(destroy));
+    if(destroy!=NVSDK_NGX_Result_Success){std::fflush(stdout);ExitProcess(9);}
+    return ok;
+}
 int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& project,
     const wchar_t* data,NVSDK_NGX_FeatureCommonInfo& common,
-    const fs::path& sr,const fs::path& nr) {
+    const fs::path& sr,const fs::path& nr,bool scratch) {
     ComPtr<ID3D11Device> d11;
     ComPtr<ID3D11DeviceContext> c11;
     ComPtr<ID3D12Device> device12;
@@ -199,24 +232,41 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
         std::printf("destroy_capability_map result=0x%08x\n",static_cast<unsigned>(r));
         if(r!=NVSDK_NGX_Result_Success){std::fflush(stdout);ExitProcess(9);}
     }
+    bool scratchPositive=false;
+    bool unexpectedScratchModule=false;
+    if(scratch&&control&&positive&&srState!=ModuleState::unexpected&&nrState==ModuleState::pinned) {
+        std::puts("generic_scratch_probe_1920x1080_same_extent; no feature-specific configuration");
+        const bool srScratch=scratchQuery(d12,NVSDK_NGX_Feature_SuperSampling,"sr_control");
+        const auto srAfter=module(L"nvngx_dlss.dll",sr),nrAfter=module(L"nvngx_dlssnr.dll",nr);
+        unexpectedScratchModule=srAfter==ModuleState::unexpected||nrAfter==ModuleState::unexpected;
+        if(srScratch&&srAfter==ModuleState::pinned&&nrAfter==ModuleState::pinned) {
+            const bool nrScratch=scratchQuery(d12,NVSDK_NGX_Feature_Reserved18,"reserved18_candidate");
+            const auto srFinal=module(L"nvngx_dlss.dll",sr),nrFinal=module(L"nvngx_dlssnr.dll",nr);
+            unexpectedScratchModule=srFinal==ModuleState::unexpected||nrFinal==ModuleState::unexpected;
+            scratchPositive=nrScratch&&srFinal==ModuleState::pinned&&nrFinal==ModuleState::pinned;
+        }
+        std::puts(scratchPositive?"generic_scratch_positive_only":"generic_scratch_inconclusive");
+    }
     const auto shutdown=d12?NVSDK_NGX_D3D12_Shutdown1(device12.Get()):
         NVSDK_NGX_D3D11_Shutdown1(d11.Get());
     std::printf("shutdown result=0x%08x\n",static_cast<unsigned>(shutdown));
     if(shutdown!=NVSDK_NGX_Result_Success){std::fflush(stdout);ExitProcess(9);}
-    if(srState==ModuleState::unexpected||nrState==ModuleState::unexpected)return 4;
+    if(srState==ModuleState::unexpected||nrState==ModuleState::unexpected||unexpectedScratchModule)return 4;
     if(!control){std::puts("initialized_sr_control_failed");return 5;}
     if(!positive){std::puts("initialized_nr_capability_not_positive");return 10;}
     std::puts("initialized_nr_capability_positive_only; no creation or evaluation");
     // Lack of residency is not proof of refusal, but is insufficient to
     // attribute this capability result to the reviewed runtime.
     if(nrState!=ModuleState::pinned)return 11;
+    if(scratch&&!scratchPositive)return 12;
     return 0;
 }
 #endif
 int run(int argc,wchar_t** argv) {
-    const bool initialized=argc==7&&std::wstring_view(argv[6])==L"--initialized-capabilities";
+    const bool scratch=argc==7&&std::wstring_view(argv[6])==L"--generic-scratch";
+    const bool initialized=scratch||(argc==7&&std::wstring_view(argv[6])==L"--initialized-capabilities");
     if((argc!=6&&!initialized)||std::wstring_view(argv[1])!=L"--confirm-authorized-nr-use"){
-        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--initialized-capabilities]");
+        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--initialized-capabilities|--generic-scratch]");
         return 2;
     }
 #ifndef FC4_NR_CAPABILITY_DEFS
@@ -286,7 +336,7 @@ int run(int argc,wchar_t** argv) {
     if(!nrSupport){std::puts("reserved18_not_admitted_by_discovery");return 6;}
     std::puts("reserved18_discovery_positive_only");
 #ifdef FC4_NR_CAPABILITY_DEFS
-    if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr);
+    if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr,scratch);
 #endif
     return 0;
 }

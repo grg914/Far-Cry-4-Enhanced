@@ -96,9 +96,19 @@ static void history_and_session() {
     CHECK(c.select(f,&m).resetHistory);
     f = frame(605); f.renderExtent = {1920,1080};
     CHECK(c.select(f,&m).resetHistory);
-    f = frame(606); f.outputExtent = {1920,1080};
+    f = frame(606); f.renderExtent = {1920,1080}; f.outputExtent = {1920,1080};
     f.reference.extent = f.candidate.extent = f.outputExtent;
-    CHECK(c.select(f,&m).resetHistory);
+    const auto changedOutput = c.select(f,&m);
+    CHECK(changedOutput.useCandidate && changedOutput.resetHistory && m.reset);
+    // Output-only change above is legal. Invalid geometry must not submit.
+    f = frame(607); f.outputExtent = {1920,1080};
+    f.reference.extent = f.candidate.extent = f.outputExtent;
+    const auto beforeInvalid = m.calls;
+    const auto refused = c.select(f,&m);
+    CHECK(refused.reason == Reason::unsafe_frame && !refused.useCandidate);
+    CHECK(m.calls == beforeInvalid);
+    const auto recovered = c.select(frame(607),&m);
+    CHECK(recovered.useCandidate && recovered.resetHistory && m.reset);
     CHECK(c.select(frame(1,2),&m).resetHistory);
     CHECK(c.select(frame(900,1),&m).reason == Reason::stale_frame);
     CHECK(c.select(frame(2,2),&m).resetHistory);
