@@ -867,6 +867,32 @@ next frame only, so the first shot showed one 1440p frame.
 - `frame_miss` adds `anchor_rts`, `target_ambiguous`, `learned`;
   `anchor_adopted` adds `why` and `fs`.
 
+## Pass 268 — second DLSS method: the engine's own lower resolution (2026-12-13)
+
+Owner's request after the review of FarCry4-DLSS 0.2.1 (MIT, see
+`docs/external-source-registry.md`): keep our method and add the engine's
+SubResolution as a second one, to compare.
+
+- Row 0x7E16 "Enhanced : méthode DLSS" (ini `dlss_route`), shown under the
+  mode row: **Enhanced** (ours: textures shrunk at creation, DLSS on the HDR
+  scene, game effects at display size) or **Moteur**. No effect in DLAA and
+  in mode Off. Next launch.
+- Moteur (`RuntimeConfig::subres`, `quality` stays false so nothing is shrunk
+  or twinned): at every Present FC64's video settings get SubResolution on at
+  the mode's render size (`subres_found`, `subres_set`, `subres_refused` if
+  the game's window size differs from the swapchain). Motion and depth are
+  prepared at the motion pass of armed frames. After it, target bindings are
+  watched: the last render-size LDR target without depth is the small
+  picture, a display-size LDR target bound alone after it is the enlarged
+  one. At the next binding (or the next draw into it, the HUD) DLSS runs on
+  the small picture (expanded x / (1 - x), compressed back after our
+  sharpening / vibrance) and the result is copied over the enlarged picture.
+  An LDR target without depth also ends the jitter, anchor or not.
+- The controller's "anchor" in this method is the enlarge itself: no shader
+  hash decides whether a frame is upscaled.
+- Logs: `subres_rt` (first 40 bindings after the motion pass), `subres_run`,
+  `subres_skip`, `subres_summary` every ~20 s.
+
 ## Owner FOV choices
 
 2026-12-04 — Owner requests FOV choices up to 120 degrees. Policy for future native Enhanced: independent world 50..120, weapon/vehicle/mount 75..120, step 5, Original/preserve for each, ADS separate. Lower bounds and step follow existing controlled adapter/archive conventions; no engine angle-axis or limit inferred. Updated existing EnhancedFovNative.lua world maximum from 150 to 120 and validate step 5 for both world/weapon requests; release semantics unchanged (only owned override), all endpoints and step choices regression-tested in fixture code; CI pending. Existing archive vehicle/mount/viewmodel choices already 75..120 by five. Existing FOVScaleFactor percent profile schema 100..175 preserved and not interpreted as degrees. No new settings key, actual native menu binding, script host, vehicle setter or activation. Prior pinned FC4Hook source confirms candidate CAPI names and script-thread host, but not actual runtime binding or license for copying upstream implementation. No repeat of closed FOV/TXAA campaigns; retain original archives. Need actual verified script entry/receiver before calling setters in game.

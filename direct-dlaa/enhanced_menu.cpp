@@ -51,10 +51,10 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1, 1};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
     int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
-        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world, &s.blood, &s.hdTextures};
+        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world, &s.blood, &s.hdTextures, &s.route};
     *fields[row] = value;
     return s;
 }
@@ -198,6 +198,7 @@ int gLaunchMode = 0;          // DLSS mode this launch runs with
 int gLaunchAf = 0;            // anisotropic filtering this launch runs with
 int gLaunchMip0 = 0;          // AlwaysMip0Loading this launch started with
 int gLaunchHd = 0;            // HD textures (patch_hd) this launch started with
+int gLaunchRoute = 0;         // Pass 268: DLSS method this launch runs with
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
 
@@ -239,12 +240,16 @@ const wchar_t* const kDensity[] = {L"Jeu d'origine", L"Dense (x1,5)", L"Tr\u00e8
 const wchar_t* const kWorld[] = {L"Jeu d'origine", L"\u00c9tendue (x1,5)", L"Tr\u00e8s \u00e9tendue (x2)"};
 const wchar_t* const kBlood[] = {L"Jeu d'origine", L"Plus grandes (x1,5)", L"Tr\u00e8s grandes (x2)"};
 const wchar_t* const kHd[] = {L"Jeu d'origine", L"Activ\u00e9"};
+const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
 const wchar_t* const kPostTarget[] = {L"Image du jeu (apr\u00e8s DLSS)", L"Image finale (avec l'interface)"};
 
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
         L"Far Cry Enhanced. DLAA, DLSS Super Resolution ou D\u00e9sactiv\u00e9 (rendu d'origine, sans compteur ni Reflex). Pris en compte au prochain lancement du jeu.", kModes, 6, gShown.mode);
+    // Pass 268: second DLSS method, the engine's own lower resolution (idea from FarCry4-DLSS, MIT).
+    addSelector(kFirstIndex + 22, L"Enhanced : m\u00e9thode DLSS",
+        L"Far Cry Enhanced. Enhanced : effets du jeu en pleine r\u00e9solution, qualit\u00e9 maximale. Moteur : le jeu dessine lui-m\u00eame en plus petit, effets compris ; plus rapide, interface nette. Sans effet en DLAA. Pris en compte au prochain lancement du jeu.", kRoute, 2, gShown.route);
     addSelector(kFirstIndex + 1, L"Enhanced : preset DLSS",
         L"Far Cry Enhanced. Mod\u00e8le DLSS. Appliqu\u00e9 tout de suite.", kPresets, 4, gShown.preset);
     addSelector(kFirstIndex + 2, L"Enhanced : NVIDIA Reflex",
@@ -407,12 +412,13 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
     else if (row == 21) logLine("menu_apply_hd_textures hd=%d launch=%d", next.hdTextures, gLaunchHd);
+    else if (row == 22) logLine("menu_apply_route route=%d launch=%d", next.route, gLaunchRoute);
     else if (row == 20) logLine("menu_apply_blood blood=%d", next.blood);
     else if (row >= 18) logLine("menu_apply_world density=%d world=%d", next.density, next.world);
     else if (row >= 12) logLine("menu_apply_post sharpen=%d vibrance=%d", next.sharpen, next.vibrance);
     else if (row >= 9) logLine("menu_apply_distances lod=%d vegetation=%d shadows=%d", next.lod, next.vegetation, next.shadows);
     if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
-                  (row == 21 && next.hdTextures != gLaunchHd))) offerRestart();
+                  (row == 21 && next.hdTextures != gLaunchHd) || (row == 22 && next.route != gLaunchRoute))) offerRestart();
 }
 
 // Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
@@ -1032,6 +1038,7 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "density")) { s.density = clampInt(v, 0, 2, s.density); any = true; }
             else if (!std::strcmp(line, "world")) { s.world = clampInt(v, 0, 2, s.world); any = true; }
             else if (!std::strcmp(line, "blood")) { s.blood = clampInt(v, 0, 2, s.blood); any = true; }
+            else if (!std::strcmp(line, "dlss_route")) { s.route = clampInt(v, 0, 1, s.route); any = true; }
             else if (!std::strcmp(line, "hd_textures")) { s.hdTextures = clampInt(v, 0, 1, s.hdTextures); any = true; }
         }
         line = next;
@@ -1049,9 +1056,10 @@ bool save(const Settings& s) noexcept {
         "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3; sharp 0 jeu 1 -1 2 -2\r\n"
         "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte; fov 0 jeu 1 90 2 100 3 110 4 120 degres; a2c 0 jeu 1 niveau 2; dof 0 jeu 1 sans flou; post_final 0 image du jeu 1 image finale; density / world 0 jeu 1 x1.5 2 x2; blood 0 jeu 1 x1.5 2 x2\r\n"
         "; hd_textures 0 jeu 1 textures et arbres HD de votre zip Improved Graphics (fc4e_mods.ps1 avant le lancement)\r\n"
+        "; dlss_route 0 methode du mod 1 basse resolution du moteur (SubResolution, essai)\r\n"
         "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
-        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures);
+        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\ndlss_route=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures, s.route);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -1098,6 +1106,7 @@ HRESULT install(const Settings& active) noexcept {
     gLaunchAf = active.af;
     gLaunchMip0 = active.mip0;
     gLaunchHd = active.hdTextures;
+    gLaunchRoute = active.route;
     fc4direct::setTerrainMipBias(sharpBias(active.sharp));
     fc4direct::setPostEffects(sharpenAmount(active.sharpen), vibranceAmount(active.vibrance));
     fc4direct::setPostTargetFinal(active.postFinal != 0);

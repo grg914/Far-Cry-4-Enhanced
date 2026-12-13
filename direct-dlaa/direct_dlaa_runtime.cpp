@@ -489,6 +489,18 @@ struct Render {
     ComPtr<ID3D11ComputeShader> postCs; ComPtr<ID3D11Buffer> postCb; bool postFailed{}; unsigned postLogs{};
     UINT sizedW{}, sizedH{};
     UINT prepareFailures{};
+    // Pass 268: engine SubResolution route (gCfg.subres). Per frame: motion and
+    // depth prepared at the motion pass, the game's last small LDR target, the
+    // display-size target it enlarges it into, and whether DLSS replaced it.
+    bool subresPrepared{}, subresEnlarged{}, subresRan{}, subresSmallSrgb{}, subresLargeSrgb{};
+    ComPtr<ID3D11Texture2D> subresSmall, subresLarge; UINT subresLargeDraws{};
+    ComPtr<ID3D11UnorderedAccessView> colorUav;                  // colorCopy, filled from the small picture
+    ComPtr<ID3D11ComputeShader> subresInCs, subresOutCs; ComPtr<ID3D11Buffer> subresCb; bool subresFailed{};
+    ComPtr<ID3D11Texture2D> subresResult; ComPtr<ID3D11UnorderedAccessView> subresResultUav;
+    ComPtr<ID3D11Texture2D> subresSmallViewTex, subresLargeViewTex;  // cached views of the game's textures
+    ComPtr<ID3D11ShaderResourceView> subresSmallView, subresLargeView;
+    unsigned subresRtLogs{}, subresRunLogs{}, subresSkipLogs{};
+    uint64_t subresRuns{}, subresEnlargedFrames{}, subresPreparedFrames{};
     LARGE_INTEGER lastPresent{}, frequency{};
     bool foreignPresentLogged{};
     float frameMs{16.6f};
@@ -1186,7 +1198,7 @@ HRESULT STDMETHODCALLTYPE hkCreateShaderResourceView(ID3D11Device* d, ID3D11Reso
 void logRaw(const char* text) noexcept;
 HRESULT STDMETHODCALLTYPE hkCreateSamplerState(ID3D11Device* d, const D3D11_SAMPLER_DESC* desc, ID3D11SamplerState** out) {
     if (!desc || tInside) return oCreateSamplerState(d, desc, out);
-    const bool bias = gCfg.quality && gCfg.mipBias && gCfg.scale > 0.f && gCfg.scale < 1.f &&
+    const bool bias = (gCfg.quality || gCfg.subres) && gCfg.mipBias && gCfg.scale > 0.f && gCfg.scale < 1.f &&
         (desc->Filter == D3D11_FILTER_ANISOTROPIC || desc->Filter == D3D11_FILTER_MINIMUM_ANISOTROPIC || desc->Filter == D3D11_FILTER_MAXIMUM_ANISOTROPIC);
     D3D11_SAMPLER_DESC sd = *desc;
     // Pass 250, ChatGPT's AF16 rule (af16_scope.hpp): only ordinary anisotropic
@@ -1909,8 +1921,11 @@ void endFullPhase(ID3D11DeviceContext* c) noexcept {
         if (!t.depth) scaledCopy(c, t.game.Get(), 0, 0, 0, t.tex.Get(), 0, nullptr, false);
     }
 }
+void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) noexcept; // Pass 268
+void subresDraw() noexcept;
 void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) {
     CpuHook cpu(cpuBind);
+    if (gCfg.subres && onRender(c)) subresTargets(n, rtv, dsv);
     if (gCfg.quality && gR && gR->fullPhase && onRender(c) && n <= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) {
         ID3D11RenderTargetView* m[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{}; ID3D11DepthStencilView* md = nullptr;
         mapTargets(c, n, rtv, dsv, m, &md);
@@ -1933,6 +1948,7 @@ void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT 
     ID3D11DepthStencilView* bound = dsv;
     ID3D11RenderTargetView* m[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
     ID3D11RenderTargetView* const* targets = rtv;
+    if (gCfg.subres && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL && onRender(c)) subresTargets(n, rtv, dsv);
     if (gCfg.quality && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL && onRender(c)) {
         if (gR->fullPhase && n <= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) { mapTargets(c, n, rtv, dsv, m, &bound); targets = m; }
         else bound = depthFor(c, n, rtv, dsv);
@@ -2317,11 +2333,12 @@ void releaseSized() noexcept {
     gR->motion.Reset(); gR->depth.Reset(); gR->output.Reset(); gR->colorCopy.Reset(); gR->outputSrv.Reset();
     gR->motionUav.Reset(); gR->depthUav.Reset(); gR->sizedW = gR->sizedH = 0;
     gR->postCopy.Reset(); gR->postSrv.Reset(); gR->outputUav.Reset();
+    gR->colorUav.Reset();
 }
 
 // DLSS Quality: the output is at display size; DLAA: at render size.
-UINT outputWidth() noexcept { return gCfg.quality ? gDisplayW.load(std::memory_order_relaxed) : gR->width; }
-UINT outputHeight() noexcept { return gCfg.quality ? gDisplayH.load(std::memory_order_relaxed) : gR->height; }
+UINT outputWidth() noexcept { return gCfg.quality || gCfg.subres ? gDisplayW.load(std::memory_order_relaxed) : gR->width; }
+UINT outputHeight() noexcept { return gCfg.quality || gCfg.subres ? gDisplayH.load(std::memory_order_relaxed) : gR->height; }
 HRESULT ensureSized() noexcept {
     if (gCfg.quality && (scaledSize(outputWidth()) != gR->width || scaledSize(outputHeight()) != gR->height)) return E_INVALIDARG;
     if (gR->sizedW == gR->width && gR->sizedH == gR->height && gR->output) return S_OK;
@@ -2337,11 +2354,11 @@ HRESULT ensureSized() noexcept {
     HRESULT hr = make(DXGI_FORMAT_R16G16_FLOAT, gR->motion, &gR->motionUav);
     if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R32_FLOAT, gR->depth, &gR->depthUav);
     if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->output, nullptr, true);
-    if (SUCCEEDED(hr) && gCfg.quality) hr = gR->device->CreateShaderResourceView(gR->output.Get(), nullptr, gR->outputSrv.GetAddressOf());
+    if (SUCCEEDED(hr) && (gCfg.quality || gCfg.subres)) hr = gR->device->CreateShaderResourceView(gR->output.Get(), nullptr, gR->outputSrv.GetAddressOf());
     // NGX only ever sees resources owned here: it caches views of the
     // resources it is given, and engine textures are released and reallocated
     // at world transitions (stale view -> GPU fault -> device removed).
-    if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->colorCopy, nullptr);
+    if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->colorCopy, gCfg.subres ? &gR->colorUav : nullptr);
     if (FAILED(hr)) { releaseSized(); return hr; }
     gR->sizedW = gR->width; gR->sizedH = gR->height;
     return S_OK;
@@ -2353,6 +2370,8 @@ void forgetScene() noexcept {
     gR->lastScene.Reset(); gR->preReaderCount = gR->adoptedCount = gR->missCandidateCount = 0;
     for (auto& rt : gR->anchorRts) rt.Reset();
     gR->anchorRtCount = gR->anchorRtNext = 0;
+    gR->subresSmall.Reset(); gR->subresLarge.Reset(); gR->subresResult.Reset(); gR->subresResultUav.Reset(); // Pass 268
+    gR->subresSmallViewTex.Reset(); gR->subresSmallView.Reset(); gR->subresLargeViewTex.Reset(); gR->subresLargeView.Reset();
     gR->depthSrv.Reset(); gR->mainDepth.Reset(); gR->mainBound = false;
     gR->width = gR->height = 0;
     releaseSized();
@@ -2362,6 +2381,7 @@ void forgetScene() noexcept {
     refreshViewports(); // never leave the rest of the frame shifted
 }
 
+void subresPrepare() noexcept; // Pass 268
 // Engine motion pass: capture depth SRV + reprojection constants (GPU copy).
 void captureMotion() noexcept {
     auto* c = gR->ctx.Get();
@@ -2397,7 +2417,24 @@ void captureMotion() noexcept {
     }
     c->CopyResource(gR->engineCb.Get(), cb.Get()); // ordered on the GPU, no CPU readback
     gR->depthSrv = srv; gR->motionSeen = true; ++gR->st.motionCaptures;
+    if (gCfg.subres) subresPrepare();
 }
+
+// Motion vectors and depth for the backend, from the engine depth and the
+// reprojection constants captured at the motion pass (our own textures).
+void dispatchPrepare(ID3D11DeviceContext* c) noexcept {
+    struct alignas(16) Params { float jx, jy; UINT w, h; } p{gR->decision.offset.x, gR->decision.offset.y, gR->width, gR->height};
+    c->UpdateSubresource(gR->params.Get(), 0, nullptr, &p, 0, 0);
+    ComputeScope scope(c);
+    ID3D11ShaderResourceView* srvs[]{gR->depthSrv.Get()};
+    ID3D11Buffer* cbs[]{gR->params.Get(), gR->engineCb.Get()};
+    ID3D11UnorderedAccessView* uavs[]{gR->motionUav.Get(), gR->depthUav.Get()};
+    c->CSSetShader(gR->prepareCs.Get(), nullptr, 0);
+    c->CSSetShaderResources(0, 1, srvs);
+    c->CSSetConstantBuffers(0, 2, cbs);
+    c->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+    c->Dispatch((gR->width + 7) / 8, (gR->height + 7) / 8, 1);
+} // outputs unbound before the backend reads them
 
 // HDR scene anchor: evaluate DLAA and copy the result into the engine texture
 // that this draw (and the following compose) reads. On any failure the engine
@@ -2421,22 +2458,11 @@ void onAnchor() noexcept {
         sd.MipLevels != 1 || sd.ArraySize != 1 || sd.SampleDesc.Count != 1 || sd.Usage != D3D11_USAGE_DEFAULT ||
         res.Get() == gR->mainDepth.Get()) return;
     gR->lastScene = res;
+    if (gCfg.subres) return; // Pass 268: DLSS runs on the game's final small picture (subresRun)
     if (FAILED(ensureProgram()) || FAILED(ensureSized()) || !gR->colorCopy) return;
-    struct alignas(16) Params { float jx, jy; UINT w, h; } p{gR->decision.offset.x, gR->decision.offset.y, gR->width, gR->height};
     Inside inside;
     SegScope seg(segDlss); // motion/depth preparation, DLSS, publication
-    c->UpdateSubresource(gR->params.Get(), 0, nullptr, &p, 0, 0);
-    {
-        ComputeScope scope(c);
-        ID3D11ShaderResourceView* srvs[]{gR->depthSrv.Get()};
-        ID3D11Buffer* cbs[]{gR->params.Get(), gR->engineCb.Get()};
-        ID3D11UnorderedAccessView* uavs[]{gR->motionUav.Get(), gR->depthUav.Get()};
-        c->CSSetShader(gR->prepareCs.Get(), nullptr, 0);
-        c->CSSetShaderResources(0, 1, srvs);
-        c->CSSetConstantBuffers(0, 2, cbs);
-        c->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
-        c->Dispatch((gR->width + 7) / 8, (gR->height + 7) / 8, 1);
-    } // outputs unbound before the backend reads them
+    dispatchPrepare(c);
     c->CopyResource(gR->colorCopy.Get(), scene.Get()); // never hand the engine texture to NGX
     ID3D11Texture2D* color = gR->colorCopy.Get();
     BackendInputs in{};
@@ -2472,6 +2498,323 @@ void onAnchor() noexcept {
     }
     else c->CopyResource(scene.Get(), gR->output.Get());
     gR->published = true; ++gR->st.copies;
+}
+
+// ---------------------------------------------------------------- Pass 268: engine SubResolution route
+// Idea, structure offsets and code pattern from FarCry4-DLSS by s1910238061
+// (MIT, github.com/s1910238061/FarCry4-DLSS, src/low_resolution.cpp and
+// src/scene_finder.cpp); written again here. FC64 keeps a console-only
+// "SubResolution": the 3D scene and its post effects are drawn at a smaller
+// size, then enlarged into a display-size picture before the HUD. Its video
+// settings: +0x20/+0x24 window size, +0x60 enabled, +0x64/+0x68 size. Found by
+// the code that reads them (cmp [rdx+60h],0 / mov r8d,[rdx+64h] / mov
+// r9d,[rdx+68h]) after mov rdx,[rip+X]. On the owner's FC64.dll: pattern at
+// RVA 0x2ae3e2, settings pointer at RVA 0x2dd6e08 (dump, 2026-12-13).
+// DLSS here runs on the game's final small picture (LDR, expanded with
+// x / (1 - x) so the backend keeps its HDR settings) and its output replaces
+// the enlarged picture; the HUD is drawn on top afterwards at display size.
+// Nothing is shrunk by the mod (gCfg.quality is false) and no shader hash is
+// needed to find the frame's structure.
+int** gSubresSettings = nullptr; bool gSubresSearched = false; unsigned gSubresSetLogs = 0, gSubresWindowLogs = 0;
+uintptr_t gSubresPatternRva = 0, gSubresSettingsRva = 0;
+bool readableRegion(const void* p) noexcept {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(p, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))) return false;
+    return (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+}
+// Unique match of the pattern in the executable sections; 0 or more than one: nullptr.
+uint8_t* subresScan(uint8_t* game, int* count) noexcept {
+    static const uint8_t kPattern[] = {0x83, 0x7a, 0x60, 0x00, 0x44, 0x8b, 0x42, 0x64, 0x44, 0x8b, 0x4a, 0x68};
+    uint8_t* found = nullptr; *count = 0;
+    __try {
+        auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(game + reinterpret_cast<IMAGE_DOS_HEADER*>(game)->e_lfanew);
+        auto* sec = IMAGE_FIRST_SECTION(nt);
+        for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++sec) {
+            if (!(sec->Characteristics & IMAGE_SCN_MEM_EXECUTE) || sec->Misc.VirtualSize < sizeof(kPattern)) continue;
+            uint8_t* at = game + sec->VirtualAddress;
+            uint8_t* const end = at + sec->Misc.VirtualSize - sizeof(kPattern);
+            while (at < end) {
+                MEMORY_BASIC_INFORMATION mbi{};
+                if (!VirtualQuery(at, &mbi, sizeof(mbi))) break;
+                uint8_t* regionEnd = static_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
+                if (regionEnd > end) regionEnd = end;
+                if (readableRegion(at))
+                    for (uint8_t* p = at; p < regionEnd;) {
+                        p = static_cast<uint8_t*>(std::memchr(p, kPattern[0], size_t(regionEnd - p)));
+                        if (!p) break;
+                        if (!std::memcmp(p, kPattern, sizeof(kPattern))) { found = p; ++*count; }
+                        ++p;
+                    }
+                at = regionEnd;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { *count = -1; return nullptr; }
+    return *count == 1 ? found : nullptr;
+}
+int** subresGlobal(uint8_t* found) noexcept {
+    __try {
+        for (uint8_t* code = found - 7; code > found - 48; --code)
+            if (code[0] == 0x48 && code[1] == 0x8b && code[2] == 0x15) {
+                int32_t rel = 0; std::memcpy(&rel, code + 3, 4);
+                return reinterpret_cast<int**>(code + 7 + rel);
+            }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return nullptr;
+}
+void subresFind() noexcept {
+    if (gSubresSearched) return;
+    gSubresSearched = true;
+    auto* game = reinterpret_cast<uint8_t*>(GetModuleHandleW(L"FC64.dll"));
+    if (!game) { logRaw("subres_not_found no_module\r\n"); return; }
+    int count = 0;
+    uint8_t* found = subresScan(game, &count);
+    if (found) gSubresSettings = subresGlobal(found);
+    char line[160];
+    if (gSubresSettings) {
+        gSubresPatternRva = uintptr_t(found - game); gSubresSettingsRva = uintptr_t(reinterpret_cast<uint8_t*>(gSubresSettings) - game);
+        std::snprintf(line, sizeof(line), "subres_found pattern_rva=0x%llx settings_rva=0x%llx expected=%d\r\n", (unsigned long long)gSubresPatternRva,
+            (unsigned long long)gSubresSettingsRva, int(gSubresPatternRva == 0x2ae3e2 && gSubresSettingsRva == 0x2dd6e08));
+    } else std::snprintf(line, sizeof(line), "subres_not_found matches=%d\r\n", count);
+    logRaw(line);
+}
+// 0 written or unchanged, 1 no settings yet, 2 window size differs, 3 fault.
+int subresWrite(int** global, bool enable, int w, int h, int dispW, int dispH, int* seenW, int* seenH, bool* changed) noexcept {
+    __try {
+        auto* s = reinterpret_cast<uint8_t*>(*global);
+        if (!s) return 1;
+        int* const window = reinterpret_cast<int*>(s + 0x20); // width, height
+        int* const sub = reinterpret_cast<int*>(s + 0x60);    // enabled, width, height
+        *seenW = window[0]; *seenH = window[1];
+        if (enable) {
+            if (*seenW != dispW || *seenH != dispH) return 2;
+            if (sub[0] != 1 || sub[1] != w || sub[2] != h) { sub[1] = w; sub[2] = h; sub[0] = 1; *changed = true; }
+        } else if (sub[0]) { sub[0] = 0; *changed = true; }
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 3; }
+}
+// Every Present: asks the engine for the render size of the chosen mode.
+void subresApply() noexcept {
+    subresFind();
+    const UINT dw = gDisplayW.load(std::memory_order_relaxed), dh = gDisplayH.load(std::memory_order_relaxed);
+    if (!gSubresSettings || !dw || !dh) return;
+    const int w = int(scaledSize(dw)), h = int(scaledSize(dh));
+    int seenW = 0, seenH = 0; bool changed = false;
+    const int r = subresWrite(gSubresSettings, true, w, h, int(dw), int(dh), &seenW, &seenH, &changed);
+    char line[160];
+    if (r == 0 && changed && gSubresSetLogs < 16) {
+        ++gSubresSetLogs;
+        std::snprintf(line, sizeof(line), "subres_set render=%dx%d window=%dx%d\r\n", w, h, seenW, seenH); logRaw(line);
+    } else if (r >= 2 && gSubresWindowLogs < 4) {
+        ++gSubresWindowLogs;
+        std::snprintf(line, sizeof(line), "subres_refused reason=%s game_window=%dx%d display=%ux%u\r\n", r == 2 ? "window" : "fault", seenW, seenH, dw, dh); logRaw(line);
+    }
+}
+
+constexpr char kSubresInShader[] = R"(
+Texture2D<float4> Src : register(t0);
+RWTexture2D<float4> Dst : register(u0);
+cbuffer P : register(b0) { uint W, H, Pad0, Pad1; };
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= W || id.y >= H) return;
+    float3 r = min(saturate(Src[id.xy].rgb), 0.9995);
+    Dst[id.xy] = float4(r / (1 - r), 1);
+}
+)";
+constexpr char kSubresOutShader[] = R"(
+Texture2D<float4> Src : register(t0);
+Texture2D<float4> Game : register(t1);
+RWTexture2D<unorm float4> Dst : register(u0);
+cbuffer P : register(b0) { uint W, H, KeepAlpha, Encode; };
+float3 toSrgb(float3 c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055; }
+float3 toLinear(float3 c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= W || id.y >= H) return;
+    float3 x = max(Src[id.xy].rgb, 0);
+    float3 c = saturate(x / (1 + x));
+    // The game wrote its small picture and its enlarged one through views of
+    // different kinds (sRGB / not): the bytes it would have stored.
+    if (Encode == 1) c = toSrgb(c); else if (Encode == 2) c = toLinear(c);
+    Dst[id.xy] = float4(c, KeepAlpha ? Game[id.xy].a : 1);
+}
+)";
+DXGI_FORMAT unormOf(DXGI_FORMAT f) noexcept {
+    switch (f) {
+    case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: return DXGI_FORMAT_B8G8R8A8_UNORM;
+    case DXGI_FORMAT_R8G8B8A8_TYPELESS: case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case DXGI_FORMAT_R10G10B10A2_TYPELESS: case DXGI_FORMAT_R10G10B10A2_UNORM: return DXGI_FORMAT_R10G10B10A2_UNORM;
+    default: return DXGI_FORMAT_UNKNOWN;
+    }
+}
+void subresSkip(const char* why) noexcept {
+    if (gR->subresSkipLogs >= 12) return;
+    ++gR->subresSkipLogs;
+    char line[96]; std::snprintf(line, sizeof(line), "subres_skip reason=%s\r\n", why); logRaw(line);
+}
+bool ensureSubres() noexcept {
+    if (gR->subresFailed) return false;
+    if (gR->subresInCs && gR->subresOutCs && gR->subresCb) return true;
+    ComPtr<ID3DBlob> a, b;
+    D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 16; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    if (FAILED(D3DCompile(kSubresInShader, sizeof(kSubresInShader) - 1, "fc4_subres_in", nullptr, nullptr, "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, a.GetAddressOf(), nullptr)) ||
+        FAILED(D3DCompile(kSubresOutShader, sizeof(kSubresOutShader) - 1, "fc4_subres_out", nullptr, nullptr, "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, b.GetAddressOf(), nullptr)) ||
+        FAILED(gR->device->CreateComputeShader(a->GetBufferPointer(), a->GetBufferSize(), nullptr, gR->subresInCs.ReleaseAndGetAddressOf())) ||
+        FAILED(gR->device->CreateComputeShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, gR->subresOutCs.ReleaseAndGetAddressOf())) ||
+        FAILED(gR->device->CreateBuffer(&bd, nullptr, gR->subresCb.ReleaseAndGetAddressOf()))) {
+        gR->subresFailed = true; logRaw("subres_failed compile\r\n"); return false;
+    }
+    return true;
+}
+// A UNORM view of a game texture, kept while the texture stays the same.
+ID3D11ShaderResourceView* subresView(ID3D11Texture2D* t, DXGI_FORMAT f, ComPtr<ID3D11Texture2D>& cacheTex, ComPtr<ID3D11ShaderResourceView>& cache) noexcept {
+    if (cacheTex.Get() == t && cache) return cache.Get();
+    cacheTex.Reset(); cache.Reset();
+    D3D11_SHADER_RESOURCE_VIEW_DESC vd{}; vd.Format = f; vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; vd.Texture2D.MipLevels = 1;
+    if (FAILED(gR->device->CreateShaderResourceView(t, &vd, cache.GetAddressOf()))) return nullptr;
+    cacheTex = t;
+    return cache.Get();
+}
+bool ensureSubresResult(DXGI_FORMAT f, UINT w, UINT h) noexcept {
+    if (gR->subresResult) {
+        D3D11_TEXTURE2D_DESC d{}; gR->subresResult->GetDesc(&d);
+        if (d.Format == f && d.Width == w && d.Height == h) return true;
+        gR->subresResult.Reset(); gR->subresResultUav.Reset();
+    }
+    UINT support = 0;
+    if (FAILED(gR->device->CheckFormatSupport(f, &support)) || !(support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)) {
+        char line[64]; std::snprintf(line, sizeof(line), "subres_failed no_uav format=%u\r\n", unsigned(f)); logRaw(line);
+        gR->subresFailed = true; return false;
+    }
+    D3D11_TEXTURE2D_DESC d{}; d.Width = w; d.Height = h; d.MipLevels = d.ArraySize = 1; d.Format = f; d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    if (FAILED(gR->device->CreateTexture2D(&d, nullptr, gR->subresResult.GetAddressOf())) ||
+        FAILED(gR->device->CreateUnorderedAccessView(gR->subresResult.Get(), nullptr, gR->subresResultUav.GetAddressOf()))) {
+        gR->subresResult.Reset(); gR->subresResultUav.Reset(); gR->subresFailed = true; logRaw("subres_failed result\r\n"); return false;
+    }
+    return true;
+}
+// At the motion pass of an armed frame: motion and depth for DLSS.
+void subresPrepare() noexcept {
+    if (gR->controller.mode() != Mode::armed || !gR->decision.jitter || !gR->depthSrv || !gR->engineCb) return;
+    if (gCfg.jitter && !gR->jitteredThisFrame) { ++gR->st.unjitteredFrames; return; }
+    if (gR->width >= gDisplayW.load(std::memory_order_relaxed)) { subresSkip("full_size_scene"); return; } // the engine has not switched yet
+    if (FAILED(ensureProgram()) || FAILED(ensureSized()) || !gR->colorCopy || !gR->colorUav || !gR->outputSrv) { subresSkip("resources"); return; }
+    Inside inside;
+    SegScope seg(segDlss);
+    dispatchPrepare(gR->ctx.Get());
+    gR->subresPrepared = true; ++gR->subresPreparedFrames;
+}
+// The game has drawn its enlarged picture: DLSS replaces it. why: what triggered it.
+void subresRun(const char* why) noexcept {
+    Inside inside;
+    gR->subresRan = true;
+    ComPtr<ID3D11Texture2D> small = gR->subresSmall, large = gR->subresLarge;
+    const UINT draws = gR->subresLargeDraws;
+    gR->subresLarge.Reset();
+    if (!gR->subresPrepared) return; // learning / fallback: the game's own enlarged picture stays
+    if (!small || !large || !ensureSubres()) return;
+    D3D11_TEXTURE2D_DESC sd{}, ld{}; realDesc(small.Get(), &sd); realDesc(large.Get(), &ld);
+    if (sd.Width != gR->width || sd.Height != gR->height || ld.Width != outputWidth() || ld.Height != outputHeight()) { subresSkip("sizes"); return; }
+    const DXGI_FORMAT sf = unormOf(sd.Format), lf = unormOf(ld.Format);
+    if (sf == DXGI_FORMAT_UNKNOWN || lf == DXGI_FORMAT_UNKNOWN || !ensureSubresResult(lf, ld.Width, ld.Height)) { subresSkip("formats"); return; }
+    ID3D11ShaderResourceView* smallView = subresView(small.Get(), sf, gR->subresSmallViewTex, gR->subresSmallView);
+    ID3D11ShaderResourceView* largeView = (ld.BindFlags & D3D11_BIND_SHADER_RESOURCE) ? subresView(large.Get(), lf, gR->subresLargeViewTex, gR->subresLargeView) : nullptr;
+    if (!smallView) { subresSkip("small_view"); return; }
+    auto* c = gR->ctx.Get();
+    SegScope seg(segDlss);
+    struct alignas(16) P { UINT w, h, keepAlpha, encode; };
+    const UINT encode = gR->subresLargeSrgb && !gR->subresSmallSrgb ? 1u : !gR->subresLargeSrgb && gR->subresSmallSrgb ? 2u : 0u;
+    {
+        const P p{gR->width, gR->height, 0, 0};
+        c->UpdateSubresource(gR->subresCb.Get(), 0, nullptr, &p, 0, 0);
+        ComputeScope scope(c);
+        ID3D11ShaderResourceView* srvs[]{smallView};
+        ID3D11Buffer* cbs[]{gR->subresCb.Get(), nullptr};
+        ID3D11UnorderedAccessView* uavs[]{gR->colorUav.Get(), nullptr};
+        c->CSSetShader(gR->subresInCs.Get(), nullptr, 0);
+        c->CSSetShaderResources(0, 1, srvs);
+        c->CSSetConstantBuffers(0, 2, cbs);
+        c->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+        c->Dispatch((gR->width + 7) / 8, (gR->height + 7) / 8, 1);
+    }
+    BackendInputs in{};
+    in.color = gR->colorCopy.Get(); in.depth = gR->depth.Get(); in.motion = gR->motion.Get(); in.output = gR->output.Get();
+    in.width = gR->width; in.height = gR->height;
+    if (gCfg.jitter) { in.jitterX = gR->decision.offset.x * gCfg.jitterSignX; in.jitterY = gR->decision.offset.y * gCfg.jitterSignY; }
+    in.mvScaleX = float(gR->width); in.mvScaleY = float(gR->height);
+    in.reset = gR->decision.reset; in.frameTimeMs = gR->frameMs;
+    ++gR->st.evaluations;
+    gpuMark(1);
+    const LONGLONG ngx0 = qpcNow();
+    const HRESULT hr = gBackend->evaluate(c, in);
+    if (gR->gpuSampling) gCpu.ngx += qpcNow() - ngx0;
+    gpuMark(2);
+    gR->st.lastBackend = hr;
+    if (FAILED(hr)) { gR->backendFailed = true; return; }
+    applyPost(c);
+    {
+        const P p{ld.Width, ld.Height, largeView ? 1u : 0u, encode};
+        c->UpdateSubresource(gR->subresCb.Get(), 0, nullptr, &p, 0, 0);
+        ComputeScope scope(c);
+        ID3D11ShaderResourceView* srvs[]{gR->outputSrv.Get(), largeView};
+        ID3D11Buffer* cbs[]{gR->subresCb.Get(), nullptr};
+        ID3D11UnorderedAccessView* uavs[]{gR->subresResultUav.Get(), nullptr};
+        c->CSSetShader(gR->subresOutCs.Get(), nullptr, 0);
+        c->CSSetShaderResources(0, 2, srvs);
+        c->CSSetConstantBuffers(0, 2, cbs);
+        c->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+        c->Dispatch((ld.Width + 7) / 8, (ld.Height + 7) / 8, 1);
+    }
+    c->CopyResource(large.Get(), gR->subresResult.Get());
+    gR->published = true; ++gR->st.copies; ++gR->subresRuns;
+    if (gR->subresRunLogs < 8) {
+        ++gR->subresRunLogs;
+        char line[224]; std::snprintf(line, sizeof(line), "subres_run why=%s large_draws=%u render=%ux%u small_fmt=%u output=%ux%u large_fmt=%u alpha=%d encode=%u\r\n",
+            why, draws, sd.Width, sd.Height, unsigned(sd.Format), ld.Width, ld.Height, unsigned(ld.Format), largeView ? 1 : 0, encode);
+        logRaw(line);
+    }
+}
+// Every target binding of a frame after the motion pass, before the game's
+// own call. Finds the small picture and the enlarged one; a new binding after
+// the enlarge draw runs DLSS while the enlarged picture is still the target.
+void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) noexcept {
+    if (!gR->motionSeen || gR->subresRan) return;
+    if (gR->subresLarge) {
+        if (gR->subresLargeDraws) { subresRun("bind"); return; }
+        gR->subresLarge.Reset(); // bound but never drawn into: not the enlarge
+    }
+    UINT count = 0;
+    for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) if (rtv[i]) ++count;
+    if (!count || !rtv[0]) return;
+    ComPtr<ID3D11Resource> res; rtv[0]->GetResource(res.GetAddressOf());
+    ComPtr<ID3D11Texture2D> tex;
+    if (!res || FAILED(res.As(&tex))) return;
+    D3D11_TEXTURE2D_DESC d{}; realDesc(tex.Get(), &d);
+    D3D11_RENDER_TARGET_VIEW_DESC vd{}; rtv[0]->GetDesc(&vd);
+    const bool srgb = vd.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || vd.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    const bool ldr = unormOf(d.Format) != DXGI_FORMAT_UNKNOWN && d.SampleDesc.Count == 1 && d.ArraySize == 1;
+    if (gR->subresRtLogs < 40 && d.Width >= 640) {
+        ++gR->subresRtLogs;
+        char line[160]; std::snprintf(line, sizeof(line), "subres_rt n=%u fmt=%u view=%u size=%ux%u dsv=%d scene=%ux%u\r\n", count, unsigned(d.Format), unsigned(vd.Format),
+            d.Width, d.Height, dsv ? 1 : 0, gR->width, gR->height);
+        logRaw(line);
+    }
+    if (!ldr || dsv) return;
+    // The scene is over (LDR picture, no depth): never shift what follows,
+    // even if the hash-listed anchor was not drawn (another shader variant).
+    if (!gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
+    if (d.Width == gR->width && d.Height == gR->height) { gR->subresSmall = tex; gR->subresSmallSrgb = srgb; }
+    else if (gR->subresSmall && count == 1 && d.Width == outputWidth() && d.Height == outputHeight()) {
+        gR->subresLarge = tex; gR->subresLargeDraws = 0; gR->subresLargeSrgb = srgb;
+        if (!gR->subresEnlarged) { gR->subresEnlarged = true; ++gR->subresEnlargedFrames; }
+    }
+}
+// A draw: the first one into the enlarged picture is the game's enlarge; the
+// next one (HUD) gets DLSS's picture under it.
+void subresDraw() noexcept {
+    if (!gR->subresLarge) return;
+    if (gR->subresLargeDraws++) subresRun("draw");
 }
 
 void swapPublishedScene() noexcept;
@@ -2729,6 +3072,7 @@ void swapScaledConstants() noexcept;
 void stencilForDraw() noexcept;
 void beforeDraw() noexcept {
     ++gR->frameDraws;
+    if (gCfg.subres) subresDraw();
     if (!gR->stencilPending.empty()) stencilForDraw();
     roleDraw();
     if (!gR->fullPhase && gR->targetScaled && gR->sceneStarted) swapScaledConstants();
@@ -3427,8 +3771,10 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         }
     }
     gR->lastPresent = now;
+    if (gCfg.subres && gR->subresLarge && !gR->subresRan) subresRun("present"); // Pass 268
     FrameReport report{};
-    report.motionSeen = gR->motionSeen; report.anchorSeen = gR->anchorSeen;
+    // Pass 268: with the engine's SubResolution the frame's structure is the enlarge, not the anchor shader.
+    report.motionSeen = gR->motionSeen; report.anchorSeen = gCfg.subres ? gR->subresEnlarged : gR->anchorSeen;
     report.published = gR->published; report.backendFailed = gR->backendFailed;
     gR->st.deviceRemoved = gR->device->GetDeviceRemovedReason();
     report.deviceLost = gR->st.deviceRemoved != S_OK;
@@ -3509,6 +3855,9 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = gR->sceneStarted = false;
     gR->publishedScene = nullptr;
     gR->depthSrv.Reset();
+    gR->subresPrepared = gR->subresEnlarged = gR->subresRan = false; gR->subresLargeDraws = 0; // Pass 268
+    gR->subresSmall.Reset(); gR->subresLarge.Reset();
+    if (gCfg.subres) subresApply();
     if (gR->decision.wantBackend && gBackend && gR->width && gR->height) {
         ++gR->st.prepares;
         HRESULT hr;
@@ -3554,6 +3903,12 @@ void onPresent(IDXGISwapChain* chain) noexcept {
             double(gVtBias.load()), gVtShaders.load(), gVtVsShaders.load(), gVtBuffers.load(), (unsigned long long)gVtDrawsImmediate.load(),
             (unsigned long long)gVtDrawsDeferred.load(), gVtContexts.load(), (unsigned long long)gVtPatches.load(), gVtFull.load() ? 1 : 0);
         logRaw(line);
+        if (gCfg.subres) { // Pass 268
+            std::snprintf(line, sizeof(line), "subres_summary runs=%llu enlarged=%llu prepared=%llu scene=%ux%u display=%ux%u failed=%d\r\n",
+                (unsigned long long)gR->subresRuns, (unsigned long long)gR->subresEnlargedFrames, (unsigned long long)gR->subresPreparedFrames,
+                gR->width, gR->height, gDisplayW.load(), gDisplayH.load(), gR->subresFailed ? 1 : 0);
+            logRaw(line);
+        }
         if (gDofShaders.load()) {
             std::snprintf(line, sizeof(line), "dof_off on=%d shaders=%u patches=%llu\r\n", gDofOff.load() ? 1 : 0, gDofShaders.load(), (unsigned long long)gDofPatches.load());
             logRaw(line);
