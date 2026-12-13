@@ -670,6 +670,14 @@ distance rows: a value the game writes later (slider moved) becomes the base.
 Logs: `distance_config ... fov=`, `distance_apply ... fov=`, `menu_apply_fov`.
 Weapon (viewmodel) FOV is not changed.
 
+Row 0x7E10 "Enhanced : alpha to coverage" (ini `a2c`, owner's request): forces
+AlphaToCoverage (CRenderBaseConfig +0xcf0, int, descriptor near 0x14ea02, "Set
+alpha to coverage level (0,1,2)"; 1 in the owner's dump) to 2, the engine's
+maximum; off puts the game's value back. Written live like the other fields;
+the engine may only read it when it builds materials, so a reload or a
+restart may be needed. Logged as `a2c=` on the distance lines and
+`menu_apply_a2c`.
+
 Next lead (not done): depth of field off. DOF shaders keep RDEF cbuffer
 CPostFxDepthOfFieldParameterProvider with `_BlurScale`, `_FocusDistances`,
 `_FocusPlane`, `_BokehMaskParams` (from shader bytecode in the dump); the

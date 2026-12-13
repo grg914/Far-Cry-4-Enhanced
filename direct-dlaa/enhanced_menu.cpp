@@ -50,10 +50,10 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 3};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 3, 1};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
     int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
-        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov};
+        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c};
     *fields[row] = value;
     return s;
 }
@@ -224,6 +224,7 @@ const wchar_t* const kLod[] = {L"Jeu d'origine", L"\u00c9lev\u00e9e", L"\u00c9te
 const wchar_t* const kVegetation[] = {L"Jeu d'origine", L"\u00c9lev\u00e9e", L"Ultra"};
 const wchar_t* const kShadows[] = {L"Jeu d'origine", L"\u00c9lev\u00e9e", L"\u00c9tendue"};
 const wchar_t* const kFov[] = {L"Jeu d'origine", L"+10 %", L"+20 %", L"+30 %"};
+const wchar_t* const kA2c[] = {L"Jeu d'origine", L"Niveau 2"};
 const wchar_t* const kPostLevels[] = {L"D\u00e9sactiv\u00e9e", L"L\u00e9g\u00e8re", L"Forte"};
 
 void addRows() noexcept {
@@ -257,6 +258,8 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Ravive les couleurs ternes sans saturer celles d\u00e9j\u00e0 vives ni la peau. Appliqu\u00e9 tout de suite.", kPostLevels, 3, gShown.vibrance);
     addSelector(kFirstIndex + 14, L"Enhanced : champ de vision",
         L"Far Cry Enhanced. \u00c9largit le champ de vision au-del\u00e0 du r\u00e9glage du jeu (en plus de son curseur). Appliqu\u00e9 tout de suite.", kFov, 4, gShown.fov);
+    addSelector(kFirstIndex + 15, L"Enhanced : alpha to coverage",
+        L"Far Cry Enhanced. Bords plus lisses du feuillage et des grillages (niveau 2, le maximum du moteur). Peut demander de recharger la zone ou de relancer le jeu.", kA2c, 2, gShown.a2c);
 }
 
 // A wrong address must end the menu, never the game.
@@ -361,6 +364,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     if (row == 7) logLine("menu_apply_detail detail=%d", next.detail);
     if (row == 8) logLine("menu_apply_sharp sharp=%d bias=%.0f", next.sharp, double(sharpBias(next.sharp)));
     if (row == 14) logLine("menu_apply_fov fov=%d", next.fov);
+    else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row >= 12) logLine("menu_apply_post sharpen=%d vibrance=%d", next.sharpen, next.vibrance);
     else if (row >= 9) logLine("menu_apply_distances lod=%d vegetation=%d shadows=%d", next.lod, next.vegetation, next.shadows);
     if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0))) offerRestart();
@@ -559,12 +563,15 @@ constexpr Tweak kTweaks[] = {
     {0x54, Group::Fov, 0},
 };
 constexpr int kTweakCount = int(sizeof(kTweaks) / sizeof(kTweaks[0]));
-constexpr size_t kCfgEnd = kCfgShadow[1] + 0x40;  // last field read, past kCfgMip0 and the terrain fields
+// Pass 260: AlphaToCoverage ("Set alpha to coverage level (0,1,2).", descriptor 0x14ea02, id >> 6 = 0xcf0; 1 in the owner's dump).
+constexpr size_t kCfgA2c = 0xcf0;
+constexpr size_t kCfgEnd = kCfgA2c + 8;  // last field read, past kCfgMip0 and the terrain fields
 struct StreamConfig {
     unsigned char* at;
     float gameBudget; uint32_t gameMip0; float gameTerrain[3];
     float budget; uint32_t mip0; float terrain[3];  // last written
     bool tweaksOk; float gameTweak[kTweakCount]; float tweak[kTweakCount];
+    int32_t gameA2c, a2c; // Pass 260: AlphaToCoverage level (+0xcf0, int 0..2), game's and last written
 };
 StreamConfig gConfigs[8]{};
 std::atomic<unsigned> gConfigCount{0};  // written by the scan thread only
@@ -586,6 +593,14 @@ bool applyTweaks(StreamConfig& c) noexcept {
     if (!c.tweaksOk) return false;
     if (!tweakVtables(c.at)) { c.tweaksOk = false; logLine("distance_config_gone at=%p", static_cast<void*>(c.at)); return false; }
     bool changed = false;
+    if (c.gameA2c >= 0 && c.gameA2c <= 2) {
+        auto* a = reinterpret_cast<volatile int32_t*>(c.at + kCfgA2c);
+        const int32_t now = *a;
+        if (now != c.a2c && now >= 0 && now <= 2) c.gameA2c = now; // set in the game's own settings since
+        const int32_t t = gShown.a2c ? 2 : c.gameA2c;
+        if (now != t) { *a = t; changed = true; }
+        c.a2c = t;
+    }
     for (int k = 0; k < kTweakCount; ++k) {
         auto* v = reinterpret_cast<volatile float*>(c.at + kTweaks[k].offset);
         const float now = *v;
@@ -608,7 +623,8 @@ void noteConfig(uintptr_t* p) noexcept {
     for (int k = 0; k < 3; ++k) terrain[k] = *field(at, kTerrainFields[k]);
     if (!(budget > 0.f && budget < 0.1f) || mip0 > 1 || n >= 8) return;
     for (float v : terrain) if (!plausibleDistance(v)) return;
-    StreamConfig c{at, budget, mip0, {terrain[0], terrain[1], terrain[2]}, budget, mip0, {terrain[0], terrain[1], terrain[2]}, false, {}, {}};
+    StreamConfig c{at, budget, mip0, {terrain[0], terrain[1], terrain[2]}, budget, mip0, {terrain[0], terrain[1], terrain[2]}, false, {}, {}, 0, 0};
+    c.gameA2c = c.a2c = *reinterpret_cast<const int32_t*>(at + kCfgA2c);
     c.tweaksOk = tweakVtables(at);
     for (int k = 0; c.tweaksOk && k < kTweakCount; ++k) {
         c.gameTweak[k] = c.tweak[k] = *field(at, kTweaks[k].offset);
@@ -617,9 +633,9 @@ void noteConfig(uintptr_t* p) noexcept {
     gConfigs[n] = c;
     gConfigCount = n + 1;
     if (c.tweaksOk)
-        logLine("distance_config at=%p lod=%.3f kill=%.3f trees=%.3f clusters=%.3f leaf=%.3f shadow_m=%.0f/%.0f/%.0f night_m=%.0f fov=%.3f", static_cast<void*>(at),
+        logLine("distance_config at=%p lod=%.3f kill=%.3f trees=%.3f clusters=%.3f leaf=%.3f shadow_m=%.0f/%.0f/%.0f night_m=%.0f fov=%.3f a2c=%d", static_cast<void*>(at),
             double(c.gameTweak[0]), double(c.gameTweak[1]), double(c.gameTweak[2]), double(c.gameTweak[3]), double(c.gameTweak[4]),
-            double(c.gameTweak[6]), double(c.gameTweak[7]), double(c.gameTweak[8]), double(c.gameTweak[9]), double(c.gameTweak[kTweakCount - 1]));
+            double(c.gameTweak[6]), double(c.gameTweak[7]), double(c.gameTweak[8]), double(c.gameTweak[9]), double(c.gameTweak[kTweakCount - 1]), int(c.gameA2c));
     else logLine("distance_skipped at=%p", static_cast<void*>(at));
     logLine("stream_config at=%p game_budget_ms=%.2f game_mip0=%u detail_m=%.0f blend_m=%.0f vista_m=%.0f", static_cast<void*>(at),
         double(budget) * 1000.0, mip0, double(terrain[0]), double(terrain[1]), double(terrain[2]));
@@ -656,8 +672,8 @@ void applyStream() noexcept {
         }
         if (applyTweaks(c) && gDistanceLogs < 24) {
             ++gDistanceLogs;
-            logLine("distance_apply at=%p lod=%.3f trees=%.3f leaf=%.3f shadow_m=%.0f/%.0f/%.0f fov=%.3f", static_cast<void*>(c.at), double(c.tweak[0]),
-                double(c.tweak[2]), double(c.tweak[4]), double(c.tweak[6]), double(c.tweak[7]), double(c.tweak[8]), double(c.tweak[kTweakCount - 1]));
+            logLine("distance_apply at=%p lod=%.3f trees=%.3f leaf=%.3f shadow_m=%.0f/%.0f/%.0f fov=%.3f a2c=%d", static_cast<void*>(c.at), double(c.tweak[0]),
+                double(c.tweak[2]), double(c.tweak[4]), double(c.tweak[6]), double(c.tweak[7]), double(c.tweak[8]), double(c.tweak[kTweakCount - 1]), int(c.a2c));
         }
         if (changed && gStreamLogs < 12) {
             ++gStreamLogs;
@@ -776,6 +792,7 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "sharpen")) { s.sharpen = clampInt(v, 0, 2, s.sharpen); any = true; }
             else if (!std::strcmp(line, "vibrance")) { s.vibrance = clampInt(v, 0, 2, s.vibrance); any = true; }
             else if (!std::strcmp(line, "fov")) { s.fov = clampInt(v, 0, 3, s.fov); any = true; }
+            else if (!std::strcmp(line, "a2c")) { s.a2c = clampInt(v, 0, 1, s.a2c); any = true; }
         }
         line = next;
     }
@@ -790,10 +807,10 @@ bool save(const Settings& s) noexcept {
         "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
         "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M; af16 0 jeu 1 16x\r\n"
         "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3; sharp 0 jeu 1 -1 2 -2\r\n"
-        "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte; fov 0 jeu 1 +10% 2 +20% 3 +30%\r\n"
+        "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte; fov 0 jeu 1 +10% 2 +20% 3 +30%; a2c 0 jeu 1 niveau 2\r\n"
         "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
-        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov);
+        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -868,9 +885,9 @@ HRESULT install(const Settings& active) noexcept {
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d", active.mode,
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d", active.mode,
         active.preset, active.reflex, active.counter, active.af, active.stream, active.mip0, active.detail, active.sharp, active.lod, active.vegetation,
-        active.shadows, active.sharpen, active.vibrance, active.fov);
+        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c);
     return S_OK;
 }
 
