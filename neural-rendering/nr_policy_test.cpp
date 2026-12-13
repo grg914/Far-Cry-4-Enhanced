@@ -53,7 +53,7 @@ static void disabled_and_capability() {
     }
 }
 static void frame_guards() {
-    for (int i = 0; i < 15; ++i) {
+    for (int i = 0; i < 17; ++i) {
         Mock m; Controller c({true}); auto f = frame();
         switch (i) {
         case 0: f.srSucceeded = false; break;
@@ -71,6 +71,8 @@ static void frame_guards() {
         case 12: ++f.candidate.adapter; break;
         case 13: ++f.candidate.extent.height; break;
         case 14: ++f.reference.stamp.frame; break;
+        case 15: ++f.candidate.stamp.frame; break;
+        case 16: ++f.reference.extent.width; break;
         }
         const auto d = c.select(f,&m);
         CHECK(d.reason == Reason::unsafe_frame && !d.useCandidate);
@@ -106,6 +108,12 @@ static void history_and_session() {
     CHECK(c.select(frame(5,2),&other).reason == Reason::unavailable);
     CHECK(other.probes == 0 && other.calls == 0);
     CHECK(c.select(frame(6,2),&m).reason == Reason::session_disabled);
+    Mock moved; Controller a({true});
+    CHECK(a.select(frame(),&moved).useCandidate);
+    f = frame(2); f.reference.adapter = f.candidate.adapter = 8;
+    CHECK(a.select(f,&moved).reason == Reason::unavailable);
+    CHECK(moved.probes == 1 && moved.calls == 1);
+    CHECK(a.select(frame(3),&moved).reason == Reason::session_disabled);
     Mock wrap; Controller w({true});
     CHECK(w.select(frame((std::numeric_limits<std::uint64_t>::max)()),&wrap).useCandidate);
     CHECK(w.select(frame(0),&wrap).reason == Reason::stale_frame);

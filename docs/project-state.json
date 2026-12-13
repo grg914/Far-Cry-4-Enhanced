@@ -869,7 +869,7 @@
     "code_checkpoint": "c68ec349c60196ef9dda053bd13fbd24b6513430",
     "mip_bias_toggle": "Integrated on this branch: -SansMipBias sets FC4_DIRECT_DLSS_MIPBIAS=0 only when present; unset otherwise. Sidecar SHA-256 ownership prevents overwriting or deleting pre-existing/modified files.",
     "neural_rendering": {
-      "checkpoint": "E22-NR / NR1 portable skeleton",
+      "checkpoint": "E22-NR / NR1-B adapter-pinned skeleton",
       "status": "policy_implemented_ci_pending_sdk_blocked",
       "available": false,
       "default_enabled": false,
@@ -882,7 +882,10 @@
       "game_verified": false,
       "next": "Verify exact NR1 CI; obtain authorized NR contract and establish controlled host; existing private DLAA gate unchanged.",
       "policy": "neural-rendering/nr_policy.hpp",
-      "test": "neural-rendering/nr_policy_test.cpp"
+      "test": "neural-rendering/nr_policy_test.cpp",
+      "prior_policy_commit": "69f9d0a4fcd49f8416d75d592db368e77df731d1",
+      "prior_policy_ci_run": 49092078191,
+      "adapter_change": "terminal refuse; no backend reuse across physical adapter changes"
     }
   },
   "pending_ci": null

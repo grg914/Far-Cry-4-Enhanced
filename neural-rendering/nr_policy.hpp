@@ -87,7 +87,8 @@ public:
             return {Reason::unsafe_frame};
         }
         // Pin the backend identity for this controller; no silent session switch.
-        if (backend_ && backend_ != backend) return stop(Reason::unavailable);
+        if (backend_ && (backend_ != backend || f.reference.adapter != adapter_))
+            return stop(Reason::unavailable);
         if (!backend_) {
             if (!backend->capability().ready()) return stop(Reason::unavailable);
             backend_ = backend;
@@ -96,8 +97,7 @@ public:
         const bool consecutive = seen_ && f.stamp.epoch == last_.epoch &&
             f.stamp.frame - last_.frame == 1;
         const bool reset = f.reset || !history_ || !consecutive ||
-            !(f.renderExtent == render_) || !(f.outputExtent == output_) ||
-            f.reference.adapter != adapter_;
+            !(f.renderExtent == render_) || !(f.outputExtent == output_);
         seen_ = true;
         last_ = f.stamp;
         render_ = f.renderExtent;
