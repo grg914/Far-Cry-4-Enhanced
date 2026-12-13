@@ -51,11 +51,11 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1, 5, 5, 3, 1, 1, 1, 5};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1, 5, 5, 3, 1, 1, 1, 5, 1};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
     int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
         &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world, &s.blood, &s.hdTextures,
-        &s.weaponFov, &s.adsSens, &s.adsZoom, &s.water, &s.dx12, &s.hdr, &s.hdrWhite};
+        &s.weaponFov, &s.adsSens, &s.adsZoom, &s.water, &s.dx12, &s.hdr, &s.hdrWhite, &s.route};
     *fields[row] = value;
     return s;
 }
@@ -213,6 +213,7 @@ int gLaunchAf = 0;            // anisotropic filtering this launch runs with
 int gLaunchMip0 = 0;          // AlwaysMip0Loading this launch started with
 int gLaunchHd = 0;            // HD textures (patch_hd) this launch started with
 int gLaunchDx12 = 0;          // Pass 269: Direct3D 12 presentation this launch started with
+int gLaunchRoute = 0;         // Pass 271: DLSS method this launch runs with
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
 
@@ -260,12 +261,16 @@ const wchar_t* const kWater[] = {L"Jeu d'origine", L"Haute (x2)"};
 const wchar_t* const kHd[] = {L"Jeu d'origine", L"Activ\u00e9"};
 const wchar_t* const kOnOff[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9"};
 const wchar_t* const kHdrWhite[] = {L"Comme Windows", L"100 nits", L"150 nits", L"200 nits", L"250 nits", L"300 nits"};
+const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
 const wchar_t* const kPostTarget[] = {L"Image du jeu (apr\u00e8s DLSS)", L"Image finale (avec l'interface)"};
 
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
         L"Far Cry Enhanced. DLAA, DLSS Super Resolution ou D\u00e9sactiv\u00e9 (rendu d'origine, sans compteur ni Reflex). Pris en compte au prochain lancement du jeu.", kModes, 6, gShown.mode);
+    // Pass 271: second DLSS method, the engine's own lower resolution (idea from FarCry4-DLSS, MIT).
+    addSelector(kFirstIndex + 29, L"Enhanced : m\u00e9thode DLSS",
+        L"Far Cry Enhanced. Enhanced : effets du jeu en pleine r\u00e9solution, qualit\u00e9 maximale. Moteur : le jeu dessine lui-m\u00eame en plus petit, effets compris ; plus rapide, interface nette. Sans effet en DLAA. Pris en compte au prochain lancement du jeu.", kRoute, 2, gShown.route);
     addSelector(kFirstIndex + 1, L"Enhanced : preset DLSS",
         L"Far Cry Enhanced. Mod\u00e8le DLSS. Appliqu\u00e9 tout de suite.", kPresets, 4, gShown.preset);
     addSelector(kFirstIndex + 2, L"Enhanced : NVIDIA Reflex",
@@ -444,6 +449,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
+    else if (row == 29) logLine("menu_apply_route route=%d launch=%d", next.route, gLaunchRoute);
     else if (row >= 26) logLine("menu_apply_display dx12=%d launch=%d hdr=%d hdr_white=%d", next.dx12, gLaunchDx12, next.hdr, next.hdrWhite);
     else if (row >= 22) logLine("menu_apply_weapon weapon_fov=%d ads_sens=%d ads_zoom=%d water=%d", next.weaponFov, next.adsSens, next.adsZoom, next.water);
     else if (row == 21) logLine("menu_apply_hd_textures hd=%d launch=%d", next.hdTextures, gLaunchHd);
@@ -452,7 +458,8 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row >= 12) logLine("menu_apply_post sharpen=%d vibrance=%d", next.sharpen, next.vibrance);
     else if (row >= 9) logLine("menu_apply_distances lod=%d vegetation=%d shadows=%d", next.lod, next.vegetation, next.shadows);
     if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
-                  (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.dx12 != gLaunchDx12))) offerRestart();
+                  (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.dx12 != gLaunchDx12) ||
+                  (row == 29 && next.route != gLaunchRoute))) offerRestart();
 }
 
 // Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
@@ -1217,6 +1224,7 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "ads_sens")) { s.adsSens = clampInt(v, 0, 5, s.adsSens); any = true; }
             else if (!std::strcmp(line, "ads_zoom")) { s.adsZoom = clampInt(v, 0, 3, s.adsZoom); any = true; }
             else if (!std::strcmp(line, "water")) { s.water = clampInt(v, 0, 1, s.water); any = true; }
+            else if (!std::strcmp(line, "dlss_route")) { s.route = clampInt(v, 0, 1, s.route); any = true; }
             else if (!std::strcmp(line, "dx12")) { s.dx12 = clampInt(v, 0, 1, s.dx12); any = true; }
             else if (!std::strcmp(line, "hdr")) { s.hdr = clampInt(v, 0, 1, s.hdr); any = true; }
             else if (!std::strcmp(line, "hdr_white")) { s.hdrWhite = clampInt(v, 0, 5, s.hdrWhite); any = true; }
@@ -1237,10 +1245,11 @@ bool save(const Settings& s) noexcept {
         "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3; sharp 0 jeu 1 -1 2 -2\r\n"
         "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte; fov 0 jeu 1 90 2 100 3 110 4 120 degres; a2c 0 jeu 1 niveau 2; dof 0 jeu 1 sans flou; post_final 0 image du jeu 1 image finale; density / world 0 jeu 1 x1.5 2 x2; blood 0 jeu 1 x1.5 2 x2\r\n"
         "; hd_textures 0 jeu 1 textures et arbres HD de votre zip Improved Graphics (fc4e_mods.ps1 avant le lancement)\r\n"
+        "; dlss_route 0 methode Enhanced 1 methode Moteur (basse resolution du moteur)\r\n"
         "; weapon_fov 0 jeu 1..5 70/80/90/100/110 degres; ads_sens 0 jeu 1..5 x0.5/x0.75/x1.25/x1.5/x2; ads_zoom 0 jeu 1..3 x1.25/x1.5/x2; water 0 jeu 1 reflets x2; dx12 0/1; hdr 0/1; hdr_white 0 windows 1..5 100..300 nits\r\n"
         "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
-        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\nweapon_fov=%d\r\nads_sens=%d\r\nads_zoom=%d\r\nwater=%d\r\ndx12=%d\r\nhdr=%d\r\nhdr_white=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures, s.weaponFov, s.adsSens, s.adsZoom, s.water, s.dx12, s.hdr, s.hdrWhite);
+        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\nweapon_fov=%d\r\nads_sens=%d\r\nads_zoom=%d\r\nwater=%d\r\ndx12=%d\r\nhdr=%d\r\nhdr_white=%d\r\ndlss_route=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures, s.weaponFov, s.adsSens, s.adsZoom, s.water, s.dx12, s.hdr, s.hdrWhite, s.route);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -1287,6 +1296,7 @@ HRESULT install(const Settings& active) noexcept {
     gLaunchAf = active.af;
     gLaunchMip0 = active.mip0;
     gLaunchHd = active.hdTextures;
+    gLaunchRoute = active.route;
     gLaunchDx12 = active.dx12;
     fc4direct::setDisplay(active.dx12 != 0, active.hdr != 0, hdrPaperNits(active.hdrWhite));
     fc4direct::setTerrainMipBias(sharpBias(active.sharp));
@@ -1342,9 +1352,9 @@ HRESULT install(const Settings& active) noexcept {
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d hd_textures=%d weapon_fov=%d ads_sens=%d ads_zoom=%d water=%d dx12=%d hdr=%d hdr_white=%d", active.mode,
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d hd_textures=%d weapon_fov=%d ads_sens=%d ads_zoom=%d water=%d dx12=%d hdr=%d hdr_white=%d dlss_route=%d", active.mode,
         active.preset, active.reflex, active.counter, active.af, active.stream, active.mip0, active.detail, active.sharp, active.lod, active.vegetation,
-        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world, active.blood, active.hdTextures, active.weaponFov, active.adsSens, active.adsZoom, active.water, active.dx12, active.hdr, active.hdrWhite);
+        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world, active.blood, active.hdTextures, active.weaponFov, active.adsSens, active.adsZoom, active.water, active.dx12, active.hdr, active.hdrWhite, active.route);
     logMods(active);
     return S_OK;
 }

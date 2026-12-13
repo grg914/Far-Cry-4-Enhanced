@@ -74,6 +74,10 @@ struct RuntimeConfig {
     bool jitter{true};                        // false: DLAA evaluated with no viewport jitter (A/B trial)
     bool quality{false};                      // DLSS upscaling (Quality/Balanced/Performance): scene textures at `scale`, NGX upscales to the display size
     float scale{2.f / 3.f};
+    // Pass 271: DLSS through the engine's own SubResolution (quality stays false):
+    // the game renders its scene and post effects at `scale` itself, DLSS runs on
+    // its final small picture and replaces the picture the game enlarged (HUD after).
+    bool subres{false};
     uint64_t keepMask{0};                     // Pass 230 bisection: shrink candidates (creation index, depth excluded) kept at the game's size
     bool diag{false};                         // F9 cycles DLSS upscaling diagnostic variants (shown after the FPS counter)                   // render scale: 2/3 Quality, 0.58 Balanced, 0.5 Performance
 };

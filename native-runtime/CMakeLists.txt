@@ -75,7 +75,12 @@ if(WIN32 AND MSVC)
   target_compile_features(FC4DirectRuntime PUBLIC cxx_std_17)
   target_link_libraries(FC4DirectRuntime PUBLIC minhook d3d11 dxgi d3dcompiler bcrypt user32)
   add_executable(warp_direct_dlaa_test ../direct-dlaa/warp_direct_dlaa_test.cpp)
-  target_link_libraries(warp_direct_dlaa_test PRIVATE FC4DirectRuntime user32)
+  target_link_libraries(warp_direct_dlaa_test PRIVATE FC4DirectRuntime user32 dbghelp)
+  # Pass 271: debug info in the objects and a PDB next to the test, so that a
+  # crash in CI prints function, file and line (crashReport in the test).
+  target_compile_options(FC4DirectRuntime PRIVATE /Z7)
+  target_compile_options(warp_direct_dlaa_test PRIVATE /Z7)
+  target_link_options(warp_direct_dlaa_test PRIVATE /DEBUG)
   add_test(NAME native_warp_direct_dlaa COMMAND warp_direct_dlaa_test)
   add_executable(enhanced_menu_test ../direct-dlaa/enhanced_menu_test.cpp)
   target_link_libraries(enhanced_menu_test PRIVATE FC4DirectRuntime)

@@ -39,6 +39,7 @@ struct Settings {
     int adsSens{0};  // Pass 268: mouse sensitivity while aiming: 0 game, 1..5 = x0.5/x0.75/x1.25/x1.5/x2 (live)
     int adsZoom{0};  // Pass 268: zoom while aiming (sights and scopes): 0 game, 1..3 = x1.25/x1.5/x2 (live)
     int water{0};    // Pass 268: water reflection resolution: 0 game, 1 x2 (when the game recreates its reflection target)
+    int route{0};      // Pass 269: DLSS method: 0 Enhanced (render-scale textures, effects at display size), 1 Moteur: the engine's own SubResolution (next launch)
     int hdTextures{0}; // Pass 267: HD textures and tree models from the owner's Improved Graphics zip: 0 game, 1 on (next launch, fc4e_mods.ps1)
     int dx12{0};     // Pass 269: our Direct3D 12 presentation (needed by HDR): 0 off, 1 on (next launch)
     int hdr{0};      // Pass 269: HDR output on the Direct3D 12 presentation (Windows HDR on): 0 off, 1 on (live)
@@ -61,7 +62,7 @@ HRESULT install(const Settings& active) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 29;
+constexpr int kRows = 30;
 // Row 0..15 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.

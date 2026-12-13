@@ -5,6 +5,7 @@
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <bcrypt.h>
+#include <dbghelp.h>
 #include <wrl/client.h>
 #include <cmath>
 #include <cstdio>
@@ -20,6 +21,35 @@ static int failures = 0;
 #define REQUIRE(c) do { if(!(c)) { std::fprintf(stderr, "FATAL %s:%d %s\n", __FILE__, __LINE__, #c); return 1; } } while(0)
 
 constexpr UINT W = 128, H = 72;
+
+// A crash names its function, file and line (stack walk with the PDB next to
+// the executable) and the last step reached, instead of a bare "SegFault".
+static const char* gStep = "start";
+#define STEP(name) do { gStep = name; std::fprintf(stderr, "step %s\n", name); } while(0)
+static LONG WINAPI crashReport(EXCEPTION_POINTERS* ep) {
+    std::fprintf(stderr, "CRASH code=0x%08lx at=%p step=%s\n", ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress, gStep);
+    HANDLE proc = GetCurrentProcess(), thread = GetCurrentThread();
+    SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+    SymInitialize(proc, nullptr, TRUE);
+    CONTEXT ctx = *ep->ContextRecord;
+    STACKFRAME64 f{}; f.AddrPC.Offset = ctx.Rip; f.AddrPC.Mode = AddrModeFlat;
+    f.AddrFrame.Offset = ctx.Rbp; f.AddrFrame.Mode = AddrModeFlat; f.AddrStack.Offset = ctx.Rsp; f.AddrStack.Mode = AddrModeFlat;
+    for (int i = 0; i < 24 && StackWalk64(IMAGE_FILE_MACHINE_AMD64, proc, thread, &f, &ctx, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) && f.AddrPC.Offset; ++i) {
+        alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256]{}; auto* sym = reinterpret_cast<SYMBOL_INFO*>(buf);
+        sym->SizeOfStruct = sizeof(SYMBOL_INFO); sym->MaxNameLen = 255;
+        DWORD64 off = 0; DWORD lineOff = 0; IMAGEHLP_LINE64 line{}; line.SizeOfStruct = sizeof(line);
+        const bool named = SymFromAddr(proc, f.AddrPC.Offset, &off, sym) != FALSE;
+        const bool lined = SymGetLineFromAddr64(proc, f.AddrPC.Offset, &lineOff, &line) != FALSE;
+        char module[MAX_PATH]{}; HMODULE m{};
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(f.AddrPC.Offset), &m))
+            GetModuleFileNameA(m, module, MAX_PATH);
+        const char* base = std::strrchr(module, '\\');
+        std::fprintf(stderr, "  #%d %s+0x%llx %s+0x%llx %s:%lu\n", i, base ? base + 1 : module, (unsigned long long)(f.AddrPC.Offset - DWORD64(m)),
+            named ? sym->Name : "?", (unsigned long long)off, lined ? line.FileName : "?", lined ? line.LineNumber : 0ul);
+    }
+    std::fflush(stderr);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
 
 struct Env {
     ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> ctx; ComPtr<IDXGISwapChain> chain;
@@ -198,6 +228,7 @@ static FrameResult frame(bool motion = true, bool anchor = true, ID3D11PixelShad
 static bool sameVp(const D3D11_VIEWPORT& a, float x, float y) { return a.TopLeftX == x && a.TopLeftY == y && a.Width == float(W) && a.Height == float(H); }
 
 int main() {
+    SetUnhandledExceptionFilter(crashReport);
     // ---------------------------------------------------------------- device
     WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"fc4_direct_dlaa_test";
     RegisterClassW(&wc);
@@ -219,6 +250,7 @@ int main() {
     REQUIRE(vsb && mb && ab && cb && ob);
     static std::string hm = sha(mb.Get()), ha = sha(ab.Get()), hc = sha(cb.Get());
 
+    STEP("install");
     RuntimeConfig cfg{};
     cfg.jitterScene = false; // this scene checks the depth scope: its shadow pass uses a full-extent viewport
     cfg.shaders = {hm.c_str(), ha.c_str(), hc.c_str()};
@@ -226,6 +258,7 @@ int main() {
     REQUIRE(SUCCEEDED(install(e.device.Get(), e.chain.Get(), &mock, cfg)));
     REQUIRE(FAILED(install(e.device.Get(), e.chain.Get(), &mock, cfg))); // once per process
 
+    STEP("shaders and resources");
     // Created after install so the identity hook sees them.
     REQUIRE(SUCCEEDED(e.device->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, e.vs.GetAddressOf())));
     REQUIRE(SUCCEEDED(e.device->CreatePixelShader(mb->GetBufferPointer(), mb->GetBufferSize(), nullptr, e.motionPs.GetAddressOf())));
@@ -261,6 +294,7 @@ int main() {
     REQUIRE(SUCCEEDED(e.device->CreateBuffer(&bd, &init, e.engineCb.GetAddressOf())));
 
     // ---------------------------------------------------------------- 1. learning: native, no jitter, no evaluation
+    STEP("1. learning: native, no jitter, no evaluati");
     // The runtime binds at the first Present; frames 2-4 are observed natively.
     for (int i = 0; i < 4; ++i) {
         auto r = frame();
@@ -272,6 +306,7 @@ int main() {
     CHECK(stats().mode == Mode::armed && mock.evaluations == 0);
 
     // ---------------------------------------------------------------- 2. armed: jitter only on the main depth, publication
+    STEP("2. armed: jitter only on the main depth, pu");
     const auto j0 = haltonJitter(0, 8);
     r = frame();
     CHECK(sameVp(r.mainVp, j0.x, j0.y));          // viewport set before the DSV: re-issued shifted
@@ -294,6 +329,7 @@ int main() {
     CHECK(stats().controller.consecutive == 21 && stats().copies == 21);
 
     // ---------------------------------------------------------------- 3. compose fallback anchor and present test flag
+    STEP("3. compose fallback anchor and present test");
     r = frame(true, true, e.composePs.Get());
     CHECK(r.scene[0] == 1.f && stats().controller.consecutive == 22);
     const auto presents = stats().controller.presents;
@@ -301,6 +337,7 @@ int main() {
     CHECK(stats().controller.presents == presents);
 
     // ---------------------------------------------------------------- 4. missing anchor: reset, then fallback
+    STEP("4. missing anchor: reset, then fallback");
     frame(true, false);
     r = frame();
     CHECK(mock.last.reset && r.scene[0] == 1.f);
@@ -313,6 +350,7 @@ int main() {
     CHECK(stats().mode == Mode::armed);
 
     // ---------------------------------------------------------------- 5. backend failure leaves the scene untouched
+    STEP("5. backend failure leaves the scene untouch");
     mock.fail = true;
     r = frame();
     CHECK(r.scene[0] == 0.75f && stats().controller.backendFailures == 1 && stats().mode == Mode::armed);
@@ -321,6 +359,7 @@ int main() {
     CHECK(r.scene[0] == 1.f && mock.last.reset);
 
     // ---------------------------------------------------------------- 6. resize: everything released, back to learning
+    STEP("6. resize: everything released, back to lea");
     const auto releases = mock.releases;
     e.ctx->ClearState();
     REQUIRE(SUCCEEDED(e.chain->ResizeBuffers(0, W, H, DXGI_FORMAT_UNKNOWN, 0)));
@@ -333,6 +372,7 @@ int main() {
     CHECK(r.scene[0] == 1.f);
 
     // ---------------------------------------------------------------- 6b. no shifted viewport this frame: never published as jittered
+    STEP("6b. no shifted viewport this frame: never pu");
     {
         const auto evals = mock.evaluations;
         const auto unjittered = stats().unjitteredFrames;
@@ -344,6 +384,7 @@ int main() {
     }
 
     // ---------------------------------------------------------------- 6c. the same bytecode created twice: both instances recognized
+    STEP("6c. the same bytecode created twice: both in");
     {
         ComPtr<ID3D11PixelShader> anchor2;
         REQUIRE(SUCCEEDED(e.device->CreatePixelShader(ab->GetBufferPointer(), ab->GetBufferSize(), nullptr, anchor2.GetAddressOf())));
@@ -354,6 +395,7 @@ int main() {
     }
 
     // ---------------------------------------------------------------- 6d. Present from another device: ignored, never terminal
+    STEP("6d. Present from another device: ignored, ne");
     {
         HWND other = CreateWindowW(wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, W, H, nullptr, nullptr, wc.hInstance, nullptr);
         REQUIRE(other);
@@ -371,6 +413,7 @@ int main() {
     }
 
     // ---------------------------------------------------------------- 6e. Pass 259: our vibrance / sharpening on the output (marker 1,2,3,4)
+    STEP("6e. Pass 259: our vibrance / sharpening on t");
     {
         const auto passes = stats().postPasses;
         fc4direct::setPostEffects(0.f, 0.3f);
@@ -389,6 +432,7 @@ int main() {
     }
 
     // ---------------------------------------------------------------- 7. repeated failures: terminal native passthrough
+    STEP("7. repeated failures: terminal native passt");
     mock.fail = true;
     frame(); frame();
     CHECK(stats().mode == Mode::dead);

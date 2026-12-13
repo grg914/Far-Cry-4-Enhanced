@@ -104,3 +104,16 @@ the game's window (only borderless/windowed, game chain not flip, started once
 per launch). Our own implementation (native-runtime/dx12_present.cpp); no file
 of the mod is used. Its frame generation and native render scale
 (SubResolution) are studied for the next passes.
+
+## FarCry4-DLSS 0.2.1 — MIT (Pass 271, 2026-12-13)
+
+Source: github.com/s1910238061/FarCry4-DLSS (Nexus Mods 192), MIT License,
+Copyright (c) 2026 the FarCry4-DLSS author. Used, at the owner's request,
+for the idea and the facts behind our "Moteur" DLSS method: FC64's
+console-only SubResolution (video settings +0x20/+0x24 window size,
++0x60 enabled, +0x64/+0x68 size), the code pattern that finds them, and the
+frame structure (small LDR picture, then the display-size picture the game
+enlarges it into, HUD afterwards). Our code is written again inside
+`direct-dlaa/direct_dlaa_runtime.cpp` (Pass 271); no file of that project is
+copied. Its fur motion vector fix (`src/fur_motion.cpp`) is a candidate for a
+later pass.
