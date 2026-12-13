@@ -2605,12 +2605,13 @@ void onAnchor() noexcept {
 // the code that reads them (cmp [rdx+60h],0 / mov r8d,[rdx+64h] / mov
 // r9d,[rdx+68h]) after mov rdx,[rip+X]. On the owner's FC64.dll: pattern at
 // RVA 0x2ae3e2, settings pointer at RVA 0x2dd6e08 (dump, 2026-12-13).
-// DLSS here runs on the game's final small picture (LDR, expanded with
-// x / (1 - x) so the backend keeps its HDR settings) and its output replaces
+// DLSS here runs on the game's final small picture (LDR, native LDR NGX
+// contract since T10) and its output replaces
 // the enlarged picture; the HUD is drawn on top afterwards at display size.
 // Nothing is shrunk by the mod (gCfg.quality is false) and no shader hash is
 // needed to find the frame's structure.
 int** gSubresSettings = nullptr; bool gSubresSearched = false; unsigned gSubresSetLogs = 0, gSubresWindowLogs = 0;
+SubresLease gSubresLease{}; // selected render-thread Present only
 uintptr_t gSubresPatternRva = 0, gSubresSettingsRva = 0;
 bool readableRegion(const void* p) noexcept {
     MEMORY_BASIC_INFORMATION mbi{};
@@ -2672,20 +2673,37 @@ void subresFind() noexcept {
     } else std::snprintf(line, sizeof(line), "subres_not_found matches=%d\r\n", count);
     logRaw(line);
 }
-// 0 written or unchanged, 1 no settings yet, 2 window size differs, 3 fault.
+// 0 written or unchanged, 1 no settings yet, 2 window size differs,
+// 3 fault, 4 restoration relinquished (no current ownership).
 int subresWrite(int** global, bool enable, int w, int h, int dispW, int dispH, int* seenW, int* seenH, bool* changed) noexcept {
     __try {
         auto* s = reinterpret_cast<uint8_t*>(*global);
-        if (!s) return 1;
-        int* const window = reinterpret_cast<int*>(s + 0x20); // width, height
-        int* const sub = reinterpret_cast<int*>(s + 0x60);    // enabled, width, height
+        if (!s) { if (!enable) gSubresLease={}; return 1; }
+        int* const window = reinterpret_cast<int*>(s + 0x20);
+        int* const sub = reinterpret_cast<int*>(s + 0x60);
         *seenW = window[0]; *seenH = window[1];
-        if (enable) {
-            if (*seenW != dispW || *seenH != dispH) return 2;
-            if (sub[0] != 1 || sub[1] != w || sub[2] != h) { sub[1] = w; sub[2] = h; sub[0] = 1; *changed = true; }
-        } else if (sub[0]) { sub[0] = 0; *changed = true; }
-        return 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return 3; }
+        if (enable && (*seenW != dispW || *seenH != dispH)) return 2;
+        const SubresValues current{sub[0],sub[1],sub[2]};
+        SubresValues target{1,w,h};
+        auto next=gSubresLease; // trivially copyable, no SEH unwinding
+        const bool write=enable ? next.apply(reinterpret_cast<uintptr_t>(s),current,target) :
+            next.restore(reinterpret_cast<uintptr_t>(s),current,target);
+        if (write) {
+            if (!target.enabled) sub[0]=0; // disable before restoring inactive dimensions
+            sub[1]=target.width; sub[2]=target.height;
+            if (target.enabled) sub[0]=target.enabled;
+            *changed=true;
+        }
+        gSubresLease=next;
+        return !enable&&!write?4:0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { gSubresLease={}; return 3; }
+}
+void subresRestore() noexcept {
+    if (!gSubresSettings || !gSubresLease.object) return;
+    int seenW=0,seenH=0;bool changed=false;
+    const int result=subresWrite(gSubresSettings,false,0,0,0,0,&seenW,&seenH,&changed);
+    char line[100];std::snprintf(line,sizeof(line),"subres_restore result=%d restored=%d\\r\\n",result,changed?1:0);
+    logRaw(line);
 }
 // Every Present: asks the engine for the render size of the chosen mode.
 void subresApply() noexcept {
@@ -3808,6 +3826,7 @@ bool bind(IDXGISwapChain* chain) noexcept {
 
 void die(const char* reason) noexcept {
     if (gR) {
+        if (gCfg.subres) subresRestore(); // selected Present, restore owned engine setting before disabling hooks
         gR->decision = {};
         refreshViewports(); // leave the game's own viewport in place
         gR->depthSrv.Reset();
@@ -4011,7 +4030,12 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     gR->depthSrv.Reset();
     gR->subresPrepared = gR->subresEnlarged = gR->subresRan = false; gR->subresLargeDraws = 0; // Pass 271
     gR->subresSmall.Reset(); gR->subresLarge.Reset();
-    if (gCfg.subres) subresApply();
+    // A permanently failed engine publication program must not leave the
+    // game's reduced resolution enabled through endless fallback/relearn.
+    if (gCfg.subres && gR->subresFailed) {
+        gR->controller.backendBroken();
+        gR->decision=gR->controller.decision();
+    }
     if (gR->decision.wantBackend && gBackend && gR->width && gR->height) {
         ++gR->st.prepares;
         HRESULT hr;
@@ -4034,6 +4058,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         if (FAILED(hr)) { gR->controller.setBackendReady(false); gR->controller.restart(); gR->decision = gR->controller.decision(); }
     }
     if (gR->controller.mode() == Mode::dead) { die(report.deviceLost ? "device_removed" : "backend_broken"); return; }
+    if (gCfg.subres) subresApply(); // never reassert SubResolution after terminal failure
     if (gProbeOpen.load(std::memory_order_relaxed) && gR->controller.mode() == Mode::armed &&
         (++gProbeFrames >= kProbeFrames || gProbeLogged >= 96)) { closeProbe(); logLine("scene_probe_closed"); }
     if (gDiagKeys) bisectKeys();

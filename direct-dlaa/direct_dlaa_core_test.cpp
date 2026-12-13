@@ -196,6 +196,30 @@ int main() {
     CHECK(subresPicture(1280,719,1280,720,1920,1080,1,true)==SubresPicture::unrelated);
     CHECK(subresPicture(1920,1080,1920,1080,1920,1080,1,true)==SubresPicture::unrelated);
     CHECK(subresPicture(1280,720,1280,720,1920,1080,0,false)==SubresPicture::unrelated);
+    // Exact baseline preservation across mode changes and external edits.
+    {
+        SubresLease lease{};
+        const SubresValues initial{0,1920,1080}, quality{1,1280,720}, perf{1,960,540};
+        SubresValues restored{9,9,9};
+        CHECK(!lease.apply(1,quality,quality)); // pre-existing value is not owned
+        CHECK(!lease.restore(1,quality,restored));
+        CHECK(lease.apply(1,initial,quality));
+        CHECK(!lease.apply(1,quality,quality));
+        CHECK(lease.apply(1,quality,perf));
+        CHECK(lease.restore(1,perf,restored) && restored==initial);
+        CHECK(!lease.restore(1,perf,restored)); // one-shot
+        CHECK(lease.apply(1,initial,quality));
+        CHECK(!lease.restore(2,quality,restored)); // different engine object
+        CHECK(lease.apply(1,initial,quality));
+        CHECK(!lease.restore(1,perf,restored)); // external edit
+        CHECK(lease.apply(1,initial,quality));
+        CHECK(lease.apply(1,perf,quality)); // new baseline after engine edit
+        CHECK(lease.restore(1,quality,restored) && restored==perf);
+        CHECK(lease.apply(1,initial,quality));
+        CHECK(lease.apply(2,initial,perf));
+        CHECK(lease.restore(2,perf,restored) && restored==initial);
+        CHECK(!lease.apply(0,initial,quality));
+    }
     const Viewport out{0,0,1920,1080,0,1};
     CHECK(fullOutputRaster(out,1920,1080,false,{}));
     CHECK(fullOutputRaster(out,1920,1080,true,{0,0,1920,1080}));

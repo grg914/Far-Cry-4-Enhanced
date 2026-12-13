@@ -40,6 +40,33 @@ inline uint32_t engineRenderSize(uint32_t display, float scale) noexcept {
     const auto n = uint32_t(float(display) * scale + 2.f) & ~3u;
     return n && n <= display ? n : 0;
 }
+// Ownership of the engine's exact SubResolution setting triplet. Only the
+// currently installed values on the same settings object may be restored.
+// A game-side replacement/change invalidates the old claim; never restore
+// a stale baseline to a different object or overwrite an external edit.
+struct SubresValues {
+    int32_t enabled{}, width{}, height{};
+    constexpr bool operator==(SubresValues v) const noexcept {
+        return enabled==v.enabled && width==v.width && height==v.height;
+    }
+};
+struct SubresLease {
+    uintptr_t object{};
+    SubresValues original{}, installed{};
+    constexpr bool apply(uintptr_t identity, SubresValues current, SubresValues desired) noexcept {
+        if (!identity || (object && (object!=identity || !(current==installed)))) *this={};
+        if (!identity || current==desired) return false;
+        if (!object) { object=identity; original=current; }
+        installed=desired;
+        return true;
+    }
+    constexpr bool restore(uintptr_t identity, SubresValues current, SubresValues& target) noexcept {
+        const bool owned=object && object==identity && current==installed;
+        if (owned) target=original;
+        *this={};
+        return owned;
+    }
+};
 struct RasterRect { int32_t left{}, top{}, right{}, bottom{}; };
 inline bool fullOutputRaster(const Viewport& v, uint32_t w, uint32_t h,
     bool scissorEnabled, const RasterRect& scissor) noexcept {
