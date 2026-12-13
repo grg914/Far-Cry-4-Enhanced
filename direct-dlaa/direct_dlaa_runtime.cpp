@@ -388,6 +388,13 @@ struct Render {
     // motion pass but no anchor are remembered and adopted at their next
     // appearance (alternating misses never had lastMissed set).
     ID3D11PixelShader* missCandidates[16]{}; UINT missCandidateCount{};
+    // Pass 265 (3119b0f trial: firing frames still fell back, 8 misses in a
+    // row with no candidate logged). Fullscreen draws (<= 6 vertices or
+    // indices, one instance) are always checked: firing adds hundreds of
+    // particle draws after the motion pass and the 256-check budget ran out
+    // before the anchor. A reader of another full-extent RGBA16 scene texture
+    // (not the last anchor's) is a candidate too. Counted for frame_miss.
+    bool fsDraw{}; unsigned fsAfterMotion{}, readsScene{}, readsShaped{};
     bool listedAfterAdopt{}; unsigned unadoptLogs{};
     bool jitteredThisFrame{}; // a shifted viewport was submitted during this frame
     ComPtr<ID3D11ShaderResourceView> depthSrv;
@@ -2734,11 +2741,16 @@ bool sceneShaped(ID3D11Resource* res) noexcept {
 }
 bool adoptAnchor(ID3D11PixelShader* ps) noexcept {
     const bool structural = gR->noHashFrames >= kStructuralAfter;
-    if (!gR->motionSeen || gR->anchorSeen || (!gR->lastScene && !structural) || gR->adoptChecks >= 256) return false;
-    ++gR->adoptChecks;
+    if (!gR->motionSeen || gR->anchorSeen || (!gR->lastScene && !structural)) return false;
+    if (gR->fsDraw) ++gR->fsAfterMotion;
+    else if (gR->adoptChecks >= 256) return false;
+    else ++gR->adoptChecks;
     ComPtr<ID3D11ShaderResourceView> srv; gR->ctx->PSGetShaderResources(0, 1, srv.GetAddressOf());
     if (!srv) return false;
     ComPtr<ID3D11Resource> res; srv->GetResource(res.GetAddressOf());
+    const bool readsLast = res.Get() == gR->lastScene.Get();
+    const bool shaped = !readsLast && sceneShaped(res.Get());
+    if (readsLast) ++gR->readsScene; else if (shaped) ++gR->readsShaped;
     if (inList(gR->preReaders, gR->preReaderCount, ps)) return false;
     if (structural) {
         if (res.Get() != gR->lastScene.Get() && !sceneShaped(res.Get())) return false;
@@ -2746,14 +2758,14 @@ bool adoptAnchor(ID3D11PixelShader* ps) noexcept {
             gR->structuralLogged = true;
             char line[64]; std::snprintf(line, sizeof(line), "anchor_structural frames=%u\r\n", gR->noHashFrames); logRaw(line);
         }
-    } else if (res.Get() != gR->lastScene.Get()) return false;
+    } else if (!readsLast && !shaped) return false; // Pass 265: or another scene-shaped texture
     const bool known = inList(gR->adopted, gR->adoptedCount, ps);
     if (!known && !gR->lastMissed && !structural && !inList(gR->missCandidates, gR->missCandidateCount, ps)) {
         if (gR->frameReaderCount < 8 && !inList(gR->frameReaders, gR->frameReaderCount, ps)) gR->frameReaders[gR->frameReaderCount++] = ps;
         return false;
     }
     gR->adoptedThisFrame = ps;
-    if (gR->adoptLogs < 16) {
+    if (!known && gR->adoptLogs < 32) { // Pass 265: new adoptions only (known ones fill the log every frame)
         ++gR->adoptLogs;
         uint32_t id = 0;
         { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(ps); if (it != gPsId.end()) id = it->second; }
@@ -3135,6 +3147,7 @@ void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     if (tVt && tVtCtx == c) vtDraw(c);
     if (!onRender(c)) { oDraw(c, a, b); return; }
     CpuHook cpu(cpuDraw);
+    gR->fsDraw = a <= 6;
     // Pass 251: fullscreen-like draws (a few vertices), distinct pixel shaders in order.
     if (a <= 6 && gR->currentPS && gR->framePsCount < 24) {
         bool known = false;
@@ -3151,6 +3164,7 @@ void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT
     if (tVt && tVtCtx == c) vtDraw(c);
     if (!onRender(c)) { oDrawIndexed(c, a, b, v); return; }
     CpuHook cpu(cpuDraw);
+    gR->fsDraw = a <= 6;
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed", a, 1, b);
@@ -3161,6 +3175,7 @@ void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, U
     if (tVt && tVtCtx == c) vtDraw(c);
     if (!onRender(c)) { oDrawInstanced(c, a, b, d, e); return; }
     CpuHook cpu(cpuDraw);
+    gR->fsDraw = a <= 6 && b <= 1;
     beforeDraw();
     probeBeforeDraw();
     captureDraw("instanced", a, b, d);
@@ -3171,6 +3186,7 @@ void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UI
     if (tVt && tVtCtx == c) vtDraw(c);
     if (!onRender(c)) { oDrawIndexedInstanced(c, a, b, d, v, e); return; }
     CpuHook cpu(cpuDraw);
+    gR->fsDraw = a <= 6 && b <= 1;
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed_instanced", a, b, d);
@@ -3338,10 +3354,11 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         (report.published && gR->okLogs < 60 && gR->controller.stats().consecutive == 30))) {
         (report.published ? gR->okLogs : gR->missLogs)++;
         char line[640]; int n = std::snprintf(line, sizeof(line),
-            "%s draws=%u motion=%d anchor=%d motion_bound=%d anchor_bound=%d cmdlists=%u def_motion=%u def_anchor=%u def_compose=%u ms=%.1f live_shrunk=%u fs_ps=",
+            "%s draws=%u motion=%d anchor=%d motion_bound=%d anchor_bound=%d cmdlists=%u def_motion=%u def_anchor=%u def_compose=%u ms=%.1f live_shrunk=%u fs_after=%u reads_scene=%u reads_shaped=%u checks=%u cands=%u pre=%u fs_ps=",
             report.published ? "frame_ok" : "frame_miss", gR->frameDraws, int(report.motionSeen), int(report.anchorSeen),
             int(gR->roleMotionBound), int(gR->roleAnchorBound), cmdLists, defRole[roleMotion], defRole[roleAnchor], defRole[roleCompose],
-            double(gR->frameMs), gLiveShrunk.load(std::memory_order_relaxed));
+            double(gR->frameMs), gLiveShrunk.load(std::memory_order_relaxed), gR->fsAfterMotion, gR->readsScene, gR->readsShaped,
+            gR->adoptChecks, gR->missCandidateCount, gR->preReaderCount);
         { std::lock_guard<std::mutex> lock(gPsIdMutex);
           for (UINT i = 0; i < gR->framePsCount && n > 0 && n < int(sizeof(line)) - 12; ++i) {
               auto it = gPsId.find(gR->framePs[i]);
@@ -3378,6 +3395,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     }
     gR->hashDrawnThisFrame = false;
     gR->frameReaderCount = 0; gR->adoptedThisFrame = nullptr; gR->anchorByHash = false; gR->adoptChecks = 0;
+    gR->fsAfterMotion = gR->readsScene = gR->readsShaped = 0;
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();
     gR->fillsCompute = gR->fillsPost = gR->fillsSmall = 0; gR->stencilCopies = gR->stencilSkipped = 0;

@@ -776,7 +776,7 @@ frame). Scene readers of a frame that drew the motion pass but no anchor are
 kept as miss candidates (`anchor_miss_candidate`) and adopted at their next
 appearance. Pre-readers are never adopted, as before.
 
-## Pass 264 — vegetation density, world loading and blood rows (2026-12-13)
+## Pass 266 — vegetation density, world loading and blood rows (2026-12-13)
 
 Idea from the Improved Graphics mod (inspiration only, no file or value
 reused): its engine config sets denser vegetation per zone and wider world
@@ -802,6 +802,19 @@ found by the menu's region scan like the render config. Game values in the
 dump: density 0.5/1/1.5/2, rings 4/4/10/20/1. PhysicConfig already holds
 the engine's highest tier (128 objects, 40 ragdolls): not changed. Logs:
 `engine_config`, `engine_apply`, `menu_apply_world`.
+## Pass 265 — anchor search in heavy firing frames
+
+3119b0f trial (Quality K, soft shadows then Ultra, firing, 16:36 local):
+owner sees the first shot pixelate, later shots barely. Log: in-game
+fallbacks with 8 misses in a row shaped `motion=1 anchor=0`, and no
+`anchor_miss_candidate` for most of them. The adoption search spent its
+256-check budget on the hundreds of particle draws that firing adds after
+the motion pass, and only readers of the last anchor's scene texture
+qualified. Now fullscreen draws (<= 6 vertices or indices, one instance)
+are always checked, the budget only limits other draws, and a reader of any
+full-extent RGBA16 scene texture is a candidate. `anchor_adopted` logs only
+new adoptions; `frame_miss` adds `fs_after reads_scene reads_shaped checks
+cands pre`.
 
 ## Owner FOV choices
 

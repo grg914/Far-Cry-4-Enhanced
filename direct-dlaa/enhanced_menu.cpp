@@ -744,7 +744,7 @@ void applyStream() noexcept {
         }
     }
 }
-// Pass 264: engine config (the <Profile> of DefaultEngineConfig.xml, vtable
+// Pass 266: engine config (the <Profile> of DefaultEngineConfig.xml, vtable
 // 0x278e1d0, one object in the 2026-12-13 dump, next to the render config).
 // Registrations 0x861fc0 (sub-objects: PhysicConfig +0x8, WorldConfig +0x80,
 // ZoneConfig +0x100), 0x862140 (WorldConfig: RingData +0x8, RingLod +0x18,
@@ -826,7 +826,7 @@ void applyEngine() noexcept {
         }
     }
 }
-// Pass 264: the blood decal of the impact decal library (decal.ndb record
+// Pass 266: the blood decal of the impact decal library (decal.ndb record
 // "Bdec_Medium/Bdec_Blood_splatter", hidKey 1058545779 at +0x20), one object of
 // the decal class (vtable 0x275d070, fields registered at 0x6060a0: fLifeTime
 // +0x4c, bUniformSize +0x60, fSizeX +0x64, fSizeXVariance +0x68, fSizeY +0x6c,
