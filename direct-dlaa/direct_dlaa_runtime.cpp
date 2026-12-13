@@ -248,6 +248,11 @@ struct Render {
     Decision decision{};
     // frame
     bool motionSeen{}, anchorSeen{}, published{}, backendFailed{};
+    // Pass 251: what an armed frame without publication drew (owner: the
+    // "filter" vanishes for seconds when firing = misses -> fallback).
+    ID3D11PixelShader* framePs[24]{}; UINT framePsCount{}, frameDraws{};
+    bool roleMotionBound{}, roleAnchorBound{};
+    unsigned missLogs{}, okLogs{};
     bool jitteredThisFrame{}; // a shifted viewport was submitted during this frame
     ComPtr<ID3D11ShaderResourceView> depthSrv;
     // identity of the main scene depth and extent
@@ -1744,7 +1749,10 @@ void STDMETHODCALLTYPE hkPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* 
     { CpuOrig o; oPSSetShader(c, ps, ci, n); }
     // Pass 238: no more locked lookup of the Pass 222 flag here (its routing
     // was removed by Pass 224; nothing read it).
-    if (onRender(c)) { gR->currentPS = ps; gR->currentRole = roleOf(ps); }
+    if (onRender(c)) {
+        gR->currentPS = ps; gR->currentRole = roleOf(ps);
+        if (gR->currentRole == roleMotion) gR->roleMotionBound = true; else if (gR->currentRole != roleNone) gR->roleAnchorBound = true;
+    }
 }
 
 // ---------------------------------------------------------------- private GPU work
@@ -2193,6 +2201,7 @@ void roleDraw() noexcept;
 void swapScaledConstants() noexcept;
 void stencilForDraw() noexcept;
 void beforeDraw() noexcept {
+    ++gR->frameDraws;
     if (!gR->stencilPending.empty()) stencilForDraw();
     roleDraw();
     if (!gR->fullPhase && gR->targetScaled && gR->sceneStarted) swapScaledConstants();
@@ -2548,6 +2557,12 @@ void captureDraw(const char* call, UINT count, UINT instances, UINT start) noexc
 void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     if (!onRender(c)) { oDraw(c, a, b); return; }
     CpuHook cpu(cpuDraw);
+    // Pass 251: fullscreen-like draws (a few vertices), distinct pixel shaders in order.
+    if (a <= 6 && gR->currentPS && gR->framePsCount < 24) {
+        bool known = false;
+        for (UINT i = 0; i < gR->framePsCount; ++i) if (gR->framePs[i] == gR->currentPS) { known = true; break; }
+        if (!known) gR->framePs[gR->framePsCount++] = gR->currentPS;
+    }
     beforeDraw();
     probeBeforeDraw();
     captureDraw("draw", a, 1, b);
@@ -2730,6 +2745,20 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     report.deviceLost = gR->st.deviceRemoved != S_OK;
     const Mode before = gR->controller.mode();
     gR->decision = gR->controller.onPresent(report);
+    if (before == Mode::armed && ((!report.published && gR->missLogs < 12) ||
+        (report.published && gR->okLogs < 2 && gR->controller.stats().consecutive == 30))) {
+        (report.published ? gR->okLogs : gR->missLogs)++;
+        char line[512]; int n = std::snprintf(line, sizeof(line), "%s draws=%u motion=%d anchor=%d motion_bound=%d anchor_bound=%d fs_ps=",
+            report.published ? "frame_ok" : "frame_miss", gR->frameDraws, int(report.motionSeen), int(report.anchorSeen),
+            int(gR->roleMotionBound), int(gR->roleAnchorBound));
+        { std::lock_guard<std::mutex> lock(gPsIdMutex);
+          for (UINT i = 0; i < gR->framePsCount && n > 0 && n < int(sizeof(line)) - 12; ++i) {
+              auto it = gPsId.find(gR->framePs[i]);
+              n += std::snprintf(line + n, sizeof(line) - n, "%s%08x", i ? "," : "", it != gPsId.end() ? it->second : 0u);
+          } }
+        if (n > 0 && n < int(sizeof(line)) - 2) { line[n++] = '\r'; line[n++] = '\n'; line[n] = 0; logRaw(line); }
+    }
+    gR->framePsCount = gR->frameDraws = 0; gR->roleMotionBound = gR->roleAnchorBound = false;
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();
     gR->fillsCompute = gR->fillsPost = gR->fillsSmall = 0; gR->stencilCopies = gR->stencilSkipped = 0;

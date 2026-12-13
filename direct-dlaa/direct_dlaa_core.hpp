@@ -50,8 +50,8 @@ inline const char* modeName(Mode m) noexcept {
 
 struct Config {
     uint32_t learnFrames = 3;      // consecutive frames with motion pass + anchor before arming
-    uint32_t maxMisses = 3;        // consecutive unpublished armed frames before fallback
-    uint32_t cooldown = 120;       // presents spent in native fallback before re-learning
+    uint32_t maxMisses = 8;        // consecutive unpublished armed frames before fallback (Pass 251: was 3; each shot gives 3 such frames, shown as is, no fallback)
+    uint32_t cooldown = 30;        // presents spent in native fallback before re-learning (Pass 251: was 120, ~1.5 s without DLAA/DLSS after each shot)
     uint32_t maxBackendFailures = 3; // evaluation failures (total) before the route is dead
     uint32_t phases = 8;           // Halton phases; 8 is NVIDIA's base count for DLAA
 };
