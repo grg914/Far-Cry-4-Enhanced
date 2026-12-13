@@ -748,6 +748,23 @@ sharpening / vibrance rows also work there, always on the final image. Log:
 WARP test `warp_final_post_test`; runtime test 6e checks the DLSS output is
 left alone when the final image is chosen.
 
+## Pass 263 — firing frames alternate with normal frames (soft shadows)
+
+Combined trial a25264f (Quality K, soft shadows, 12:29 local): Pass 261
+holds (`shrunk_live` 21-30, no cap), but firing pixelated distant scenery,
+more with soft shadows. Log: 9 fallbacks, misses shaped `motion=1 anchor=0
+anchor_bound=0`, alternating with `frame_ok` frames (miss / ok / miss).
+Pass 257 refused adoption in any frame that followed a frame with the listed
+anchor, and Pass 252 adopted an unknown reader only right after a missed
+frame: alternating misses matched neither, so every firing frame missed.
+
+Change: the Pass 257 gate is gone; its shimmer case is handled by
+contradiction instead: an adopted anchor followed in the same frame by the
+listed anchor is dropped and becomes a pre-reader (`anchor_unadopted`, one
+frame). Scene readers of a frame that drew the motion pass but no anchor are
+kept as miss candidates (`anchor_miss_candidate`) and adopted at their next
+appearance. Pre-readers are never adopted, as before.
+
 ## Owner FOV choices
 
 2026-12-04 — Owner requests FOV choices up to 120 degrees. Policy for future native Enhanced: independent world 50..120, weapon/vehicle/mount 75..120, step 5, Original/preserve for each, ADS separate. Lower bounds and step follow existing controlled adapter/archive conventions; no engine angle-axis or limit inferred. Updated existing EnhancedFovNative.lua world maximum from 150 to 120 and validate step 5 for both world/weapon requests; release semantics unchanged (only owned override), all endpoints and step choices regression-tested in fixture code; CI pending. Existing archive vehicle/mount/viewmodel choices already 75..120 by five. Existing FOVScaleFactor percent profile schema 100..175 preserved and not interpreted as degrees. No new settings key, actual native menu binding, script host, vehicle setter or activation. Prior pinned FC4Hook source confirms candidate CAPI names and script-thread host, but not actual runtime binding or license for copying upstream implementation. No repeat of closed FOV/TXAA campaigns; retain original archives. Need actual verified script entry/receiver before calling setters in game.
