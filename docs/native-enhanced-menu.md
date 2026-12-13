@@ -899,6 +899,38 @@ next frame only, so the first shot showed one 1440p frame.
 - `frame_miss` adds `anchor_rts`, `target_ambiguous`, `learned`;
   `anchor_adopted` adds `why` and `fs`.
 
+## Pass 272 — image grade rows and vignetting; DOF row fixed (2026-12-13)
+
+Owner's request: continue with the other mods. Ideas from SweetFX Ultra
+Realism and Golden Path (see `docs/external-source-registry.md`), our own
+implementation.
+
+- Rows 0x7E1F contrast / 0x7E20 saturation (Jeu, Léger, Fort, Réduit: +0.1 /
+  +0.2 / -0.1 and +0.15 / +0.3 / -0.2), 0x7E21 exposure (Jeu, -0.5, -0.25,
+  +0.25, +0.5 EV), 0x7E22 vignetting (Jeu, Désactivé). Ini `contrast`,
+  `saturation`, `exposure`, `vignette`. Live.
+- Grade: same pass and same target choice as sharpening / vibrance. On the
+  DLSS/DLAA output (linear scene, before the game's tone mapping): exposure
+  x 2^EV, contrast on the luminance in log space around 0.18 (hues kept),
+  saturation around the luminance after the vibrance. On the final image
+  (and in mode Off): display values, exposure x 2^(EV/2.2), contrast around
+  0.5. Logs: `post_apply ... contrast= saturation= exposure=`, `post_final`.
+- Vignetting: the compose pass 130fccec multiplies the picture by
+  pow(1 - r², `_VignetteNoiseParams.x`) (cbuffer
+  CPostFxHDRBloomEffectsParameterProvider, reflection read from the owner's
+  dump); x is set to 0 when the game writes that buffer, y/z/w kept. DLAA and
+  DLSS modes (needs the buffer hooks). Logs `vignette_shader`,
+  `vignette_patch`, `vignette_off` in the summary.
+- Film grain: the compose pass multiplies its noise by 0 (no random grain in
+  this game build), so no row. Chromatic aberration (`_ColorSeparation*`) and
+  lens flares: semantics not established yet, no row.
+- DOF row fix: the buffer table kept the variable's byte size in bits 56-63,
+  over the kind bits, so the DOF patch always read a size of 36+ bytes and
+  returned: the row "flou de profondeur" never changed anything. Sizes are now
+  float4 lanes in bits 56-58; the vignetting kind is bit 55.
+- `menu_installed` lines were cut at 256 characters and the ini reader at
+  2 KB: both enlarged.
+
 ## Pass 271 — second DLSS method: the engine's own lower resolution (2026-12-13)
 
 Owner's request after the review of FarCry4-DLSS 0.2.1 (MIT, see

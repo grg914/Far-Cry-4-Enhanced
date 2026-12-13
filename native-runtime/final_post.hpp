@@ -22,7 +22,9 @@ class FinalPost {
     HRESULT initialize(ID3D11Device*) noexcept;
 public:
     // S_OK drawn, S_FALSE nothing to do (both 0, unsupported back buffer).
-    HRESULT apply(ID3D11Device*, ID3D11DeviceContext*, IDXGISwapChain*, float sharpen, float vibrance) noexcept;
+    // Pass 272: contrast / saturation (0 = game's) and exposure (EV) after the sharpening.
+    HRESULT apply(ID3D11Device*, ID3D11DeviceContext*, IDXGISwapChain*, float sharpen, float vibrance,
+        float contrast = 0.f, float saturation = 0.f, float exposureEv = 0.f) noexcept;
     void release() noexcept { copy_.Reset(); srv_.Reset(); copyDesc_ = {}; } // before ResizeBuffers
     unsigned passes() const noexcept { return passes_; }
     // Format the pass accepts (8-bit, 10-bit and 16-bit float back buffers).

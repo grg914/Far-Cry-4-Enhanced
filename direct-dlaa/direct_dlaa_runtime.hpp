@@ -111,6 +111,11 @@ void requestFeatureRecreate() noexcept;      // re-create the NGX feature (new p
 void setTerrainMipBias(float levels) noexcept;
 // Pass 259: our sharpening and vibrance on the DLSS/DLAA output (0..1, 0 = off).
 void setPostEffects(float sharpen, float vibrance) noexcept;
+// Pass 272: our grade in the same pass: contrast and saturation (0 = game's,
+// -0.5..0.5) and exposure in EV (-2..2).
+void setImageGrade(float contrast, float saturation, float exposureEv) noexcept;
+// Pass 272: vignetting off (_VignetteNoiseParams.x of the compose pass set to 0).
+void setVignetteOff(bool off) noexcept;
 // Pass 262: true: on the final image (with the interface, at Present) instead of the DLSS/DLAA output.
 void setPostTargetFinal(bool final) noexcept;
 // Pass 269: our Direct3D 12 presentation ("affichage DX12", read at the first

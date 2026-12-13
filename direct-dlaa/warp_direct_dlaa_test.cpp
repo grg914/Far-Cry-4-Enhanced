@@ -429,6 +429,13 @@ int main() {
         fc4direct::setPostEffects(0.f, 0.f);
         r = frame();
         CHECK(stats().postPasses == passes + 2 && r.scene[0] == 1.f && stats().mode == Mode::armed);
+        // Pass 272: exposure +1 EV doubles the linear output, alpha kept; back to 0: untouched.
+        fc4direct::setImageGrade(0.f, 0.f, 1.f);
+        r = frame();
+        CHECK(stats().postPasses == passes + 3 && std::fabs(r.scene[0] - 2.f) < 2e-2f && std::fabs(r.scene[2] - 6.f) < 5e-2f && r.scene[3] == 4.f);
+        fc4direct::setImageGrade(0.f, 0.f, 0.f);
+        r = frame();
+        CHECK(stats().postPasses == passes + 3 && r.scene[0] == 1.f);
     }
 
     // ---------------------------------------------------------------- 7. repeated failures: terminal native passthrough

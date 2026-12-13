@@ -40,10 +40,23 @@ int run(ID3D11Device* d, ID3D11DeviceContext* c, HWND window) {
     if (post.apply(d, c, chain.Get(), 0.7f, 0.f) != S_OK) return 11;
     Pixel flat{}; if (!readBack(d, c, back.Get(), 20, 20, flat)) return 12;
     if (std::abs(flat.r - 128) > 1 || std::abs(flat.g - 128) > 1) return 13;
+    // Pass 272: contrast leaves mid grey, pushes a dark grey down; exposure brightens; saturation 0 colour kept.
+    c->ClearRenderTargetView(target.Get(), grey);
+    if (post.apply(d, c, chain.Get(), 0.f, 0.f, 0.2f, 0.f, 0.f) != S_OK) return 17;
+    Pixel mid{}; if (!readBack(d, c, back.Get(), 20, 20, mid) || std::abs(mid.r - 128) > 1) return 18;
+    const float dark[]{0.25f, 0.25f, 0.25f, 1.f}; c->ClearRenderTargetView(target.Get(), dark);
+    if (post.apply(d, c, chain.Get(), 0.f, 0.f, 0.2f, 0.f, 0.f) != S_OK) return 19;
+    Pixel low{}; if (!readBack(d, c, back.Get(), 20, 20, low) || !(low.r < 62)) return 20;
+    c->ClearRenderTargetView(target.Get(), dark);
+    if (post.apply(d, c, chain.Get(), 0.f, 0.f, 0.f, 0.f, 0.5f) != S_OK) return 21;
+    Pixel bright{}; if (!readBack(d, c, back.Get(), 20, 20, bright) || !(bright.r > 70)) return 22;
+    c->ClearRenderTargetView(target.Get(), dull);
+    if (post.apply(d, c, chain.Get(), 0.f, 0.f, 0.f, -0.5f, 0.f) != S_OK) return 23;
+    Pixel grey2{}; if (!readBack(d, c, back.Get(), 20, 20, grey2) || !(grey2.r - grey2.g < before.r - before.g - 2)) return 24;
     // Resize: the copy follows the new size.
     post.release(); c->ClearState(); rt = nullptr; target.Reset(); back.Reset(); restored.Reset();
     if (FAILED(chain->ResizeBuffers(1, 96, 48, DXGI_FORMAT_UNKNOWN, 0))) return 14;
-    if (post.apply(d, c, chain.Get(), 0.7f, 0.3f) != S_OK || post.passes() != 3) return 15;
+    if (post.apply(d, c, chain.Get(), 0.7f, 0.3f) != S_OK || post.passes() != 7) return 15;
     return 0;
 }
 int main() {
