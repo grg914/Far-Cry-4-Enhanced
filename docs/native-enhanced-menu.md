@@ -802,6 +802,32 @@ found by the menu's region scan like the render config. Game values in the
 dump: density 0.5/1/1.5/2, rings 4/4/10/20/1. PhysicConfig already holds
 the engine's highest tier (128 objects, 40 ragdolls): not changed. Logs:
 `engine_config`, `engine_apply`, `menu_apply_world`.
+## Pass 267 — HD textures and tree models from the owner's own zip (2026-12-13)
+
+Owner's request, for personal use: the HD textures and tree / vegetation
+models of Improved Graphics 1.1 (Nexus Mods 115). The repository is public,
+so it holds none of the mod's files: `private-ngx/fc4e_mods.ps1` reads the
+owner's own download on their PC, checks it against `mod-sources.json`
+(sizes and SHA-256 only) and merges it locally.
+
+- Row 0x7E16 "Enhanced : textures et arbres HD" (ini `hd_textures`, Jeu /
+  Activé), next launch with the restart prompt. The restart helper runs
+  `<work>\mods\fc4e_mods.ps1 -Apply` between exit and relaunch.
+- `run_direct_dlaa.ps1` copies the script and pins to `<work>\mods`, runs
+  `-Apply` before the game starts and `-Restore` at the end and on
+  `-Uninstall`. The stock pair is kept in `<work>\mods\stock` the first time.
+- Merge (FAT2 v9): stock entries, then the mod's new or changed entries,
+  **except its configuration files** (payload starting with `<`: engine and
+  render config, sampler states; 5 entries in 1.1). The Enhanced rows keep
+  control of the render settings. 149 of the 154 changed entries are taken.
+- Logs: `mods_script apply ... xml_ignores=`, `mods_menu hd_textures= applied=`,
+  `menu_apply_hd_textures`, `menu_restart_helper mods exit=`.
+- `audit/test_fc4e_mods.ps1`: synthetic archives (an XML entry must be left
+  out), Windows PowerShell 5.1 and pwsh in CI.
+
+The final installer will offer the same choice: a field to pick the mod's
+zip, like the NVIDIA DLL folder.
+
 ## Pass 265 — anchor search in heavy firing frames
 
 3119b0f trial (Quality K, soft shadows then Ultra, firing, 16:36 local):

@@ -35,6 +35,7 @@ struct Settings {
     int density{0};  // Pass 264: vegetation density per zone type: 0 game, 1 x1.5, 2 x2 (areas loaded afterwards)
     int world{0};    // Pass 264: world loading rings (characters, landmarks, terrain): 0 game, 1 x1.5, 2 x2 (live)
     int blood{0};    // Pass 264: blood decals on surfaces: 0 game, 1 size x1.5 lasting x2, 2 size x2 lasting x3 (new decals)
+    int hdTextures{0}; // Pass 267: HD textures and tree models from the owner's Improved Graphics zip: 0 game, 1 on (next launch, fc4e_mods.ps1)
 };
 
 // %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini. False: no file or no valid key.
@@ -53,7 +54,7 @@ HRESULT install(const Settings& active) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 21;
+constexpr int kRows = 22;
 // Row 0..15 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
