@@ -51,10 +51,11 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1, 1};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1, 5, 5, 3, 1, 1};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
     int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
-        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world, &s.blood, &s.hdTextures, &s.route};
+        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world, &s.blood, &s.hdTextures,
+        &s.weaponFov, &s.adsSens, &s.adsZoom, &s.water, &s.route};
     *fields[row] = value;
     return s;
 }
@@ -75,6 +76,18 @@ float densityFactor(int density) noexcept { return density == 1 ? 1.5f : density
 float worldFactor(int world) noexcept { return world == 1 ? 1.5f : world == 2 ? 2.f : 1.f; }
 float bloodSize(int blood) noexcept { return blood == 1 ? 1.5f : blood == 2 ? 2.f : 1.f; }
 float bloodLife(int blood) noexcept { return blood == 1 ? 2.f : blood == 2 ? 3.f : 1.f; }
+float weaponFovDegrees(int weaponFov) noexcept { return weaponFov >= 1 && weaponFov <= 5 ? 60.f + 10.f * float(weaponFov) : 0.f; }
+float adsSensFactor(int adsSens) noexcept {
+    static const float f[6] = {1.f, 0.5f, 0.75f, 1.25f, 1.5f, 2.f};
+    return adsSens >= 0 && adsSens <= 5 ? f[adsSens] : 1.f;
+}
+float adsZoomFactor(int adsZoom) noexcept { return adsZoom == 1 ? 1.25f : adsZoom == 2 ? 1.5f : adsZoom == 3 ? 2.f : 1.f; }
+float zoomedFov(float gameDegrees, float zoom) noexcept {
+    if (!(zoom > 1.f) || !(gameDegrees > 0.f && gameDegrees < 179.f)) return gameDegrees;
+    const float rad = 3.14159265f / 180.f;
+    return 2.f * std::atan(std::tan(gameDegrees * 0.5f * rad) / zoom) / rad;
+}
+int waterScale(int water) noexcept { return water == 1 ? 2 : 1; }
 float sharpenAmount(int sharpen) noexcept { return sharpen == 1 ? 0.35f : sharpen == 2 ? 0.7f : 0.f; }
 float vibranceAmount(int vibrance) noexcept { return vibrance == 1 ? 0.15f : vibrance == 2 ? 0.3f : 0.f; }
 float groupFactor(Group g, int value, int field) noexcept {
@@ -198,7 +211,7 @@ int gLaunchMode = 0;          // DLSS mode this launch runs with
 int gLaunchAf = 0;            // anisotropic filtering this launch runs with
 int gLaunchMip0 = 0;          // AlwaysMip0Loading this launch started with
 int gLaunchHd = 0;            // HD textures (patch_hd) this launch started with
-int gLaunchRoute = 0;         // Pass 268: DLSS method this launch runs with
+int gLaunchRoute = 0;         // Pass 269: DLSS method this launch runs with
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
 
@@ -239,6 +252,10 @@ const wchar_t* const kPostLevels[] = {L"D\u00e9sactiv\u00e9e", L"L\u00e9g\u00e8r
 const wchar_t* const kDensity[] = {L"Jeu d'origine", L"Dense (x1,5)", L"Tr\u00e8s dense (x2)"};
 const wchar_t* const kWorld[] = {L"Jeu d'origine", L"\u00c9tendue (x1,5)", L"Tr\u00e8s \u00e9tendue (x2)"};
 const wchar_t* const kBlood[] = {L"Jeu d'origine", L"Plus grandes (x1,5)", L"Tr\u00e8s grandes (x2)"};
+const wchar_t* const kWeaponFov[] = {L"Jeu d'origine", L"70\u00b0", L"80\u00b0", L"90\u00b0", L"100\u00b0", L"110\u00b0"};
+const wchar_t* const kAdsSens[] = {L"Jeu d'origine", L"x0,5", L"x0,75", L"x1,25", L"x1,5", L"x2"};
+const wchar_t* const kAdsZoom[] = {L"Jeu d'origine", L"x1,25", L"x1,5", L"x2"};
+const wchar_t* const kWater[] = {L"Jeu d'origine", L"Haute (x2)"};
 const wchar_t* const kHd[] = {L"Jeu d'origine", L"Activ\u00e9"};
 const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
@@ -247,8 +264,8 @@ const wchar_t* const kPostTarget[] = {L"Image du jeu (apr\u00e8s DLSS)", L"Image
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
         L"Far Cry Enhanced. DLAA, DLSS Super Resolution ou D\u00e9sactiv\u00e9 (rendu d'origine, sans compteur ni Reflex). Pris en compte au prochain lancement du jeu.", kModes, 6, gShown.mode);
-    // Pass 268: second DLSS method, the engine's own lower resolution (idea from FarCry4-DLSS, MIT).
-    addSelector(kFirstIndex + 22, L"Enhanced : m\u00e9thode DLSS",
+    // Pass 269: second DLSS method, the engine's own lower resolution (idea from FarCry4-DLSS, MIT).
+    addSelector(kFirstIndex + 26, L"Enhanced : m\u00e9thode DLSS",
         L"Far Cry Enhanced. Enhanced : effets du jeu en pleine r\u00e9solution, qualit\u00e9 maximale. Moteur : le jeu dessine lui-m\u00eame en plus petit, effets compris ; plus rapide, interface nette. Sans effet en DLAA. Pris en compte au prochain lancement du jeu.", kRoute, 2, gShown.route);
     addSelector(kFirstIndex + 1, L"Enhanced : preset DLSS",
         L"Far Cry Enhanced. Mod\u00e8le DLSS. Appliqu\u00e9 tout de suite.", kPresets, 4, gShown.preset);
@@ -293,6 +310,15 @@ void addRows() noexcept {
     // Pass 267: files of the owner's own Improved Graphics download (Nexus Mods 115), never in this repository.
     addSelector(kFirstIndex + 21, L"Enhanced : textures et arbres HD",
         L"Far Cry Enhanced. Textures HD et mod\u00e8les d'arbres du mod Improved Graphics (Nexus Mods 115), pris dans votre propre zip du mod. Sans ses fichiers de r\u00e9glages. Pris en compte au prochain lancement du jeu.", kHd, 2, gShown.hdTextures);
+    // Pass 268: ideas from the FOV / scope / reflection packages of FC4 Golden Path (inspiration only, our values).
+    addSelector(kFirstIndex + 22, L"Enhanced : FOV de l'arme",
+        L"Far Cry Enhanced. Champ de vision de l'arme en main : plus grand, l'arme para\u00eet plus loin et plus petite. La vis\u00e9e garde ses r\u00e9glages. Appliqu\u00e9 tout de suite.", kWeaponFov, 6, gShown.weaponFov);
+    addSelector(kFirstIndex + 23, L"Enhanced : sensibilit\u00e9 en vis\u00e9e (souris)",
+        L"Far Cry Enhanced. Vitesse de la souris quand vous visez (clic droit), sans changer la sensibilit\u00e9 normale. Appliqu\u00e9 tout de suite.", kAdsSens, 6, gShown.adsSens);
+    addSelector(kFirstIndex + 24, L"Enhanced : zoom en vis\u00e9e",
+        L"Far Cry Enhanced. Grossissement en vis\u00e9e (organes de vis\u00e9e et lunettes), multipli\u00e9 par rapport au jeu. Appliqu\u00e9 tout de suite.", kAdsZoom, 4, gShown.adsZoom);
+    addSelector(kFirstIndex + 25, L"Enhanced : reflets de l'eau",
+        L"Far Cry Enhanced. Reflets de l'eau en r\u00e9solution double (qualit\u00e9 de l'eau Ultra). Pris en compte quand le jeu recr\u00e9e ses reflets : changez la qualit\u00e9 de l'eau ou relancez.", kWater, 2, gShown.water);
 }
 
 // A wrong address must end the menu, never the game.
@@ -411,14 +437,15 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
+    else if (row == 26) logLine("menu_apply_route route=%d launch=%d", next.route, gLaunchRoute);
+    else if (row >= 22) logLine("menu_apply_weapon weapon_fov=%d ads_sens=%d ads_zoom=%d water=%d", next.weaponFov, next.adsSens, next.adsZoom, next.water);
     else if (row == 21) logLine("menu_apply_hd_textures hd=%d launch=%d", next.hdTextures, gLaunchHd);
-    else if (row == 22) logLine("menu_apply_route route=%d launch=%d", next.route, gLaunchRoute);
     else if (row == 20) logLine("menu_apply_blood blood=%d", next.blood);
     else if (row >= 18) logLine("menu_apply_world density=%d world=%d", next.density, next.world);
     else if (row >= 12) logLine("menu_apply_post sharpen=%d vibrance=%d", next.sharpen, next.vibrance);
     else if (row >= 9) logLine("menu_apply_distances lod=%d vegetation=%d shadows=%d", next.lod, next.vegetation, next.shadows);
     if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
-                  (row == 21 && next.hdTextures != gLaunchHd) || (row == 22 && next.route != gLaunchRoute))) offerRestart();
+                  (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.route != gLaunchRoute))) offerRestart();
 }
 
 // Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
@@ -907,26 +934,167 @@ void applyBlood() noexcept {
         }
     }
 }
+// Pass 268: weapon properties (class CWeaponProperties, vtable 0x2804280,
+// constructor 0xdb0c30, 0x14d0 bytes; one per weapon archetype). Fields
+// registered at 0xdc4c50 / 0xdc6124 / 0xdc6194 (descriptor id >> 6):
+// IronSight fLookSensitivityFactorMouse 0x378, fIronsightFOVDegrees 0x3a8,
+// fIronsightNearFOVDegrees 0x3ac, fIronsightTransitionTime 0x3b4, Marksman /
+// CommonProperties fNearFovDegrees 0x454, fDriveAndShootNearFOVDegrees 0x45c.
+// No instance in the menu dump, so whether the offsets start at the object or
+// at its +0x20 block is checked on every object found (plausible values) and
+// logged. Ideas from FC4 Golden Path's viewmodel FOV and scope zoom packages
+// and the owner's request (sensitivity while aiming); values are ours.
+constexpr uint32_t kRvaWeaponVtable = 0x2804280;
+constexpr size_t kWeaponSize = 0x14d0, kWpnAdsMouse = 0x378, kWpnAdsFov = 0x3a8, kWpnAdsNear = 0x3ac, kWpnAdsTime = 0x3b4,
+    kWpnNear = 0x454, kWpnDnsNear = 0x45c;
+struct WeaponProps {
+    unsigned char* at; unsigned char* f;  // object, base of the descriptor offsets
+    float gameNear, gameDns, gameSens, gameAds;
+    float near_, dns, sens, ads;           // last written
+};
+constexpr unsigned kMaxWeapons = 512;
+WeaponProps gWeapons[kMaxWeapons]{};
+std::atomic<unsigned> gWeaponCount{0};
+unsigned gWeaponLogs = 0, gWeaponSkips = 0;
+bool weaponFieldsOk(const unsigned char* f) noexcept {
+    const float near_ = *reinterpret_cast<const float*>(f + kWpnNear), ads = *reinterpret_cast<const float*>(f + kWpnAdsFov),
+        adsNear = *reinterpret_cast<const float*>(f + kWpnAdsNear), sens = *reinterpret_cast<const float*>(f + kWpnAdsMouse),
+        t = *reinterpret_cast<const float*>(f + kWpnAdsTime);
+    return near_ > 20.f && near_ < 130.f && ads > 0.5f && ads < 130.f && adsNear > 0.5f && adsNear < 130.f && sens > 0.f && sens <= 10.f && t >= 0.f && t < 10.f;
+}
+void noteWeapon(uintptr_t* p) noexcept {
+    auto* at = reinterpret_cast<unsigned char*>(p);
+    const unsigned n = gWeaponCount.load();
+    for (unsigned i = 0; i < n; ++i) if (gWeapons[i].at == at) return;
+    if (n >= kMaxWeapons) return;
+    unsigned char* f = weaponFieldsOk(at) ? at : weaponFieldsOk(at + 0x20) ? at + 0x20 : nullptr;
+    if (!f) {
+        if (gWeaponSkips < 6) {
+            ++gWeaponSkips;
+            logLine("weapon_skipped at=%p near=%.2f/%.2f ads=%.2f/%.2f sens=%.3f/%.3f", static_cast<void*>(at), double(*field(at, kWpnNear)),
+                double(*field(at, 0x20 + kWpnNear)), double(*field(at, kWpnAdsFov)), double(*field(at, 0x20 + kWpnAdsFov)), double(*field(at, kWpnAdsMouse)),
+                double(*field(at, 0x20 + kWpnAdsMouse)));
+        }
+        return;
+    }
+    WeaponProps w{at, f, *field(f, kWpnNear), *field(f, kWpnDnsNear), *field(f, kWpnAdsMouse), *field(f, kWpnAdsFov), 0.f, 0.f, 0.f, 0.f};
+    w.near_ = w.gameNear; w.dns = w.gameDns; w.sens = w.gameSens; w.ads = w.gameAds;
+    gWeapons[n] = w;
+    gWeaponCount = n + 1;
+    if (n < 12 || n % 50 == 0)
+        logLine("weapon_props n=%u at=%p base=+0x%x near=%.1f dns_near=%.1f ads_fov=%.1f ads_near=%.1f ads_mouse=%.3f", n + 1, static_cast<void*>(at),
+            unsigned(f - at), double(w.gameNear), double(w.gameDns), double(w.gameAds), double(*field(f, kWpnAdsNear)), double(w.gameSens));
+}
+// The game's value, or the one it wrote since our last write (archetype reloaded).
+float follow(volatile float* v, float& game, float last, float lo, float hi) noexcept {
+    const float now = *v;
+    if (now != last && now > lo && now < hi) game = now;
+    return now;
+}
+void applyWeapons() noexcept {
+    const uintptr_t vt = uintptr_t(gBase + kRvaWeaponVtable);
+    const float fovDeg = weaponFovDegrees(gShown.weaponFov), sensF = adsSensFactor(gShown.adsSens), zoom = adsZoomFactor(gShown.adsZoom);
+    unsigned changedCount = 0;
+    for (unsigned i = 0, n = gWeaponCount.load(); i < n; ++i) {
+        WeaponProps& w = gWeapons[i];
+        if (!w.at) continue;
+        if (*reinterpret_cast<const uintptr_t*>(w.at) != vt) { w.at = nullptr; continue; }
+        bool changed = false;
+        auto* nearV = reinterpret_cast<volatile float*>(w.f + kWpnNear);
+        auto* dnsV = reinterpret_cast<volatile float*>(w.f + kWpnDnsNear);
+        auto* sensV = reinterpret_cast<volatile float*>(w.f + kWpnAdsMouse);
+        auto* adsV = reinterpret_cast<volatile float*>(w.f + kWpnAdsFov);
+        float now = follow(nearV, w.gameNear, w.near_, 20.f, 130.f);
+        float t = fovDeg > 0.f ? fovDeg : w.gameNear;
+        if (now != t) { *nearV = t; changed = true; }
+        w.near_ = t;
+        now = follow(dnsV, w.gameDns, w.dns, 20.f, 130.f);
+        t = fovDeg > 0.f && w.gameDns > 20.f && w.gameDns < 130.f ? fovDeg : w.gameDns;
+        if (now != t) { *dnsV = t; changed = true; }
+        w.dns = t;
+        now = follow(sensV, w.gameSens, w.sens, 0.f, 10.f);
+        t = w.gameSens * sensF;
+        if (now != t) { *sensV = t; changed = true; }
+        w.sens = t;
+        now = follow(adsV, w.gameAds, w.ads, 0.5f, 130.f);
+        t = zoomedFov(w.gameAds, zoom);
+        if (now != t) { *adsV = t; changed = true; }
+        w.ads = t;
+        if (changed) ++changedCount;
+    }
+    if (changedCount && gWeaponLogs < 16) {
+        ++gWeaponLogs;
+        logLine("weapon_apply changed=%u of=%u near=%.0f sens_x=%.2f zoom_x=%.2f", changedCount, gWeaponCount.load(), double(fovDeg), double(sensF), double(zoom));
+    }
+}
+// Pass 268: water sub-config of the render config (+0x6c0, vtable 0x26cff30,
+// fields at 0x12c9f5..: WaterReflectionQuality +0x28, NumWaterReflectionPlanes
+// +0x4c, ReflectionTextureSizeX/Y +0x34/+0x38; 1024 x 1024 in the dump).
+// Idea from Better Reflections (FC4 Golden Path, inspiration only).
+constexpr uint32_t kRvaWaterVtable = 0x26cff30;
+constexpr size_t kCfgWater = 0x6c0, kWaterSize[2] = {kCfgWater + 0x34, kCfgWater + 0x38};
+struct WaterConfig { unsigned char* at; int32_t game[2], last[2]; };
+WaterConfig gWaters[8]{};
+std::atomic<unsigned> gWaterCount{0};
+unsigned gWaterLogs = 0;
+void noteWater(unsigned char* at) noexcept {
+    const unsigned n = gWaterCount.load();
+    for (unsigned i = 0; i < n; ++i) if (gWaters[i].at == at) return;
+    if (n >= 8 || *reinterpret_cast<const uintptr_t*>(at + kCfgWater) != uintptr_t(gBase + kRvaWaterVtable)) return;
+    WaterConfig w{at, {}, {}};
+    for (int k = 0; k < 2; ++k) {
+        w.game[k] = w.last[k] = *reinterpret_cast<const int32_t*>(at + kWaterSize[k]);
+        if (w.game[k] < 16 || w.game[k] > 8192) { logLine("water_skipped at=%p size=%d", static_cast<void*>(at), w.game[k]); return; }
+    }
+    gWaters[n] = w;
+    gWaterCount = n + 1;
+    logLine("water_config at=%p reflection=%dx%d", static_cast<void*>(at), w.game[0], w.game[1]);
+}
+void applyWater() noexcept {
+    const uintptr_t vt = uintptr_t(gBase + kRvaWaterVtable);
+    const int scale = waterScale(gShown.water);
+    for (unsigned i = 0, n = gWaterCount.load(); i < n; ++i) {
+        WaterConfig& w = gWaters[i];
+        if (!w.at) continue;
+        if (*reinterpret_cast<const uintptr_t*>(w.at + kCfgWater) != vt) { w.at = nullptr; continue; }
+        bool changed = false;
+        for (int k = 0; k < 2; ++k) {
+            auto* v = reinterpret_cast<volatile int32_t*>(w.at + kWaterSize[k]);
+            const int32_t now = *v;
+            if (now != w.last[k] && now >= 16 && now <= 8192) w.game[k] = now;
+            const int32_t t = w.game[k] * scale;
+            if (now != t) { *v = t; changed = true; }
+            w.last[k] = t;
+        }
+        if (changed && gWaterLogs < 8) { ++gWaterLogs; logLine("water_apply at=%p reflection=%dx%d", static_cast<void*>(w.at), w.last[0], w.last[1]); }
+    }
+}
 void guardedApplyStream() noexcept {
 #ifdef _MSC_VER
     __try { applyStream(); } __except (EXCEPTION_EXECUTE_HANDLER) { gConfigCount = 0; logLine("stream_failed exception"); }
     __try { applyEngine(); } __except (EXCEPTION_EXECUTE_HANDLER) { gEngineCount = 0; logLine("engine_failed exception"); }
     __try { applyBlood(); } __except (EXCEPTION_EXECUTE_HANDLER) { gBloodCount = 0; logLine("blood_failed exception"); }
+    __try { applyWeapons(); } __except (EXCEPTION_EXECUTE_HANDLER) { gWeaponCount = 0; logLine("weapon_failed exception"); }
+    __try { applyWater(); } __except (EXCEPTION_EXECUTE_HANDLER) { gWaterCount = 0; logLine("water_failed exception"); }
 #else
     applyStream();
     applyEngine();
     applyBlood();
+    applyWeapons();
+    applyWater();
 #endif
 }
 
 unsigned scanRegion(uintptr_t* p, size_t n, uintptr_t vtable, uintptr_t vtable2, uintptr_t mine) noexcept {
     const uintptr_t cfgVtable = gStreamOk ? uintptr_t(gBase + kRvaConfigVtable) : 0, texRes = uintptr_t(gBase + kRvaTexResVtable);
     const uintptr_t engVtable = gStreamOk ? uintptr_t(gBase + kRvaEngineVtable) : 0, worldVt = uintptr_t(gBase + kRvaWorldVtable),
-        zoneVt = uintptr_t(gBase + kRvaZoneVtable), decalVt = gStreamOk ? uintptr_t(gBase + kRvaDecalVtable) : 0;
+        zoneVt = uintptr_t(gBase + kRvaZoneVtable), decalVt = gStreamOk ? uintptr_t(gBase + kRvaDecalVtable) : 0,
+        weaponVt = gStreamOk ? uintptr_t(gBase + kRvaWeaponVtable) : 0;
     unsigned hits = 0;
     for (size_t i = 0; i < n; ++i) {
         const uintptr_t v = p[i];
-        if (v == cfgVtable && i + kCfgEnd / 8 < n && p[i + kCfgTexRes / 8] == texRes) { noteConfig(p + i); continue; }
+        if (v == cfgVtable && i + kCfgEnd / 8 < n && p[i + kCfgTexRes / 8] == texRes) { noteConfig(p + i); noteWater(reinterpret_cast<unsigned char*>(p + i)); continue; }
+        if (v == weaponVt && i + kWeaponSize / 8 < n) { noteWeapon(p + i); continue; }
         if (v == engVtable && i + kEngEnd / 8 < n && p[i + kEngWorld / 8] == worldVt && p[i + kEngZone / 8] == zoneVt) { noteEngine(p + i); continue; }
         if (v == decalVt && i + kDecalEnd / 8 < n && *reinterpret_cast<const uint32_t*>(p + i + kDecalKey / 8) == kBloodKey) { noteBlood(p + i); continue; }
         if (v != vtable || i + 0x128 / 8 >= n || p[i + 0x128 / 8] != vtable2) continue;
@@ -1038,6 +1206,10 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "density")) { s.density = clampInt(v, 0, 2, s.density); any = true; }
             else if (!std::strcmp(line, "world")) { s.world = clampInt(v, 0, 2, s.world); any = true; }
             else if (!std::strcmp(line, "blood")) { s.blood = clampInt(v, 0, 2, s.blood); any = true; }
+            else if (!std::strcmp(line, "weapon_fov")) { s.weaponFov = clampInt(v, 0, 5, s.weaponFov); any = true; }
+            else if (!std::strcmp(line, "ads_sens")) { s.adsSens = clampInt(v, 0, 5, s.adsSens); any = true; }
+            else if (!std::strcmp(line, "ads_zoom")) { s.adsZoom = clampInt(v, 0, 3, s.adsZoom); any = true; }
+            else if (!std::strcmp(line, "water")) { s.water = clampInt(v, 0, 1, s.water); any = true; }
             else if (!std::strcmp(line, "dlss_route")) { s.route = clampInt(v, 0, 1, s.route); any = true; }
             else if (!std::strcmp(line, "hd_textures")) { s.hdTextures = clampInt(v, 0, 1, s.hdTextures); any = true; }
         }
@@ -1056,10 +1228,11 @@ bool save(const Settings& s) noexcept {
         "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3; sharp 0 jeu 1 -1 2 -2\r\n"
         "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte; fov 0 jeu 1 90 2 100 3 110 4 120 degres; a2c 0 jeu 1 niveau 2; dof 0 jeu 1 sans flou; post_final 0 image du jeu 1 image finale; density / world 0 jeu 1 x1.5 2 x2; blood 0 jeu 1 x1.5 2 x2\r\n"
         "; hd_textures 0 jeu 1 textures et arbres HD de votre zip Improved Graphics (fc4e_mods.ps1 avant le lancement)\r\n"
-        "; dlss_route 0 methode du mod 1 basse resolution du moteur (SubResolution, essai)\r\n"
+        "; dlss_route 0 methode Enhanced 1 methode Moteur (basse resolution du moteur)\r\n"
+        "; weapon_fov 0 jeu 1..5 70/80/90/100/110 degres; ads_sens 0 jeu 1..5 x0.5/x0.75/x1.25/x1.5/x2; ads_zoom 0 jeu 1..3 x1.25/x1.5/x2; water 0 jeu 1 reflets x2\r\n"
         "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
-        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\ndlss_route=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures, s.route);
+        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\nweapon_fov=%d\r\nads_sens=%d\r\nads_zoom=%d\r\nwater=%d\r\ndlss_route=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures, s.weaponFov, s.adsSens, s.adsZoom, s.water, s.route);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -1160,9 +1333,9 @@ HRESULT install(const Settings& active) noexcept {
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d hd_textures=%d", active.mode,
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d hd_textures=%d weapon_fov=%d ads_sens=%d ads_zoom=%d water=%d", active.mode,
         active.preset, active.reflex, active.counter, active.af, active.stream, active.mip0, active.detail, active.sharp, active.lod, active.vegetation,
-        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world, active.blood, active.hdTextures);
+        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world, active.blood, active.hdTextures, active.weaponFov, active.adsSens, active.adsZoom, active.water);
     logMods(active);
     return S_OK;
 }

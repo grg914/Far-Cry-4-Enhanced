@@ -86,7 +86,16 @@ Nothing of the mod is stored in this repository or in any build output:
 mod's configuration files (XML) are never installed. Credit: the authors of
 Improved Graphics.
 
-## FarCry4-DLSS 0.2.1 — MIT (Pass 268, 2026-12-13)
+## FC4 Golden Path 1.48 — inspiration for Pass 268 (2026-12-13)
+
+Rows weapon FOV, aiming zoom and water reflections take only the idea of the
+Golden Path packages Selectable Viewmodel FOV (Schrotflinte12, LowPolyOWG),
+More Scope Zoom (LowPolyOWG) and Better Reflections (kronos): which engine
+values to change. Fields were found in FC64.dll by us; values are ours; no
+file of the pack is used.
+
+
+## FarCry4-DLSS 0.2.1 — MIT (Pass 269, 2026-12-13)
 
 Source: github.com/s1910238061/FarCry4-DLSS (Nexus Mods 192), MIT License,
 Copyright (c) 2026 the FarCry4-DLSS author. Used, at the owner's request,
@@ -95,6 +104,6 @@ console-only SubResolution (video settings +0x20/+0x24 window size,
 +0x60 enabled, +0x64/+0x68 size), the code pattern that finds them, and the
 frame structure (small LDR picture, then the display-size picture the game
 enlarges it into, HUD afterwards). Our code is written again inside
-`direct-dlaa/direct_dlaa_runtime.cpp` (Pass 268); no file of that project is
+`direct-dlaa/direct_dlaa_runtime.cpp` (Pass 269); no file of that project is
 copied. Its fur motion vector fix (`src/fur_motion.cpp`) is a candidate for a
 later pass.

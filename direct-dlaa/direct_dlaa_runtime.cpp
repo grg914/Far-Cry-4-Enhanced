@@ -408,7 +408,8 @@ struct Render {
     // is off for the session (sigAmbiguous). Adopted anchors are also kept
     // in anchors-learned.txt (work folder) for the next launches.
     ComPtr<ID3D11Resource> anchorRts[4]; UINT anchorRtCount{}, anchorRtNext{};
-    bool frameReaderSig{}, sigAmbiguous{}, adoptedBySig{}, adoptedStructural{};
+    bool frameReaderSig{}, sigAmbiguous{}, adoptedBySig{}, adoptedKeep{};
+    ID3D11PixelShader* targetMatches[16]{}; UINT targetMatchCount{}; // Pass 270: diagnosis only
     bool jitteredThisFrame{}; // a shifted viewport was submitted during this frame
     ComPtr<ID3D11ShaderResourceView> depthSrv;
     // identity of the main scene depth and extent
@@ -489,7 +490,7 @@ struct Render {
     ComPtr<ID3D11ComputeShader> postCs; ComPtr<ID3D11Buffer> postCb; bool postFailed{}; unsigned postLogs{};
     UINT sizedW{}, sizedH{};
     UINT prepareFailures{};
-    // Pass 268: engine SubResolution route (gCfg.subres). Per frame: motion and
+    // Pass 269: engine SubResolution route (gCfg.subres). Per frame: motion and
     // depth prepared at the motion pass, the game's last small LDR target, the
     // display-size target it enlarges it into, and whether DLSS replaced it.
     bool subresPrepared{}, subresEnlarged{}, subresRan{}, subresSmallSrgb{}, subresLargeSrgb{};
@@ -1921,7 +1922,7 @@ void endFullPhase(ID3D11DeviceContext* c) noexcept {
         if (!t.depth) scaledCopy(c, t.game.Get(), 0, 0, 0, t.tex.Get(), 0, nullptr, false);
     }
 }
-void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) noexcept; // Pass 268
+void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) noexcept; // Pass 269
 void subresDraw() noexcept;
 void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) {
     CpuHook cpu(cpuBind);
@@ -2370,7 +2371,7 @@ void forgetScene() noexcept {
     gR->lastScene.Reset(); gR->preReaderCount = gR->adoptedCount = gR->missCandidateCount = 0;
     for (auto& rt : gR->anchorRts) rt.Reset();
     gR->anchorRtCount = gR->anchorRtNext = 0;
-    gR->subresSmall.Reset(); gR->subresLarge.Reset(); gR->subresResult.Reset(); gR->subresResultUav.Reset(); // Pass 268
+    gR->subresSmall.Reset(); gR->subresLarge.Reset(); gR->subresResult.Reset(); gR->subresResultUav.Reset(); // Pass 269
     gR->subresSmallViewTex.Reset(); gR->subresSmallView.Reset(); gR->subresLargeViewTex.Reset(); gR->subresLargeView.Reset();
     gR->depthSrv.Reset(); gR->mainDepth.Reset(); gR->mainBound = false;
     gR->width = gR->height = 0;
@@ -2381,7 +2382,7 @@ void forgetScene() noexcept {
     refreshViewports(); // never leave the rest of the frame shifted
 }
 
-void subresPrepare() noexcept; // Pass 268
+void subresPrepare() noexcept; // Pass 269
 // Engine motion pass: capture depth SRV + reprojection constants (GPU copy).
 void captureMotion() noexcept {
     auto* c = gR->ctx.Get();
@@ -2458,7 +2459,7 @@ void onAnchor() noexcept {
         sd.MipLevels != 1 || sd.ArraySize != 1 || sd.SampleDesc.Count != 1 || sd.Usage != D3D11_USAGE_DEFAULT ||
         res.Get() == gR->mainDepth.Get()) return;
     gR->lastScene = res;
-    if (gCfg.subres) return; // Pass 268: DLSS runs on the game's final small picture (subresRun)
+    if (gCfg.subres) return; // Pass 269: DLSS runs on the game's final small picture (subresRun)
     if (FAILED(ensureProgram()) || FAILED(ensureSized()) || !gR->colorCopy) return;
     Inside inside;
     SegScope seg(segDlss); // motion/depth preparation, DLSS, publication
@@ -2500,7 +2501,7 @@ void onAnchor() noexcept {
     gR->published = true; ++gR->st.copies;
 }
 
-// ---------------------------------------------------------------- Pass 268: engine SubResolution route
+// ---------------------------------------------------------------- Pass 269: engine SubResolution route
 // Idea, structure offsets and code pattern from FarCry4-DLSS by s1910238061
 // (MIT, github.com/s1910238061/FarCry4-DLSS, src/low_resolution.cpp and
 // src/scene_finder.cpp); written again here. FC64 keeps a console-only
@@ -2709,17 +2710,17 @@ void subresPrepare() noexcept {
 void subresRun(const char* why) noexcept {
     Inside inside;
     gR->subresRan = true;
-    ComPtr<ID3D11Texture2D> small = gR->subresSmall, large = gR->subresLarge;
+    ComPtr<ID3D11Texture2D> smallTex = gR->subresSmall, largeTex = gR->subresLarge;
     const UINT draws = gR->subresLargeDraws;
     gR->subresLarge.Reset();
     if (!gR->subresPrepared) return; // learning / fallback: the game's own enlarged picture stays
-    if (!small || !large || !ensureSubres()) return;
-    D3D11_TEXTURE2D_DESC sd{}, ld{}; realDesc(small.Get(), &sd); realDesc(large.Get(), &ld);
+    if (!smallTex || !largeTex || !ensureSubres()) return;
+    D3D11_TEXTURE2D_DESC sd{}, ld{}; realDesc(smallTex.Get(), &sd); realDesc(largeTex.Get(), &ld);
     if (sd.Width != gR->width || sd.Height != gR->height || ld.Width != outputWidth() || ld.Height != outputHeight()) { subresSkip("sizes"); return; }
     const DXGI_FORMAT sf = unormOf(sd.Format), lf = unormOf(ld.Format);
     if (sf == DXGI_FORMAT_UNKNOWN || lf == DXGI_FORMAT_UNKNOWN || !ensureSubresResult(lf, ld.Width, ld.Height)) { subresSkip("formats"); return; }
-    ID3D11ShaderResourceView* smallView = subresView(small.Get(), sf, gR->subresSmallViewTex, gR->subresSmallView);
-    ID3D11ShaderResourceView* largeView = (ld.BindFlags & D3D11_BIND_SHADER_RESOURCE) ? subresView(large.Get(), lf, gR->subresLargeViewTex, gR->subresLargeView) : nullptr;
+    ID3D11ShaderResourceView* smallView = subresView(smallTex.Get(), sf, gR->subresSmallViewTex, gR->subresSmallView);
+    ID3D11ShaderResourceView* largeView = (ld.BindFlags & D3D11_BIND_SHADER_RESOURCE) ? subresView(largeTex.Get(), lf, gR->subresLargeViewTex, gR->subresLargeView) : nullptr;
     if (!smallView) { subresSkip("small_view"); return; }
     auto* c = gR->ctx.Get();
     SegScope seg(segDlss);
@@ -2766,7 +2767,7 @@ void subresRun(const char* why) noexcept {
         c->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
         c->Dispatch((ld.Width + 7) / 8, (ld.Height + 7) / 8, 1);
     }
-    c->CopyResource(large.Get(), gR->subresResult.Get());
+    c->CopyResource(largeTex.Get(), gR->subresResult.Get());
     gR->published = true; ++gR->st.copies; ++gR->subresRuns;
     if (gR->subresRunLogs < 8) {
         ++gR->subresRunLogs;
@@ -3098,6 +3099,22 @@ bool sceneShaped(ID3D11Resource* res) noexcept {
         d.Width == gR->width && d.Height == gR->height && d.MipLevels == 1 && d.ArraySize == 1 &&
         d.SampleDesc.Count == 1 && d.Usage == D3D11_USAGE_DEFAULT;
 }
+// Pass 270 (e14d18b0 trial, 17:13 local): with Pass 267 the first shot no
+// longer pixelated, but after switching the game's shadows (soft <-> Ultra)
+// leaves and distant landscape shimmered in both: cdc0d2c3 and df5f15eb were
+// adopted at their first draw because they draw into the listed anchor's
+// target, where the earlier trials adopted 6aa862e8 (after one miss). They are
+// earlier passes of the same chain: DLSS ran before the real anchor and the
+// passes in between worked on the jittered, already upscaled image. The
+// immediate route by target is off; its matches are only logged
+// (anchor_target_match) to compare with what is adopted after a miss.
+constexpr bool kAnchorTargetNow = false;
+uint32_t psIdOf(ID3D11PixelShader* ps) noexcept;
+void noteTargetMatch(ID3D11PixelShader* ps) noexcept {
+    if (gR->targetMatchCount >= 16 || inList(gR->targetMatches, gR->targetMatchCount, ps)) return;
+    gR->targetMatches[gR->targetMatchCount++] = ps;
+    char line[64]; std::snprintf(line, sizeof(line), "anchor_target_match ps=%08x\r\n", psIdOf(ps)); logRaw(line);
+}
 uint32_t psIdOf(ID3D11PixelShader* ps) noexcept {
     std::lock_guard<std::mutex> lock(gPsIdMutex);
     auto it = gPsId.find(ps);
@@ -3137,7 +3154,7 @@ void loadLearned() noexcept {
     if (gLearned.loaded) return;
     gLearned.loaded = true;
     if (!fc4menu::workFolderPath(gLearned.path, 280)) { gLearned.path[0] = 0; return; }
-    wcscat_s(gLearned.path, L"\\anchors-learned.txt");
+    wcscat_s(gLearned.path, L"\\anchors-learned-v2.txt"); // Pass 270: v1 may hold anchors adopted by target (shimmer)
     FILE* f = nullptr;
     if (!_wfopen_s(&f, gLearned.path, L"r") && f) {
         unsigned id = 0;
@@ -3189,15 +3206,18 @@ bool adoptAnchor(ID3D11PixelShader* ps) noexcept {
         loadLearned();
         const bool sig = gR->fsDraw && readsLast && drawsIntoAnchorTarget();
         if (isLearned(psIdOf(ps))) why = "learned";
-        else if (sig && !gR->sigAmbiguous) { why = "anchor_target"; gR->adoptedBySig = true; }
+        else if (sig && kAnchorTargetNow && !gR->sigAmbiguous) { why = "anchor_target"; gR->adoptedBySig = true; }
         else {
-            if (sig) gR->frameReaderSig = true;
+            if (sig && kAnchorTargetNow) gR->frameReaderSig = true;
+            else if (sig) noteTargetMatch(ps);
             if (gR->frameReaderCount < 8 && !inList(gR->frameReaders, gR->frameReaderCount, ps)) gR->frameReaders[gR->frameReaderCount++] = ps;
             return false;
         }
     }
     gR->adoptedThisFrame = ps;
-    gR->adoptedStructural = structural; // never kept across launches (1f572a8b was adopted in the main menu)
+    // Pass 270: kept across launches only when found the safe way (after a miss, or as a
+    // reader of an anchorless frame), never structural (1f572a8b, main menu) or by target.
+    gR->adoptedKeep = !std::strcmp(why, "after_miss") || !std::strcmp(why, "candidate");
     if (!known && gR->adoptLogs < 32) { // Pass 265: new adoptions only (known ones fill the log every frame)
         ++gR->adoptLogs;
         char line[128]; std::snprintf(line, sizeof(line), "anchor_adopted ps=%08x known=0 why=%s fs=%d\r\n", psIdOf(ps), why, int(gR->fsDraw)); logRaw(line);
@@ -3241,7 +3261,9 @@ void roleDraw() noexcept {
         gR->anchorByHash = true; onAnchor();
     }
     if (!motion) gR->hashDrawnThisFrame = true;
-    if (gR->currentRole == roleAnchor && gR->adoptedThisFrame) gR->listedAfterAdopt = true; // Pass 264
+    // Pass 264: the listed anchor after an adopted one. Pass 270: the listed compose
+    // too (it follows the anchor of the normal chain; firing frames draw neither).
+    if ((gR->currentRole == roleAnchor || gR->currentRole == roleCompose) && gR->adoptedThisFrame) gR->listedAfterAdopt = true;
     if (!motion && !gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
 }
 // ---- DLSS Quality, before the anchor: small twins (Pass 217).
@@ -3771,9 +3793,9 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         }
     }
     gR->lastPresent = now;
-    if (gCfg.subres && gR->subresLarge && !gR->subresRan) subresRun("present"); // Pass 268
+    if (gCfg.subres && gR->subresLarge && !gR->subresRan) subresRun("present"); // Pass 269
     FrameReport report{};
-    // Pass 268: with the engine's SubResolution the frame's structure is the enlarge, not the anchor shader.
+    // Pass 269: with the engine's SubResolution the frame's structure is the enlarge, not the anchor shader.
     report.motionSeen = gR->motionSeen; report.anchorSeen = gCfg.subres ? gR->subresEnlarged : gR->anchorSeen;
     report.published = gR->published; report.backendFailed = gR->backendFailed;
     gR->st.deviceRemoved = gR->device->GetDeviceRemovedReason();
@@ -3818,7 +3840,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     }
     else if (report.published && gR->adoptedThisFrame && gR->adoptedCount < 16 && !inList(gR->adopted, gR->adoptedCount, gR->adoptedThisFrame)) {
         gR->adopted[gR->adoptedCount++] = gR->adoptedThisFrame;
-        if (!gR->adoptedStructural) learnAnchor(gR->adoptedThisFrame); // Pass 267: kept for the next launches
+        if (gR->adoptedKeep) learnAnchor(gR->adoptedThisFrame); // Pass 267: kept for the next launches
     }
     if (report.motionSeen && !report.anchorSeen) // Pass 264: candidates of a frame without anchor
         for (UINT i = 0; i < gR->frameReaderCount && gR->missCandidateCount < 16; ++i)
@@ -3841,7 +3863,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     }
     gR->hashDrawnThisFrame = false;
     gR->frameReaderCount = 0; gR->adoptedThisFrame = nullptr; gR->anchorByHash = false; gR->adoptChecks = 0;
-    gR->fsAfterMotion = gR->readsScene = gR->readsShaped = 0; gR->frameReaderSig = gR->adoptedBySig = gR->adoptedStructural = false;
+    gR->fsAfterMotion = gR->readsScene = gR->readsShaped = 0; gR->frameReaderSig = gR->adoptedBySig = gR->adoptedKeep = false;
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();
     gR->fillsCompute = gR->fillsPost = gR->fillsSmall = 0; gR->stencilCopies = gR->stencilSkipped = 0;
@@ -3855,7 +3877,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = gR->sceneStarted = false;
     gR->publishedScene = nullptr;
     gR->depthSrv.Reset();
-    gR->subresPrepared = gR->subresEnlarged = gR->subresRan = false; gR->subresLargeDraws = 0; // Pass 268
+    gR->subresPrepared = gR->subresEnlarged = gR->subresRan = false; gR->subresLargeDraws = 0; // Pass 269
     gR->subresSmall.Reset(); gR->subresLarge.Reset();
     if (gCfg.subres) subresApply();
     if (gR->decision.wantBackend && gBackend && gR->width && gR->height) {
@@ -3903,7 +3925,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
             double(gVtBias.load()), gVtShaders.load(), gVtVsShaders.load(), gVtBuffers.load(), (unsigned long long)gVtDrawsImmediate.load(),
             (unsigned long long)gVtDrawsDeferred.load(), gVtContexts.load(), (unsigned long long)gVtPatches.load(), gVtFull.load() ? 1 : 0);
         logRaw(line);
-        if (gCfg.subres) { // Pass 268
+        if (gCfg.subres) { // Pass 269
             std::snprintf(line, sizeof(line), "subres_summary runs=%llu enlarged=%llu prepared=%llu scene=%ux%u display=%ux%u failed=%d\r\n",
                 (unsigned long long)gR->subresRuns, (unsigned long long)gR->subresEnlargedFrames, (unsigned long long)gR->subresPreparedFrames,
                 gR->width, gR->height, gDisplayW.load(), gDisplayH.load(), gR->subresFailed ? 1 : 0);
