@@ -869,8 +869,8 @@
     "code_checkpoint": "c68ec349c60196ef9dda053bd13fbd24b6513430",
     "mip_bias_toggle": "Integrated on this branch: -SansMipBias sets FC4_DIRECT_DLSS_MIPBIAS=0 only when present; unset otherwise. Sidecar SHA-256 ownership prevents overwriting or deleting pre-existing/modified files.",
     "neural_rendering": {
-      "checkpoint": "E33-NR validation of unchanged direct shared input producer",
-      "status": "e32_warp_validated_e33_ci_requested_sdk_blocked",
+      "checkpoint": "E34-NR community driver core reference audit",
+      "status": "e33_warp_passed_community_core_candidate_not_implemented",
       "available": false,
       "default_enabled": false,
       "baseline_commit": "d1be8aa3780e0730edd39450f9d8a65cc7dfc890",
@@ -880,7 +880,7 @@
       "runtime_modified": false,
       "main_modified": false,
       "game_verified": false,
-      "next": "Inspect E33 exact source CI including explicit producer pass/skip/failure before further changes; then GPU timestamps and documented format contract. Authorized NR SDK and coexistence remain blocked; no game trial.",
+      "next": "Qualify standalone core capability/discovery with existing NGX interfaces and own identity, no caller bypass or unlicensed copy; separate native/interop processes; consider pre-SR after contract qualification. No owner test.",
       "policy": "neural-rendering/nr_policy.hpp",
       "test": "neural-rendering/nr_policy_test.cpp",
       "prior_policy_commit": "69f9d0a4fcd49f8416d75d592db368e77df731d1",
@@ -997,7 +997,7 @@
           "actual_nr": false
         },
         "direct_producer": {
-          "status": "E33 unchanged source; CI requested via documentation child",
+          "status": "validated WARP E33, not RTX or game",
           "same_shader_pair": true,
           "copies_private": 2,
           "copies_direct": 1,
@@ -1012,6 +1012,14 @@
           "native_ctest": "65/65",
           "interop_test": "passed (not skipped)",
           "windows_job": 151021323143
+        },
+        "e33_ci": {
+          "commit": "1c584b704fdcd829cd224b88876f089475cb3d54",
+          "run": 49095950344,
+          "jobs": "5/5",
+          "native_ctest": "66/66",
+          "producer": "passed (not skipped)",
+          "windows_job": 151022839165
         }
       },
       "native_controlled_test": {
@@ -1023,6 +1031,16 @@
           "run": 49095445614,
           "result": "passed"
         }
+      },
+      "community_core": {
+        "status": "source evidence; no FC4 implementation",
+        "repo": "wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass",
+        "commit": "a8a7a950c9fc1fe553a28bc607149a1178fe1a95",
+        "license": "GPL-3.0",
+        "reported_feature_id": 18,
+        "native_d3d11_proven": false,
+        "official_integration": false,
+        "plan": "docs/dlssnr-community-core-reference.md"
       }
     }
   },
