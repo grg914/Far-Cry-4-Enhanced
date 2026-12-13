@@ -748,6 +748,18 @@ sharpening / vibrance rows also work there, always on the final image. Log:
 WARP test `warp_final_post_test`; runtime test 6e checks the DLSS output is
 left alone when the final image is chosen.
 
+## Pass 263 — FOV row without the GPU camera reading (2026-12-13)
+
+Trial 12:29 local (a25264f, Quality K): every `_CameraDirection_FOVDeg`
+read held 90 whatever FOVScaleFactor was (a buffer of another camera), so
+the learned ratio grew and the factor drifted from 1.89 to 1.75 in a few
+minutes. The reading is switched off (`kReadCameraFov`, its 64 shaders also
+filled the buffer table needed by DOF/terrain patches) and the row uses the
+fixed reference only: 1.0 = 75° across at 16:9, converted with the display's
+width / height (120° at 16:9 = factor 1.89). `fov_apply target_h= aspect=
+scale=`. Same trial: DOF shaders found (5) but never drawn while playing
+(`dof_off patches=0`).
+
 ## Owner FOV choices
 
 2026-12-04 — Owner requests FOV choices up to 120 degrees. Policy for future native Enhanced: independent world 50..120, weapon/vehicle/mount 75..120, step 5, Original/preserve for each, ADS separate. Lower bounds and step follow existing controlled adapter/archive conventions; no engine angle-axis or limit inferred. Updated existing EnhancedFovNative.lua world maximum from 150 to 120 and validate step 5 for both world/weapon requests; release semantics unchanged (only owned override), all endpoints and step choices regression-tested in fixture code; CI pending. Existing archive vehicle/mount/viewmodel choices already 75..120 by five. Existing FOVScaleFactor percent profile schema 100..175 preserved and not interpreted as degrees. No new settings key, actual native menu binding, script host, vehicle setter or activation. Prior pinned FC4Hook source confirms candidate CAPI names and script-thread host, but not actual runtime binding or license for copying upstream implementation. No repeat of closed FOV/TXAA campaigns; retain original archives. Need actual verified script entry/receiver before calling setters in game.

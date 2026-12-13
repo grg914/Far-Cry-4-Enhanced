@@ -129,6 +129,10 @@ std::atomic<uint64_t> gDofPatches{0};
 // cbuffer CViewportShaderParameterProvider), read when the game writes it; a few
 // shaders are enough to learn the shared buffer. Never changed here.
 constexpr uint64_t kVtKindFov = 1ull << 60;
+// Pass 263: off. In the 12:29 trial every buffer read held 90 whatever the
+// FOV factor (not the player camera), and the 64 shaders filled the buffer
+// table that the DOF and terrain patches need.
+constexpr bool kReadCameraFov = false;
 std::atomic<unsigned> gFovShaders{0};
 std::atomic<float> gCameraFovDeg{0.f};
 std::atomic<bool> gFovTracking{false}; // reads only while the menu's FOV row asks
@@ -817,7 +821,7 @@ void noteVtShader(const void* sh, const void* code, size_t size, bool vertex) no
         }
         return;
     }
-    if (!has && gFovShaders.load(std::memory_order_relaxed) < 64) {
+    if (kReadCameraFov && !has && gFovShaders.load(std::memory_order_relaxed) < 64) {
         fc4direct::CbVariable f{};
         if (fc4direct::findCbVariable(code, size, "_CameraDirection_FOVDeg", &f) && f.size == 16 && f.offset % 16 == 0 && f.offset + 16 <= f.cbSize) {
             vtStore(sh, (1ull << 63) | kVtKindFov | (16ull << 56) | (uint64_t(f.cbSize & 0xffffff) << 32) | (uint64_t(f.slot) << 16) | f.offset);

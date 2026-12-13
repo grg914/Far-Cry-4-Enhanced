@@ -375,7 +375,7 @@ void applyOurs(int row, uint32_t value) noexcept {
         next.af, next.stream, next.mip0, saved ? 1 : 0);
     if (row == 7) logLine("menu_apply_detail detail=%d", next.detail);
     if (row == 8) logLine("menu_apply_sharp sharp=%d bias=%.0f", next.sharp, double(sharpBias(next.sharp)));
-    if (row == 14) { logLine("menu_apply_fov fov=%d", next.fov); if (!next.fov) fc4direct::stopFovTracking(); }
+    if (row == 14) { logLine("menu_apply_fov fov=%d", next.fov); fc4direct::stopFovTracking(); }
     else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
@@ -600,54 +600,24 @@ bool tweakVtables(const unsigned char* at) noexcept {
     return *reinterpret_cast<const uintptr_t*>(at + kCfgGeometry) == geometry && *reinterpret_cast<const uintptr_t*>(at + kCfgShadow[0]) == shadow &&
         *reinterpret_cast<const uintptr_t*>(at + kCfgShadow[1]) == shadow;
 }
-// Pass 262: FOVScaleFactor giving the row's horizontal angle. The game's
-// camera angle (as sent to the GPU) over the factor in use is learned while
-// playing; the most frequent value among those close to the widest one is kept,
-// so aiming down sights (narrower) and short wider moments (vehicles, frames
-// right after a change) do not move it. Below 62 degrees per unit it is a vertical angle (the game's
-// 1.0 is about 75 degrees across at 16:9), else a horizontal one. Before any
-// reading (or in mode "Désactivé") that 16:9 reference is assumed.
+// Pass 262/263: FOVScaleFactor giving the row's horizontal angle. The game's
+// 1.0 is taken as 75 degrees across at 16:9 (a vertical angle of 46.83 per
+// unit), converted with the display's width / height. Pass 263: the angle the
+// runtime read from the GPU (_CameraDirection_FOVDeg) stayed at 90 whatever
+// the factor (another camera's buffer, trial 12:29 local), and learning from it
+// drifted the factor every few seconds: it is no longer used.
 float gFovWritten = 0.f;
-unsigned gFovSamples = 0, gFovLogs = 0;
-struct FovBin { float perUnit; unsigned count; };
-FovBin gFovBins[32]{};
-float fovPerUnit() noexcept {
-    float widest = 0.f;
-    for (const FovBin& b : gFovBins) if (b.count && b.perUnit > widest) widest = b.perUnit;
-    float best = 0.f;
-    unsigned most = 0;
-    for (const FovBin& b : gFovBins)
-        if (b.count > most && b.perUnit >= widest * 0.85f) { most = b.count; best = b.perUnit; }
-    return best;
-}
-void noteFovPerUnit(float perUnit) noexcept {
-    const float key = std::round(perUnit * 4.f) / 4.f;
-    FovBin* low = &gFovBins[0];
-    for (FovBin& b : gFovBins) {
-        if (b.count && b.perUnit == key) { ++b.count; return; }
-        if (b.count < low->count) low = &b;
-    }
-    *low = {key, 1};
-}
+unsigned gFovLogs = 0;
 float fovScaleFor(float gameScale) noexcept {
     const float targetH = horizontalFovDegrees(gShown.fov);
     if (targetH <= 0.f) return gameScale;
-    const float measured = fc4direct::cameraFovDegrees();
-    if (measured > 5.f && gFovWritten > 0.1f) {
-        const float perUnit = measured / gFovWritten;
-        if (perUnit > 5.f && perUnit < 200.f) { noteFovPerUnit(perUnit); ++gFovSamples; }
-    }
-    const float learned = fovPerUnit();
     float aspect = fc4direct::displayAspect();
     if (!(aspect > 0.5f && aspect < 5.f)) aspect = 16.f / 9.f;
-    const float perUnit = gFovSamples >= 30 && learned > 5.f ? learned : 46.83f; // 75 deg across at 16:9, as a vertical angle
-    const float want = perUnit < 62.f ? verticalFromHorizontal(targetH, aspect) : targetH;
-    float scale = want / perUnit;
+    float scale = verticalFromHorizontal(targetH, aspect) / 46.83f;
     scale = scale < 0.5f ? 0.5f : scale > 3.f ? 3.f : scale;
     if (gFovLogs < 12 && std::fabs(scale - gFovWritten) > 0.01f) {
         ++gFovLogs;
-        logLine("fov_apply target_h=%.0f measured=%.2f per_unit=%.2f samples=%u aspect=%.3f scale=%.3f", double(targetH), double(measured), double(perUnit), gFovSamples,
-            double(aspect), double(scale));
+        logLine("fov_apply target_h=%.0f aspect=%.3f scale=%.3f", double(targetH), double(aspect), double(scale));
     }
     gFovWritten = scale;
     return scale;
