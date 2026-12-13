@@ -95,6 +95,16 @@ Nothing of the mod is stored in this repository or in any build output:
 mod's configuration files (XML) are never installed. Credit: the authors of
 Improved Graphics.
 
+## FC4 Golden Path 1.48 — owner's own copy (Pass 273, 2026-12-13)
+
+At the owner's request, for personal use: the rows "éclairage E3 2014" and
+"eau émeraude" add two packages of the owner's own FC4 Golden Path 1.48 file
+to patch_hd at launch: E3 2014 Lighting (author mlleemiles, ported by MadMax)
+and Vibrant Water (author kronos). Nothing of them is stored in this
+repository or in any build output: `private-ngx/mod-sources.json` holds only
+offsets, sizes and SHA-256 pins. Credit: those authors and the Golden Path
+compilers.
+
 ## FC4 Golden Path 1.48 — inspiration for Pass 268 (2026-12-13)
 
 Rows weapon FOV, aiming zoom and water reflections take only the idea of the

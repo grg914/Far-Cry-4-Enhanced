@@ -1,5 +1,5 @@
 {
- "comment": "Pass 267. Pins of the owner's own copy of Improved Graphics 1.1 (never stored in Git) and of the stock patch_hd. Used by private-ngx/fc4e_mods.ps1.",
+ "comment": "Pass 267. Pins of the owner's own copy of Improved Graphics 1.1 (never stored in Git) and of the stock patch_hd. Used by private-ngx/fc4e_mods.ps1. Pass 273: packages of the owner's own FC4 Golden Path 1.48 file (_FC4_GoldenPath.bin, alone or in its zip): only file hashes and offsets are kept here. Lighting: the package's three XBT textures equal the stock patch_hd ones and are not taken.",
  "stock": {
   "fat": "b8ac46fa7c96683475a5ec44505b2a4e99ead113dc1db2a892d0994fe657ec25",
   "dat": "82ad7b4befae8bebb6a340d089e13bfbfc9abff070b9985aed7ecdfbe5d6800d",
@@ -184,6 +184,99 @@
    "dat": {
     "size": 122221940,
     "sha256": "2de794cadf51747a11010f9a4844c823481a9ed345d85e9f0a0af37f9a906118"
+   }
+  }
+ },
+ "golden": {
+  "title": "FC4 Golden Path 1.48",
+  "zip": "FC4GoldenPath*.zip",
+  "inner": "_FC4_GoldenPath.bin",
+  "size": 460547203,
+  "sha256": "09e3d2b527dd42a3c2faf5c7ea50f0be463e215d162b6827b449d2c1b1800d44",
+  "packages": {
+   "lighting": {
+    "title": "E3 2014 Lighting (mlleemiles, MadMax)",
+    "package": "E3 2014 Lighting.a3",
+    "offset": 86510404,
+    "size": 7845336,
+    "sha256": "45b26aab0e6a924bb576fb7dbdf794247ae81bd27e234667b55bc0317c857e62",
+    "files": [
+     {
+      "path": "generated/worlds/fcc_main/fcc_main.managers.fcb",
+      "key": "b4b3d6433b18746a",
+      "size": 3272618,
+      "sha256": "cc8bc270e3b7e0ba23abedd1853c0c2ea8d81bb3fe58ba8ef4f90099c2c53346"
+     }
+    ]
+   },
+   "water_color": {
+    "title": "Vibrant Water (kronos)",
+    "package": "vibrantwater.a3",
+    "offset": 440577492,
+    "size": 1241833,
+    "sha256": "0ef9b39daeb86d501a539d03b0aee2d7f0d8fde9571e17696f102cf588b8976e",
+    "files": [
+     {
+      "path": "graphics/_materials/jdesousa-m-20110810193934.material.bin",
+      "key": "1c25e6fff6bd24f6",
+      "size": 965,
+      "sha256": "8bb1e8de0de463dc27e0b7d5d810e6985c46e9889db663f5b6f9983149f6c634"
+     },
+     {
+      "path": "graphics/_materials/jiesong-m-20140725104330.material.bin",
+      "key": "62465386a429a5cc",
+      "size": 1191,
+      "sha256": "2ffeb34eaca5a697c7bea83721392ebc14cce764e3ab32c56776f9300de2d3d0"
+     },
+     {
+      "path": "graphics/_materials/khuynh-m-20130904145319.material.bin",
+      "key": "0537714ad539fdf2",
+      "size": 1050,
+      "sha256": "699d58c38f6edae7923ecb3f8a7280713a2e50af3f113317406b826178960f61"
+     },
+     {
+      "path": "graphics/_materials/khuynh-m-20130904151114.material.bin",
+      "key": "d4bb6a3ad53784f0",
+      "size": 1088,
+      "sha256": "bdf45bbd0ae8b22686fa01a2b32038fe964bd0b0dcb9b9337ac512d421b08483"
+     },
+     {
+      "path": "graphics/_materials/khuynh-m-20130904151440.material.bin",
+      "key": "a20b6a3ad53294a5",
+      "size": 1037,
+      "sha256": "e29f57cf37ecd6f3df6562e0e32390c61f65f288aa135f67f3ff68c75b873f64"
+     },
+     {
+      "path": "graphics/_materials/khuynh-m-20130904161034.material.bin",
+      "key": "bfc907aad537867b",
+      "size": 1088,
+      "sha256": "a931c86ccb685d16314ddddc128cbe6f139b8959ba79bb7d8158b7106dfa70d4"
+     },
+     {
+      "path": "graphics/_materials/khuynh-m-20140414095041.material.bin",
+      "key": "b8d81da1a4e0cc95",
+      "size": 1042,
+      "sha256": "8ce40c71f4ade634272f52e63c97134427fdcc3b4e6462c4e538b04aef2175c8"
+     },
+     {
+      "path": "graphics/_materials/mwu2-m-20131022165516.material.bin",
+      "key": "cb85a34fb98f4496",
+      "size": 1049,
+      "sha256": "d4b241bf1abe315613837834b97b409546db17fda009b7c816191510061e50c3"
+     },
+     {
+      "path": "graphics/_materials/mwu2-m-20131025133647.material.bin",
+      "key": "72c835fab9de05c4",
+      "size": 1023,
+      "sha256": "cc271e4d4684915bba2ae41595643d69f8d3c9281149d4aa615202c0d94dfb89"
+     },
+     {
+      "path": "graphics/_materials/thomaslarsson-m-2011122037487254.material.bin",
+      "key": "c139f82b9bc428dd",
+      "size": 1075,
+      "sha256": "9f4984286e1b9e9760a564b298533a7a7cc4e6cd758a5f57b042f41fac0f9432"
+     }
+    ]
    }
   }
  }

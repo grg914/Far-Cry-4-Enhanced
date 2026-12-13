@@ -16,6 +16,15 @@
 #   -Restore  put the stock patch_hd back (run_direct_dlaa.ps1 does it at the end)
 #   -Status   show the choice, the source and the game's current patch_hd
 #
+# Pass 273: two packages of the owner's own FC4 Golden Path 1.48 file
+# (_FC4_GoldenPath.bin, alone or still in its zip) the same way: rows
+# "eclairage E3 2014" (ini lighting=1: generated\worlds\fcc_main\
+# fcc_main.managers.fcb; its three XBT textures equal the stock ones) and
+# "eau emeraude" (ini water_color=1: ten graphics\_materials files). Only the
+# pinned files are taken, each checked against its hash and its archive key
+# (CRC-64 of the lower-case path). -Apply imports a chosen source that is
+# not there yet, so the row also works from the in-game restart.
+#
 # Same merge rules as native-builder/build.py (FAT2 version 9): the stock
 # entries are kept, then the mod's entries that are new or differ from stock.
 # Entries are written sorted by file id, 16-byte aligned, and every payload is
@@ -93,6 +102,38 @@ public class Fc4Fat {
     public static string Hex(byte[] d) { StringBuilder s = new StringBuilder(d.Length * 2); foreach (byte c in d) s.Append(c.ToString("x2")); return s.ToString(); }
     public static string KeyText(ulong k) { return k.ToString("x16"); }
 
+    // Archive key of a path: CRC-64 (ISO polynomial, reflected, no init or
+    // final xor) of the lower-case path with backslashes.
+    public static ulong PathKey(string path) {
+        ulong crc = 0;
+        foreach (byte c in Encoding.ASCII.GetBytes(path.ToLowerInvariant().Replace('/', '\\'))) {
+            crc ^= c;
+            for (int i = 0; i < 8; ++i) crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xD800000000000000UL : crc >> 1;
+        }
+        return crc;
+    }
+
+    // Reads the ranges (sorted by offset, not overlapping) of a forward-only
+    // stream such as a zip entry; null when the stream ends first.
+    public static byte[][] ReadRanges(Stream s, long[] offsets, int[] sizes) {
+        byte[][] r = new byte[offsets.Length][];
+        byte[] skip = new byte[1 << 20];
+        long at = 0;
+        for (int i = 0; i < offsets.Length; ++i) {
+            while (at < offsets[i]) {
+                int c = s.Read(skip, 0, (int)Math.Min(skip.Length, offsets[i] - at));
+                if (c <= 0) return null;
+                at += c;
+            }
+            byte[] d = new byte[sizes[i]];
+            int got = 0;
+            while (got < d.Length) { int c = s.Read(d, got, d.Length - got); if (c <= 0) return null; got += c; }
+            at += got;
+            r[i] = d;
+        }
+        return r;
+    }
+
     static byte[] ReadPayload(FileStream f, Entry e) {
         byte[] d = new byte[e.Length];
         f.Position = e.Offset;
@@ -128,16 +169,23 @@ public class Fc4Fat {
             }
             rep.Append(names[m] + " +" + added + "/~" + changed + " xml_ignores=" + xml + " ");
         }
+        // Raw files (Golden Path packages): new, or in place of a stock entry.
+        Dictionary<string, int[]> counts = new Dictionary<string, int[]>();
+        List<string> order = new List<string>();
         using (SHA256 sha = SHA256.Create()) {
             for (int i = 0; i < rawKeys.Length; ++i) {
                 Entry have;
-                if (chosen.TryGetValue(rawKeys[i], out have) && have.From != "stock") throw new InvalidDataException("Conflit " + KeyText(rawKeys[i]) + " entre " + have.From + " et " + rawNames[i]);
+                bool known = chosen.TryGetValue(rawKeys[i], out have);
+                if (known && have.From != "stock") throw new InvalidDataException("Conflit " + KeyText(rawKeys[i]) + " entre " + have.From + " et " + rawNames[i]);
                 Entry e = new Entry();
                 e.Key = rawKeys[i]; e.Raw = File.ReadAllBytes(rawFiles[i]); e.Length = (uint)e.Raw.Length; e.Sha = Hex(sha.ComputeHash(e.Raw)); e.From = rawNames[i];
                 chosen[e.Key] = e;
-                rep.Append(rawNames[i] + " +1 ");
+                int[] c;
+                if (!counts.TryGetValue(rawNames[i], out c)) { c = new int[2]; counts[rawNames[i]] = c; order.Add(rawNames[i]); }
+                c[known ? 1 : 0]++;
             }
         }
+        foreach (string n in order) rep.Append(n + " +" + counts[n][0] + "/~" + counts[n][1] + " ");
         report = rep.ToString().Trim();
         return chosen;
     }
@@ -188,14 +236,18 @@ function Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA
 function Game-Running { [bool](Get-Process -Name 'FarCry4' -ErrorAction SilentlyContinue) }
 
 # ------------------------------------------------------------------ choice
+$goldenIds = @('lighting', 'water_color')
 function Read-Choice {
-    $c = [ordered]@{ graphics = 0 }
+    $c = [ordered]@{ graphics = 0; lighting = 0; water_color = 0 }
     if (Test-Path -LiteralPath $ini -PathType Leaf) {
-        foreach ($line in Get-Content -LiteralPath $ini) { if ($line -match '^hd_textures=([01])$') { $c.graphics = [int]$Matches[1] } }
+        foreach ($line in Get-Content -LiteralPath $ini) {
+            if ($line -match '^hd_textures=([01])$') { $c.graphics = [int]$Matches[1] }
+            elseif ($line -match '^(lighting|water_color)=([01])$') { $c[$Matches[1]] = [int]$Matches[2] }
+        }
     }
     $c
 }
-function Choice-Text($c) { "hd_textures=$($c.graphics)" }
+function Choice-Text($c) { "hd_textures=$($c.graphics) lighting=$($c.lighting) water_color=$($c.water_color)" }
 
 # ------------------------------------------------------------------ sources
 function Source-Dir([string]$Id) { Join-Path $sources $Id }
@@ -267,6 +319,78 @@ function Import-Archive([string]$Id) {
         return $true
     }
     Note "import $Id introuvable ($($spec.title), fichier $($spec.zip))"
+    $false
+}
+
+# Pass 273: Golden Path packages. sources\<id>\<key>.bin, one file per pinned entry.
+function Golden-File([string]$Id, $f) { Join-Path (Source-Dir $Id) "$($f.key).bin" }
+function Test-GoldenSource([string]$Id, [switch]$Hash) {
+    foreach ($f in $pins.golden.packages.$Id.files) {
+        $p = Golden-File $Id $f
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf) -or (Get-Item -LiteralPath $p).Length -ne $f.size) { return $false }
+        if ($Hash -and (Sha256 $p) -ne $f.sha256) { return $false }
+    }
+    $true
+}
+# Takes the pinned files of the packages $Ids from one readable copy of the
+# Golden Path file; returns the ids it could not fill.
+function Save-GoldenPackages([IO.Stream]$Stream, [string[]]$Ids, [string]$From) {
+    Add-Type -AssemblyName System.IO.Compression
+    $order = @($Ids | Sort-Object { [long]$pins.golden.packages.$_.offset })
+    $offsets = [long[]]@($order | ForEach-Object { [long]$pins.golden.packages.$_.offset })
+    $sizes = [int[]]@($order | ForEach-Object { [int]$pins.golden.packages.$_.size })
+    $parts = [Fc4Fat]::ReadRanges($Stream, $offsets, $sizes)
+    if ($null -eq $parts) { Note "import golden $From : fichier trop court"; return $Ids }
+    $left = @()
+    for ($i = 0; $i -lt $order.Count; $i++) {
+        $id = $order[$i]; $spec = $pins.golden.packages.$id
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $got = [Fc4Fat]::Hex($sha.ComputeHash($parts[$i])) } finally { $sha.Dispose() }
+        if ($got -ne $spec.sha256) { Note "import $id $From : paquet $($spec.package) different de la version attendue, ignore"; $left += $id; continue }
+        $dir = Source-Dir $id; $temp = "$dir.tmp"
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
+        New-Item -ItemType Directory -Path $temp | Out-Null
+        $zip = New-Object IO.Compression.ZipArchive((New-Object IO.MemoryStream(, $parts[$i])), [IO.Compression.ZipArchiveMode]::Read)
+        $ok = $true
+        try {
+            foreach ($f in $spec.files) {
+                $e = $zip.GetEntry($f.path)
+                if (-not $e -or $e.Length -ne $f.size -or [Fc4Fat]::KeyText([Fc4Fat]::PathKey($f.path)) -ne $f.key) { $ok = $false; break }
+                $out = Join-Path $temp "$($f.key).bin"
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $out)
+                if ((Sha256 $out) -ne $f.sha256) { $ok = $false; break }
+            }
+        } finally { $zip.Dispose() }
+        if (-not $ok) { Remove-Item -LiteralPath $temp -Recurse -Force; Note "import $id $From : contenu du paquet inattendu, ignore"; $left += $id; continue }
+        if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+        Rename-Item -LiteralPath $temp -NewName (Split-Path -Leaf $dir)
+        Note "import $id extrait de $From ($($spec.package), $(@($spec.files).Count) fichier(s))"
+    }
+    $left
+}
+function Import-Golden([string[]]$Ids) {
+    $want = @($Ids | Where-Object { -not (Test-GoldenSource $_) })
+    foreach ($id in $Ids) { if ($want -notcontains $id) { Note "import $id deja present" } }
+    if (-not $want) { return $true }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $spec = $pins.golden
+    foreach ($bin in @(Find-Files $spec.inner | Where-Object { $_.Length -eq $spec.size })) {
+        $s = [IO.File]::OpenRead($bin.FullName)
+        try { $want = @(Save-GoldenPackages $s $want $bin.FullName) } finally { $s.Dispose() }
+        if (-not $want) { return $true }
+    }
+    foreach ($zip in @(Find-Files $spec.zip)) {
+        $z = $null
+        try {
+            $z = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
+            $e = @($z.Entries | Where-Object { $_.Name -ieq $spec.inner -and $_.Length -eq $spec.size }) | Select-Object -First 1
+            if (-not $e) { continue }
+            $s = $e.Open()
+            try { $want = @(Save-GoldenPackages $s $want $zip.FullName) } finally { $s.Dispose() }
+        } finally { if ($z) { $z.Dispose() } }
+        if (-not $want) { return $true }
+    }
+    foreach ($id in $want) { Note "import $id introuvable ($($spec.title), fichier $($spec.inner) ou $($spec.zip))" }
     $false
 }
 
@@ -345,10 +469,12 @@ function Do-Restore {
 function Do-Apply {
     $c = Read-Choice
     $text = Choice-Text $c
-    if ($c.graphics -eq 0) { Note "apply $text : desactive"; Do-Restore; return }
+    $golden = @($goldenIds | Where-Object { $c[$_] -eq 1 })
+    if ($c.graphics -eq 0 -and -not $golden) { Note "apply $text : desactive"; Do-Restore; return }
     $stock = Ensure-Stock
     $names = @(); $mods = @(); $missing = @()
-    $ids = @('graphics')
+    $ids = @(if ($c.graphics -eq 1) { 'graphics' })
+    if ($golden) { $null = Import-Golden $golden }
     foreach ($id in $ids) {
         if (-not (Test-ArchiveSource $id)) { $missing += $id; continue }
         $dir = Source-Dir $id
@@ -356,8 +482,13 @@ function Do-Apply {
         if ((Sha256 $f) -ne $pins.archives.$id.fat.sha256 -or (Sha256 $d) -ne $pins.archives.$id.dat.sha256) { $missing += $id; continue }
         $names += $id; $mods += (Load-Fat $f $d)
     }
-    $rawKeys = @(); $rawFiles = @(); $rawNames = @()
-    $used = (@($names) + @($rawNames)) -join '+'
+    $rawKeys = @(); $rawFiles = @(); $rawNames = @(); $rawIds = @()
+    foreach ($id in $golden) {
+        if (-not (Test-GoldenSource $id -Hash)) { $missing += $id; continue }
+        foreach ($f in $pins.golden.packages.$id.files) { $rawKeys += [Convert]::ToUInt64($f.key, 16); $rawFiles += (Golden-File $id $f); $rawNames += $id }
+        $rawIds += $id
+    }
+    $used = (@($names) + @($rawIds)) -join '+'
     if (-not $used) { Note "apply $text : sources absentes ($($missing -join ', ')), lancer fc4e_mods.ps1 -Import"; Do-Restore; return }
     $record = "mods=$used" + $(if ($missing) { " missing=$($missing -join '+')" } else { '' })
     $rec = Applied-Record
@@ -379,6 +510,7 @@ function Do-Status {
     $c = Read-Choice
     Note "status choix $(Choice-Text $c)"
     Note ("status source graphics : {0}" -f $(if (Test-ArchiveSource 'graphics') { 'presente' } else { 'absente' }))
+    foreach ($id in $goldenIds) { Note ("status source {0} : {1}" -f $id, $(if (Test-GoldenSource $id) { 'presente' } else { 'absente' })) }
     $rec = Applied-Record
     Note "status dernier passage : $(if ($rec) { $rec } else { 'aucun' })"
     if ((Test-Path -LiteralPath $gameFat) -and (Test-Path -LiteralPath $gameDat)) {
@@ -393,7 +525,13 @@ function Do-Status {
 
 try {
     New-Item -ItemType Directory -Path $sources -Force | Out-Null
-    if ($Import) { $ok = Import-Archive 'graphics'; Note "import termine : $(if ($ok) { 1 } else { 0 })/1 source" }
+    if ($Import) {
+        $n = 0
+        if (Import-Archive 'graphics') { $n++ }
+        $null = Import-Golden $goldenIds
+        foreach ($id in $goldenIds) { if (Test-GoldenSource $id) { $n++ } }
+        Note "import termine : $n/$(1 + $goldenIds.Count) sources"
+    }
     if ($Restore) { Do-Restore }
     if ($Apply) { Do-Apply }
     if ($Status -or -not ($Import -or $Apply -or $Restore)) { Do-Status }

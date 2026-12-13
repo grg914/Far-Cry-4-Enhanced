@@ -62,7 +62,8 @@ function Remove-Proxy {
 # its pins are copied to <work>\mods, where the menu's restart helper also runs
 # them; -Apply merges the textures and tree models of the owner's own Improved
 # Graphics zip into data_win32\patch_hd before the game starts (hd_textures=1),
-# -Restore puts the stock pair back at the end.
+# -Restore puts the stock pair back at the end. Pass 273: same for the rows
+# "eclairage E3 2014" and "eau emeraude" (owner's own Golden Path file).
 function Invoke-Mods([string]$Action, [string]$LogPath) {
     $dir = Join-Path (Join-Path $env:LOCALAPPDATA 'FarCry4Enhanced') 'mods'
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
