@@ -867,7 +867,21 @@
       "depth_input_isolation": "Audit statique: captureMotion conserve le PS t0 depth SRV dans gR->depthSrv avant twin substitution; onAnchor lit ce SRV et produit gR->depth privé. E18 ne lit pas directement gR->fullDepth DSV stand-in Pass240. Pas de preuve de contrat sémantique/runtime."
     },
     "code_checkpoint": "c68ec349c60196ef9dda053bd13fbd24b6513430",
-    "mip_bias_toggle": "Integrated on this branch: -SansMipBias sets FC4_DIRECT_DLSS_MIPBIAS=0 only when present; unset otherwise. Sidecar SHA-256 ownership prevents overwriting or deleting pre-existing/modified files."
+    "mip_bias_toggle": "Integrated on this branch: -SansMipBias sets FC4_DIRECT_DLSS_MIPBIAS=0 only when present; unset otherwise. Sidecar SHA-256 ownership prevents overwriting or deleting pre-existing/modified files.",
+    "neural_rendering": {
+      "checkpoint": "E21-NR feasibility only",
+      "status": "blocked_authorized_sdk_contract",
+      "available": false,
+      "default_enabled": false,
+      "baseline_commit": "d1be8aa3780e0730edd39450f9d8a65cc7dfc890",
+      "baseline_ci_run": 48995918049,
+      "baseline_ci_jobs": "5/5",
+      "plan": "docs/dlss5-neural-rendering-plan.md",
+      "runtime_modified": false,
+      "main_modified": false,
+      "game_verified": false,
+      "next": "Obtain documented authorized NR API; maintain existing private DLAA acceptance; controlled host first."
+    }
   },
   "pending_ci": null
 }

@@ -1,5 +1,7 @@
 ÉTAT ACTUEL — 2026-12-12
 
+E21-NR — 2026-12-13: owner-requested DLSS 5 feasibility on this branch only. Audited d1be8aa, CI run 48995918049 5/5. NR is separate from SR; preserve onAnchor/Backend and existing DLAA/SR publication. Streamline 2.14.16 publicly names NR in changelog but pinned include tree lacks NR header; NVIDIA partner-only SDK report in November, no later official public SDK found. MIT community D3D11/D3D12 bridge README/license reviewed only, dependencies not audited; no import. Candidate private optional NR stage with unchanged SR fallback, no simultaneous NGX/SL sessions, exact contract and HUD-free boundary required. No code, SDK, activation, main change or new trial. See docs/dlss5-neural-rendering-plan.md. Existing private DLAA and SR acceptance unchanged.
+
 Code checkpoint: b037269415d70b976c2b833098b14d8667b62759 (Pass241/242). CI1028 run 48993907425: 5/5; Windows CTest 61/61, native_warp_direct_dlaa et test PowerShell sidecar réussis; gate, adaptateurs Windows/Linux et AVM1 réussis. Aucun build SDK privé ni essai jeu.
 
 Pass241: politique depth/stencil partagée runtime/WARP; Pass242: sidecar SHA-256 possédé, préexistant protégé, rollback réessayable. E20-HDR: observateur Begin/End/ExecuteCommandList fail-closed, pas de HDR live. -SansMipBias est intégré; K pour comparaison performance, M requis pour qualification DLSS 4.5 et premier DLAA.

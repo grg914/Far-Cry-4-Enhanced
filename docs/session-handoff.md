@@ -1,5 +1,7 @@
 # Point de reprise inter-conversations — Far Cry 4 Enhanced
 
+E21-NR — 2026-12-13: owner-requested DLSS 5 feasibility on this branch only. Audited d1be8aa, CI run 48995918049 5/5. NR is separate from SR; preserve onAnchor/Backend and existing DLAA/SR publication. Streamline 2.14.16 publicly names NR in changelog but pinned include tree lacks NR header; NVIDIA partner-only SDK report in November, no later official public SDK found. MIT community D3D11/D3D12 bridge README/license reviewed only, dependencies not audited; no import. Candidate private optional NR stage with unchanged SR fallback, no simultaneous NGX/SL sessions, exact contract and HUD-free boundary required. No code, SDK, activation, main change or new trial. See docs/dlss5-neural-rendering-plan.md. Existing private DLAA and SR acceptance unchanged.
+
 Mis à jour : 2026-12-12. Ce document est le point de reprise court; le registre canonique est `docs/project-state.json`. Les anciennes synthèses et prompts ne déterminent plus les priorités. Les preuves techniques restent dans les documents référencés.
 
 ## Dernier état vérifié
