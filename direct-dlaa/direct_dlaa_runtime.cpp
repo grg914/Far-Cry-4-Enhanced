@@ -253,6 +253,16 @@ struct Render {
     ID3D11PixelShader* framePs[24]{}; UINT framePsCount{}, frameDraws{};
     bool roleMotionBound{}, roleAnchorBound{};
     unsigned missLogs{}, okLogs{};
+    // Pass 252: the anchor drawn by another shader (firing, water...: the
+    // hash-listed anchor/compose are not drawn at all). The anchor is the
+    // first draw after the motion pass that reads the HDR scene at t0.
+    ComPtr<ID3D11Resource> lastScene;                     // HDR scene texture of the last anchor
+    ID3D11PixelShader* preReaders[32]{}; UINT preReaderCount{};   // read the scene before the listed anchor: never adopted
+    ID3D11PixelShader* frameReaders[8]{}; UINT frameReaderCount{}; // this frame's candidates (committed if it published by hash)
+    ID3D11PixelShader* adopted[16]{}; UINT adoptedCount{};
+    ID3D11PixelShader* adoptedThisFrame{};
+    bool anchorByHash{}, lastMissed{};
+    UINT adoptChecks{}; unsigned adoptLogs{};
     bool jitteredThisFrame{}; // a shifted viewport was submitted during this frame
     ComPtr<ID3D11ShaderResourceView> depthSrv;
     // identity of the main scene depth and extent
@@ -1831,6 +1841,7 @@ HRESULT ensureSized() noexcept {
 // Forget the main depth identity and everything sized from it.
 void forgetScene() noexcept {
     forgetTwins();
+    gR->lastScene.Reset(); gR->preReaderCount = gR->adoptedCount = 0;
     gR->depthSrv.Reset(); gR->mainDepth.Reset(); gR->mainBound = false;
     gR->width = gR->height = 0;
     releaseSized();
@@ -1898,6 +1909,7 @@ void onAnchor() noexcept {
     if ((!typed && sd.Format != DXGI_FORMAT_R16G16B16A16_TYPELESS) || sd.Width != gR->width || sd.Height != gR->height ||
         sd.MipLevels != 1 || sd.ArraySize != 1 || sd.SampleDesc.Count != 1 || sd.Usage != D3D11_USAGE_DEFAULT ||
         res.Get() == gR->mainDepth.Get()) return;
+    gR->lastScene = res;
     if (FAILED(ensureProgram()) || FAILED(ensureSized()) || !gR->colorCopy) return;
     struct alignas(16) Params { float jx, jy; UINT w, h; } p{gR->decision.offset.x, gR->decision.offset.y, gR->width, gR->height};
     Inside inside;
@@ -2209,15 +2221,48 @@ void beforeDraw() noexcept {
     else if (gR->fullSizeSlots && gR->targetScaled && gDiag != 1) swapSmallViews();
     else if (gR->targetFull && gR->sceneStarted && gDiag != 3) swapFullViews();
 }
+bool inList(ID3D11PixelShader* const* list, UINT n, ID3D11PixelShader* ps) noexcept {
+    for (UINT i = 0; i < n; ++i) if (list[i] == ps) return true;
+    return false;
+}
+// Pass 252: a draw of an unlisted shader after the motion pass that reads the
+// last anchor's HDR scene texture at t0. Adopted as the anchor if it was
+// adopted before (and published), or if the previous armed frame missed;
+// shaders seen reading the scene before the listed anchor are never adopted.
+bool adoptAnchor(ID3D11PixelShader* ps) noexcept {
+    if (!gR->motionSeen || gR->anchorSeen || !gR->lastScene || gR->adoptChecks >= 256) return false;
+    ++gR->adoptChecks;
+    ComPtr<ID3D11ShaderResourceView> srv; gR->ctx->PSGetShaderResources(0, 1, srv.GetAddressOf());
+    if (!srv) return false;
+    ComPtr<ID3D11Resource> res; srv->GetResource(res.GetAddressOf());
+    if (res.Get() != gR->lastScene.Get() || inList(gR->preReaders, gR->preReaderCount, ps)) return false;
+    const bool known = inList(gR->adopted, gR->adoptedCount, ps);
+    if (!known && !gR->lastMissed) {
+        if (gR->frameReaderCount < 8 && !inList(gR->frameReaders, gR->frameReaderCount, ps)) gR->frameReaders[gR->frameReaderCount++] = ps;
+        return false;
+    }
+    gR->adoptedThisFrame = ps;
+    if (gR->adoptLogs < 16) {
+        ++gR->adoptLogs;
+        uint32_t id = 0;
+        { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(ps); if (it != gPsId.end()) id = it->second; }
+        char line[96]; std::snprintf(line, sizeof(line), "anchor_adopted ps=%08x known=%d\r\n", id, int(known)); logRaw(line);
+    }
+    return true;
+}
 void roleDraw() noexcept {
     auto* ps = gR->currentPS;
-    if (!ps || gR->currentRole == roleNone) return;
+    if (!ps) return;
+    if (gR->currentRole == roleNone) {
+        if (adoptAnchor(ps)) { onAnchor(); if (!gR->postAnchor) { gR->postAnchor = true; refreshViewports(); } }
+        return;
+    }
     // Defend against a stale cache (state swapped by a third party).
     ComPtr<ID3D11PixelShader> bound; gR->ctx->PSGetShader(bound.GetAddressOf(), nullptr, nullptr);
     if (bound.Get() != ps) { gR->currentPS = bound.Get(); gR->currentRole = roleOf(bound.Get()); return; }
     const bool motion = gR->currentRole == roleMotion;
     if (motion) { if (!gR->motionSeen) captureMotion(); }
-    else if (!gR->anchorSeen) onAnchor();
+    else if (!gR->anchorSeen) { gR->anchorByHash = true; onAnchor(); }
     if (!motion && !gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
 }
 // ---- DLSS Quality, before the anchor: small twins (Pass 217).
@@ -2759,6 +2804,14 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         if (n > 0 && n < int(sizeof(line)) - 2) { line[n++] = '\r'; line[n++] = '\n'; line[n] = 0; logRaw(line); }
     }
     gR->framePsCount = gR->frameDraws = 0; gR->roleMotionBound = gR->roleAnchorBound = false;
+    // Pass 252: learn the scene readers that come before the listed anchor; keep an adopted anchor that published.
+    if (report.published && gR->anchorByHash)
+        for (UINT i = 0; i < gR->frameReaderCount && gR->preReaderCount < 32; ++i)
+            if (!inList(gR->preReaders, gR->preReaderCount, gR->frameReaders[i])) gR->preReaders[gR->preReaderCount++] = gR->frameReaders[i];
+    if (report.published && gR->adoptedThisFrame && gR->adoptedCount < 16 && !inList(gR->adopted, gR->adoptedCount, gR->adoptedThisFrame))
+        gR->adopted[gR->adoptedCount++] = gR->adoptedThisFrame;
+    gR->lastMissed = before == Mode::armed && !report.published;
+    gR->frameReaderCount = 0; gR->adoptedThisFrame = nullptr; gR->anchorByHash = false; gR->adoptChecks = 0;
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();
     gR->fillsCompute = gR->fillsPost = gR->fillsSmall = 0; gR->stencilCopies = gR->stencilSkipped = 0;
