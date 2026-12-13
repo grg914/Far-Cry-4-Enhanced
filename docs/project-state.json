@@ -1315,7 +1315,13 @@
       "signature_verified": false,
       "activation_allowed": false,
       "fg": false,
-      "next": "Authorized local inventory and signature; native own-identity NGX discovery; camera/HUD/depth/HDR/latency contract. No D3D12 integration."
+      "next": "Authorized local inventory and signature; native own-identity NGX discovery; camera/HUD/depth/HDR/latency contract. No D3D12 integration.",
+      "source_commit": "960053fac5128d1de56cc58fbdcdbe3a6db644f9",
+      "ci_observation": {
+        "run": 49155630788,
+        "status": "in_progress",
+        "conclusion": null
+      }
     }
   },
   "pending_ci": null
