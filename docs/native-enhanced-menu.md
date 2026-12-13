@@ -682,6 +682,32 @@ Next lead (not done): depth of field off. DOF shaders keep RDEF cbuffer
 CPostFxDepthOfFieldParameterProvider with `_BlurScale`, `_FocusDistances`,
 `_FocusPlane`, `_BokehMaskParams` (from shader bytecode in the dump); the
 Pass 255 cbuffer patch route could zero `_BlurScale`.
+## Pass 261 — settings that re-create render targets (soft shadows, distances)
+
+Owner trial 2026-12-13 (DLSS Quality, preset K, 7eb5f8a): NVIDIA soft
+shadows (PCSS) cost 60-70 -> 50 fps and, with the shadow distance row below
+its maximum, the image pixelated. Log: `shrunk_textures=512` before the first
+armed frame; 17 fallbacks, armed stretches of 30-250 frames after soft
+shadows were switched on; `gpu_split full=1.4-2.7 ms` (0.3 before).
+
+Cause: the render-scale safety stop counted every texture created since
+launch. The game creates display-size targets by the hundred at its first
+world load, so the cap was reached at once and every target re-created later
+(soft shadows, shadow distance, any setting that rebuilds targets) kept its
+4K size among render-scale targets: those passes ran in 4K and DLSS lost the
+frame. Fix: the cap (512) now counts render-scale textures that are still
+alive; each carries a private-data sentinel (`SetPrivateDataInterface`) whose
+last release, when the texture is destroyed, counts it out. Logs:
+`shrunk_live=` on status lines, `quality_shrink_cap` once if 512 live
+textures are ever reached.
+
+Miss diagnosis kept for the next trial: `frame_miss` for the first two
+misses of every run (300 max, was 12 per session) and one `frame_ok` per
+armed stretch, with `cmdlists` (command lists executed on the immediate
+context), `def_motion/def_anchor/def_compose` (role shaders bound on
+deferred contexts), `ms` and `live_shrunk`. ExecuteCommandList is hooked
+for that count; without RestoreContextState it resets the tracked state
+like ClearState (D3D11: the immediate context is left in its default state).
 
 ## Owner FOV choices
 

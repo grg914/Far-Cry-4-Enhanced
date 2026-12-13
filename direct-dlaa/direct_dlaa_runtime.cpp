@@ -48,6 +48,7 @@ using PFN_OMSetRenderTargetsAndUAVs = void(STDMETHODCALLTYPE*)(ID3D11DeviceConte
     ID3D11DepthStencilView*, UINT, UINT, ID3D11UnorderedAccessView* const*, const UINT*);
 using PFN_RSSetViewports = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, const D3D11_VIEWPORT*);
 using PFN_ClearState = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*);
+using PFN_ExecuteCommandList = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11CommandList*, BOOL);
 using PFN_SetConstantBuffers = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, ID3D11Buffer* const*);
 using PFN_TexGetDesc = void(STDMETHODCALLTYPE*)(ID3D11Texture2D*, D3D11_TEXTURE2D_DESC*);
 using PFN_RSSetScissorRects = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, const D3D11_RECT*);
@@ -149,6 +150,32 @@ std::atomic<bool> gRecreateFeature{false};
 // DLSS Quality: display (swapchain) size, and textures created at render scale.
 std::atomic<UINT> gDisplayW{0}, gDisplayH{0};
 std::atomic<unsigned> gShrunkTextures{0};
+// Pass 261: render-scale textures still alive. The safety stop used to count
+// every creation since launch: the game creates display-size targets by the
+// hundred at its first world load, so 512 was reached before the first armed
+// frame and every target the game re-created afterwards (soft shadows on,
+// shadow distance, other settings) kept its 4K size among render-scale
+// targets: DLSS lost the frame (pixelation) and those passes ran in 4K.
+std::atomic<unsigned> gLiveShrunk{0};
+std::atomic<bool> gShrinkCapLogged{false};
+// Attached to each render-scale texture (SetPrivateDataInterface): the
+// texture releases it when it is destroyed, which counts it out.
+struct ShrinkSentinel final : IUnknown {
+    std::atomic<ULONG> refs{1};
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
+        if (!out) return E_POINTER;
+        if (id == __uuidof(IUnknown)) { *out = static_cast<IUnknown*>(this); AddRef(); return S_OK; }
+        *out = nullptr; return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return refs.fetch_add(1) + 1; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG n = refs.fetch_sub(1) - 1;
+        if (!n) { gLiveShrunk.fetch_sub(1, std::memory_order_relaxed); delete this; }
+        return n;
+    }
+};
+// {c3a85e2f-6b14-4d97-8e0a-51f7b2d9c640}
+constexpr GUID kShrinkSentinel{0xc3a85e2f, 0x6b14, 0x4d97, {0x8e, 0x0a, 0x51, 0xf7, 0xb2, 0xd9, 0xc6, 0x40}};
 // {9b1c6f43-5d2e-4c8a-9f1e-2a7d3c4b5e61}: set on every texture created at render scale.
 constexpr GUID kRenderScaled{0x9b1c6f43, 0x5d2e, 0x4c8a, {0x9f, 0x1e, 0x2a, 0x7d, 0x3c, 0x4b, 0x5e, 0x61}};
 // {4e7d2a19-8c3b-4f61-b2d5-7a90c1e3f482}: set on a full-size texture (display or
@@ -279,6 +306,10 @@ Role roleOf(ID3D11PixelShader* ps) noexcept {
         for (const auto& slot : gRole[r]) if (slot.load(std::memory_order_relaxed) == ps) return Role(r);
     return roleNone;
 }
+// Pass 261 (miss diagnosis): role shaders bound on deferred contexts, and
+// command lists the immediate context executed, since the last Present.
+std::atomic<unsigned> gDefRole[roleCount]{};
+std::atomic<unsigned> gCmdLists{0};
 
 // Everything below is owned by the render (presenting) thread.
 struct Render {
@@ -294,7 +325,7 @@ struct Render {
     // "filter" vanishes for seconds when firing = misses -> fallback).
     ID3D11PixelShader* framePs[24]{}; UINT framePsCount{}, frameDraws{};
     bool roleMotionBound{}, roleAnchorBound{};
-    unsigned missLogs{}, okLogs{};
+    unsigned missLogs{}, okLogs{}, missRun{};
     // Pass 252: the anchor drawn by another shader (firing, water...: the
     // hash-listed anchor/compose are not drawn at all). The anchor is the
     // first draw after the motion pass that reads the HDR scene at t0.
@@ -597,13 +628,13 @@ void logLine(const char* reason) noexcept {
     const int n = std::snprintf(line, sizeof(line),
         "%s mode=%s extent=%ux%u presents=%llu published=%llu consecutive=%llu max_consecutive=%llu misses=%llu "
         "fallbacks=%llu backend_failures=%llu evaluations=%llu motion=%llu anchors=%llu jittered_viewports=%llu "
-        "unjittered=%llu shrunk_textures=%u foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f pc_latency_ms=%.1f reflex=%d\r\n",
+        "unjittered=%llu shrunk_textures=%u shrunk_live=%u foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f pc_latency_ms=%.1f reflex=%d\r\n",
         reason, modeName(gR->controller.mode()), gR->width, gR->height,
         (unsigned long long)s.presents, (unsigned long long)s.published, (unsigned long long)s.consecutive,
         (unsigned long long)s.maxConsecutive, (unsigned long long)s.misses, (unsigned long long)s.fallbacks,
         (unsigned long long)s.backendFailures, (unsigned long long)gR->st.evaluations,
         (unsigned long long)gR->st.motionCaptures, (unsigned long long)gR->st.anchors,
-        (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames, gShrunkTextures.load(std::memory_order_relaxed),
+        (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames, gShrunkTextures.load(std::memory_order_relaxed), gLiveShrunk.load(std::memory_order_relaxed),
         (unsigned long long)gR->st.foreignPresents, (unsigned long)gR->st.lastBackend, (unsigned long)gR->st.deviceRemoved,
         gR->msCount ? gR->msSum / gR->msCount : 0.0, gR->msMax, gLatencyMs, gReflexLevel.load(std::memory_order_relaxed));
     gR->msSum = gR->msMax = 0; gR->msCount = 0;
@@ -987,6 +1018,7 @@ void noteTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilV
 // depth / UAV textures) are created at 2/3 of their size. Every reader samples
 // them through normalized coordinates (Pass 206), and their writers get
 // viewports and scissors scaled by the same factor (submitViewports).
+constexpr unsigned kMaxLiveShrunk = 512;
 bool shrinkable(const D3D11_TEXTURE2D_DESC& d) noexcept {
     const UINT W = gDisplayW.load(std::memory_order_relaxed), H = gDisplayH.load(std::memory_order_relaxed);
     if (!gCfg.quality || !W || !H || d.ArraySize != 1 || d.MipLevels != 1 || d.SampleDesc.Count != 1 || d.Usage != D3D11_USAGE_DEFAULT ||
@@ -1001,7 +1033,8 @@ bool shrinkable(const D3D11_TEXTURE2D_DESC& d) noexcept {
     // Safety stop: the game creates its render targets once; hundreds of
     // creations mean it keeps rebuilding them, and the process would run out
     // of memory. Later textures keep the game's size.
-    if (gShrunkTextures.load(std::memory_order_relaxed) >= 512) return false;
+    // Pass 261: counted while alive (see gLiveShrunk), not since launch.
+    if (gLiveShrunk.load(std::memory_order_relaxed) >= kMaxLiveShrunk) return false;
     return (d.Width == W && d.Height == H) || (d.Width == W / 2 && d.Height == H / 2);
 }
 // DLSS Quality: a texture of display or half size that keeps its size (it has
@@ -1040,6 +1073,14 @@ HRESULT STDMETHODCALLTYPE hkCreateTexture2D(ID3D11Device* d, const D3D11_TEXTURE
             const uint32_t logical = (desc->Width & 0xffff) | (desc->Height << 16);
             (*out)->SetPrivateData(kRenderScaled, sizeof(logical), &logical);
             gShrunkTextures.fetch_add(1, std::memory_order_relaxed);
+            // Counted in here, counted out by the sentinel's last release: when
+            // the texture is destroyed, or right away if it cannot hold it.
+            gLiveShrunk.fetch_add(1, std::memory_order_relaxed);
+            if (auto* sentinel = new (std::nothrow) ShrinkSentinel()) {
+                (*out)->SetPrivateDataInterface(kShrinkSentinel, sentinel);
+                sentinel->Release();
+            } else gLiveShrunk.fetch_sub(1, std::memory_order_relaxed);
+            if (gLiveShrunk.load(std::memory_order_relaxed) >= kMaxLiveShrunk && !gShrinkCapLogged.exchange(true)) logRaw("quality_shrink_cap live=512\r\n");
             if (gProbeOpen.load(std::memory_order_relaxed)) noteTexture(*out, reduced);
             return hr;
         }
@@ -1959,6 +2000,7 @@ void* gImmediateVt[111]{}; // the immediate context's methods, from install()
 std::atomic<bool> gDeferredChecked{false};
 void STDMETHODCALLTYPE hkDPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
     oDPSSetShader(c, ps, ci, n);
+    if (ps) { const Role r = roleOf(ps); if (r != roleNone) gDefRole[r].fetch_add(1, std::memory_order_relaxed); }
     if (gVtShaders.load(std::memory_order_relaxed)) { tVtCtx = c; tVt = vtLookup(ps); }
 }
 void STDMETHODCALLTYPE hkDDraw(ID3D11DeviceContext* c, UINT a, UINT b) { if (tVt && tVtCtx == c) vtDraw(c); oDDraw(c, a, b); }
@@ -2005,14 +2047,28 @@ HRESULT STDMETHODCALLTYPE hkCreateDeferredContext(ID3D11Device* d, UINT flags, I
     if (SUCCEEDED(hr) && out && *out && !gDead.load()) hookDeferred(*out);
     return hr;
 }
-void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
-    oClearState(c);
+// The context's state is back to its defaults: forget what was tracked.
+void forgetBoundState(ID3D11DeviceContext* c) noexcept {
     if (c == tVtCtx) tVt = 0;
     if (gR && c == gR->ctx.Get()) std::memset(gBoundCb, 0, sizeof(gBoundCb)); // Pass 239: every slot unbound
     if (!onRender(c)) return;
     gR->vpValid = gR->mainBound = gR->vpJittered = false; gR->vpCount = 0; gR->currentPS = nullptr; gR->currentRole = roleNone;
     gR->targetScaled = gR->vpScaledSubmitted = gR->scissorValid = gR->scissorScaledSubmitted = false; gR->targetW = gR->targetH = 0;
     gR->fullSizeSlots = 0;
+}
+void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
+    oClearState(c);
+    forgetBoundState(c);
+}
+// Pass 261: work recorded on deferred contexts reaches the GPU here. Counted
+// for the miss diagnosis; without RestoreContextState the immediate context
+// is left in its default state (D3D11 spec), as after ClearState.
+PFN_ExecuteCommandList oExecuteCommandList{};
+void STDMETHODCALLTYPE hkExecuteCommandList(ID3D11DeviceContext* c, ID3D11CommandList* list, BOOL restore) {
+    oExecuteCommandList(c, list, restore);
+    if (!gR || c != gR->ctx.Get()) return;
+    gCmdLists.fetch_add(1, std::memory_order_relaxed);
+    if (!restore) forgetBoundState(c);
 }
 void STDMETHODCALLTYPE hkPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
     CpuHook cpu(cpuBind);
@@ -3163,12 +3219,21 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     report.deviceLost = gR->st.deviceRemoved != S_OK;
     const Mode before = gR->controller.mode();
     gR->decision = gR->controller.onPresent(report);
-    if (before == Mode::armed && ((!report.published && gR->missLogs < 12) ||
-        (report.published && gR->okLogs < 2 && gR->controller.stats().consecutive == 30))) {
+    // Pass 261: the first two misses of every run (and one frame_ok per armed
+    // stretch), not only the first 12 of the session; with the deferred-context
+    // and command-list counts of the frame.
+    const unsigned cmdLists = gCmdLists.exchange(0, std::memory_order_relaxed);
+    unsigned defRole[roleCount];
+    for (int r = 0; r < roleCount; ++r) defRole[r] = gDefRole[r].exchange(0, std::memory_order_relaxed);
+    gR->missRun = before == Mode::armed && !report.published ? gR->missRun + 1 : 0;
+    if (before == Mode::armed && ((!report.published && gR->missRun <= 2 && gR->missLogs < 300) ||
+        (report.published && gR->okLogs < 60 && gR->controller.stats().consecutive == 30))) {
         (report.published ? gR->okLogs : gR->missLogs)++;
-        char line[512]; int n = std::snprintf(line, sizeof(line), "%s draws=%u motion=%d anchor=%d motion_bound=%d anchor_bound=%d fs_ps=",
+        char line[640]; int n = std::snprintf(line, sizeof(line),
+            "%s draws=%u motion=%d anchor=%d motion_bound=%d anchor_bound=%d cmdlists=%u def_motion=%u def_anchor=%u def_compose=%u ms=%.1f live_shrunk=%u fs_ps=",
             report.published ? "frame_ok" : "frame_miss", gR->frameDraws, int(report.motionSeen), int(report.anchorSeen),
-            int(gR->roleMotionBound), int(gR->roleAnchorBound));
+            int(gR->roleMotionBound), int(gR->roleAnchorBound), cmdLists, defRole[roleMotion], defRole[roleAnchor], defRole[roleCompose],
+            double(gR->frameMs), gLiveShrunk.load(std::memory_order_relaxed));
         { std::lock_guard<std::mutex> lock(gPsIdMutex);
           for (UINT i = 0; i < gR->framePsCount && n > 0 && n < int(sizeof(line)) - 12; ++i) {
               auto it = gPsId.find(gR->framePs[i]);
@@ -3466,6 +3531,7 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
         {cv[44], reinterpret_cast<void*>(&hkRSSetViewports), reinterpret_cast<void**>(&oRSSetViewports)},
         {cv[45], reinterpret_cast<void*>(&hkRSSetScissorRects), reinterpret_cast<void**>(&oRSSetScissorRects)},
         {cv[110], reinterpret_cast<void*>(&hkClearState), reinterpret_cast<void**>(&oClearState)},
+        {cv[58], reinterpret_cast<void*>(&hkExecuteCommandList), reinterpret_cast<void**>(&oExecuteCommandList)},
         {cv[7], reinterpret_cast<void*>(&hkVSSetConstantBuffers), reinterpret_cast<void**>(&oVSSetConstantBuffers)},
         {cv[16], reinterpret_cast<void*>(&hkPSSetConstantBuffers), reinterpret_cast<void**>(&oPSSetConstantBuffers)},
         {dv[5], reinterpret_cast<void*>(&hkCreateTexture2D), reinterpret_cast<void**>(&oCreateTexture2D)},
