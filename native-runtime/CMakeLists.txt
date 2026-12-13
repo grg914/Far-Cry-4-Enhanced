@@ -53,6 +53,9 @@ add_test(NAME fps_config COMMAND fps_config_test)
 # Direct DLAA route: portable controller tests (run on every platform).
 add_executable(direct_dlaa_core_test ../direct-dlaa/direct_dlaa_core_test.cpp)
 add_test(NAME direct_dlaa_core COMMAND direct_dlaa_core_test)
+# NR1 policy is test-only; never linked into either game proxy.
+add_executable(neural_rendering_policy_test ../neural-rendering/nr_policy_test.cpp)
+add_test(NAME neural_rendering_policy COMMAND neural_rendering_policy_test)
 if(WIN32 AND MSVC)
   if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Build the native module for x64 only")
