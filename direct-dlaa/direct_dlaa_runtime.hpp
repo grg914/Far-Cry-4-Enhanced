@@ -84,6 +84,7 @@ struct RuntimeStats {
     uint64_t evaluations{}, copies{}, motionCaptures{}, anchors{}, jitteredViewports{}, prepares{};
     uint64_t unjitteredFrames{}; // armed anchors refused: no viewport was shifted this frame
     uint64_t foreignPresents{};  // Present calls from another device, ignored
+    uint64_t postPasses{};       // Pass 259: sharpening / vibrance passes run on the output
     HRESULT lastBackend{S_OK}, deviceRemoved{S_OK};
     UINT width{}, height{};
     bool bound{};
@@ -101,6 +102,8 @@ void setCounterMode(int mode) noexcept;      // 0 off, 1 FPS, 2 latency, 3 FPS +
 void requestFeatureRecreate() noexcept;      // re-create the NGX feature (new preset in FC4_DIRECT_DLAA_PRESET)
 // Pass 255: mip levels added to the game's _VTextureMipBias (ground/road virtual texture), 0 = game's.
 void setTerrainMipBias(float levels) noexcept;
+// Pass 259: our sharpening and vibrance on the DLSS/DLAA output (0..1, 0 = off).
+void setPostEffects(float sharpen, float vibrance) noexcept;
 // Snapshot for tests and logs. Render thread only (or after rendering stopped).
 RuntimeStats stats() noexcept;
 

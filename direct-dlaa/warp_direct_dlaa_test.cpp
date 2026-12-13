@@ -370,6 +370,20 @@ int main() {
         DestroyWindow(other);
     }
 
+    // ---------------------------------------------------------------- 6e. Pass 259: our vibrance / sharpening on the output (marker 1,2,3,4)
+    {
+        const auto passes = stats().postPasses;
+        fc4direct::setPostEffects(0.f, 0.3f);
+        r = frame(); // vibrance spreads the channels around their luma, alpha kept
+        CHECK(stats().postPasses == passes + 1 && r.scene[0] > 0.8f && r.scene[0] < 0.95f && r.scene[2] > 3.05f && r.scene[3] == 4.f);
+        fc4direct::setPostEffects(0.7f, 0.f);
+        r = frame(); // flat image: sharpening changes nothing
+        CHECK(stats().postPasses == passes + 2 && std::fabs(r.scene[0] - 1.f) < 1e-2f && std::fabs(r.scene[2] - 3.f) < 2e-2f && r.scene[3] == 4.f);
+        fc4direct::setPostEffects(0.f, 0.f);
+        r = frame();
+        CHECK(stats().postPasses == passes + 2 && r.scene[0] == 1.f && stats().mode == Mode::armed);
+    }
+
     // ---------------------------------------------------------------- 7. repeated failures: terminal native passthrough
     mock.fail = true;
     frame(); frame();
