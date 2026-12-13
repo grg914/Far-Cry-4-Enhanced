@@ -191,7 +191,7 @@ int run(int argc,wchar_t** argv) {
     }
     const auto sr=runtime/L"nvngx_dlss.dll",warp=runtime/L"nvngx_latewarp.dll";
     PinnedFile srPin,warpPin;
-    if(count!=2||!srPin.open(sr,58956912,srHash)||!warpPin.open(warp,0,warpHash)) {
+    if(count!=2||!srPin.open(sr,58956912,srHash)||!warpPin.open(warp,931952,warpHash)) {
         std::puts("reviewed_runtime_pair_refused");return 2;
     }
     if(!signedNvidia(sr,srPin,"sr")||!signedNvidia(warp,warpPin,"latewarp"))return 2;
