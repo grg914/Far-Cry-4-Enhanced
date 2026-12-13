@@ -869,8 +869,8 @@
     "code_checkpoint": "c68ec349c60196ef9dda053bd13fbd24b6513430",
     "mip_bias_toggle": "Integrated on this branch: -SansMipBias sets FC4_DIRECT_DLSS_MIPBIAS=0 only when present; unset otherwise. Sidecar SHA-256 ownership prevents overwriting or deleting pre-existing/modified files.",
     "neural_rendering": {
-      "checkpoint": "E33-NR optional direct shared input producer",
-      "status": "dual_route_sdk_blocked_e33_unvalidated",
+      "checkpoint": "E33-NR validation of unchanged direct shared input producer",
+      "status": "e32_warp_validated_e33_ci_requested_sdk_blocked",
       "available": false,
       "default_enabled": false,
       "baseline_commit": "d1be8aa3780e0730edd39450f9d8a65cc7dfc890",
@@ -880,7 +880,7 @@
       "runtime_modified": false,
       "main_modified": false,
       "game_verified": false,
-      "next": "Finish E32 CI without cancellation; inspect explicit interop execution/skip, validate E33 exact commit (manual dispatch if skipped), then timestamps only if valid. Both NR SDK paths still blocked; no game trial.",
+      "next": "Inspect E33 exact source CI including explicit producer pass/skip/failure before further changes; then GPU timestamps and documented format contract. Authorized NR SDK and coexistence remain blocked; no game trial.",
       "policy": "neural-rendering/nr_policy.hpp",
       "test": "neural-rendering/nr_policy_test.cpp",
       "prior_policy_commit": "69f9d0a4fcd49f8416d75d592db368e77df731d1",
@@ -963,7 +963,7 @@
         "nr_evaluation_api_proven": false
       },
       "interop_feasibility": {
-        "status": "controlled SDK-free fixture implemented; CI pending; no live hookup",
+        "status": "E32 controlled WARP transport passed; E33 producer validation pending; no live hookup",
         "plan": "docs/dlss5-d3d11-d3d12-interop-feasibility.md",
         "native_preferred": true,
         "authorized_sdk_required": true,
@@ -989,7 +989,7 @@
           "actual_nr": false
         },
         "direct_consumer": {
-          "status": "implemented in controlled fixture; CI pending",
+          "status": "validated in WARP E32, not RTX or game",
           "same_shader": true,
           "copies_baseline": 3,
           "copies_direct": 2,
@@ -997,7 +997,7 @@
           "actual_nr": false
         },
         "direct_producer": {
-          "status": "implemented controlled optional test; not validated",
+          "status": "E33 unchanged source; CI requested via documentation child",
           "same_shader_pair": true,
           "copies_private": 2,
           "copies_direct": 1,
@@ -1006,41 +1006,23 @@
           "actual_nr": false
         },
         "e32_ci": {
+          "commit": "a916f7095b04e669e928a7ac42160712c3ad7275",
           "run": 49095445614,
-          "jobs": [
-            {
-              "name": "full-adapter (ubuntu-latest)",
-              "status": "completed",
-              "conclusion": "success"
-            },
-            {
-              "name": "avm1-compile",
-              "status": "completed",
-              "conclusion": "success"
-            },
-            {
-              "name": "full-adapter (windows-2022)",
-              "status": "completed",
-              "conclusion": "success"
-            },
-            {
-              "name": "gate",
-              "status": "completed",
-              "conclusion": "success"
-            },
-            {
-              "name": "windows",
-              "status": "in_progress",
-              "conclusion": null
-            }
-          ]
+          "jobs": "5/5",
+          "native_ctest": "65/65",
+          "interop_test": "passed (not skipped)",
+          "windows_job": 151021323143
         }
       },
       "native_controlled_test": {
         "file": "neural-rendering/nr_d3d11_test.cpp",
         "frames": 32,
         "real_inference": false,
-        "ci": "pending"
+        "ci": {
+          "commit": "a916f7095b04e669e928a7ac42160712c3ad7275",
+          "run": 49095445614,
+          "result": "passed"
+        }
       }
     }
   },
