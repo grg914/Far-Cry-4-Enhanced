@@ -29,8 +29,10 @@ int main() {
     check(ourRow(0x7E15, &row) && row == 20, "blood row");
     check(ourRow(0x7E16, &row) && row == 21, "hd textures row");
     check(ourRow(0x7E17, &row) && row == 22, "weapon fov row");
-    check(ourRow(0x7E1A, &row) && row == 25, "last row");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E1B, &row) && !ourRow(0x48, &row), "game rows");
+    check(ourRow(0x7E1A, &row) && row == 25, "water row");
+    check(ourRow(0x7E1B, &row) && row == 26, "dx12 row");
+    check(ourRow(0x7E1D, &row) && row == 28, "last row");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E1E, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");

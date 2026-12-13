@@ -15,7 +15,7 @@ int curveChecks() {
     if (std::fabs(hdrCurve(1.f) - 0.7027f) > 1e-3f || hdrCurve(0.f) != 0.f || hdrCurve(100.f) != 1.f) return 20;
     if (hdrGain(0.5f, 1.f, 2.f) != 1.f || hdrShoulder(0.8f, 1.f, 2.f) != hdrCurve(0.8f)) return 21;  // below the knee: game's picture
     float last = hdrShoulder(1.f, 1.f, 2.f);
-    for (float y = 1.25f; y < 200.f; y *= 1.5f) {                                                    // rising, never past the peak
+    for (float y = 1.25f; y < 30.f; y *= 1.5f) {                                                     // rising, never past the peak (float rounds to it far above)
         const float h = hdrShoulder(y, 1.f, 2.f);
         if (!(h > last) || h >= 2.f) return 22;
         last = h;
@@ -90,5 +90,7 @@ int main() {
     if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, d.GetAddressOf(), nullptr, c.GetAddressOf()))) return 1;
     HWND window = CreateWindowExW(0, L"STATIC", L"DX12 present test", WS_OVERLAPPEDWINDOW, 0, 0, 320, 180, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!window) return 17;
-    const int rc = run(d.Get(), c.Get(), window); DestroyWindow(window); return rc;
+    const int rc = run(d.Get(), c.Get(), window); DestroyWindow(window);
+    if (rc) std::printf("warp_dx12_present_test failed: %d\n", rc);
+    return rc;
 }
