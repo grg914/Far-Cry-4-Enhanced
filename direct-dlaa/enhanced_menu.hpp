@@ -35,6 +35,10 @@ struct Settings {
     int density{0};  // Pass 264: vegetation density per zone type: 0 game, 1 x1.5, 2 x2 (areas loaded afterwards)
     int world{0};    // Pass 264: world loading rings (characters, landmarks, terrain): 0 game, 1 x1.5, 2 x2 (live)
     int blood{0};    // Pass 264: blood decals on surfaces: 0 game, 1 size x1.5 lasting x2, 2 size x2 lasting x3 (new decals)
+    int weaponFov{0}; // Pass 268: weapon (viewmodel) field of view: 0 game, 1..5 = 70/80/90/100/110 degrees (live)
+    int adsSens{0};  // Pass 268: mouse sensitivity while aiming: 0 game, 1..5 = x0.5/x0.75/x1.25/x1.5/x2 (live)
+    int adsZoom{0};  // Pass 268: zoom while aiming (sights and scopes): 0 game, 1..3 = x1.25/x1.5/x2 (live)
+    int water{0};    // Pass 268: water reflection resolution: 0 game, 1 x2 (when the game recreates its reflection target)
     int hdTextures{0}; // Pass 267: HD textures and tree models from the owner's Improved Graphics zip: 0 game, 1 on (next launch, fc4e_mods.ps1)
 };
 
@@ -54,7 +58,7 @@ HRESULT install(const Settings& active) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 22;
+constexpr int kRows = 26;
 // Row 0..15 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
@@ -80,6 +84,14 @@ float worldFactor(int world) noexcept;
 float bloodSize(int blood) noexcept;
 float bloodLife(int blood) noexcept;
 float vibranceAmount(int vibrance) noexcept;
+// Pass 268: weapon rows. Weapon near FOV in degrees (0: the game's), factor on the
+// aiming mouse sensitivity, magnification on the aiming FOV, and the aiming FOV
+// (degrees) giving that magnification over the game's.
+float weaponFovDegrees(int weaponFov) noexcept;
+float adsSensFactor(int adsSens) noexcept;
+float adsZoomFactor(int adsZoom) noexcept;
+float zoomedFov(float gameDegrees, float zoom) noexcept;
+int waterScale(int water) noexcept;
 } // namespace detail
 
 } // namespace fc4menu

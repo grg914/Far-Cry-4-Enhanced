@@ -802,6 +802,38 @@ found by the menu's region scan like the render config. Game values in the
 dump: density 0.5/1/1.5/2, rings 4/4/10/20/1. PhysicConfig already holds
 the engine's highest tier (128 objects, 40 ragdolls): not changed. Logs:
 `engine_config`, `engine_apply`, `menu_apply_world`.
+## Pass 268 — weapon FOV, sensitivity while aiming, aiming zoom, water reflections (2026-12-13)
+
+Owner's request (from the mods: "surtout la FOV et la sensibilité en visée").
+Ideas from FC4 Golden Path 1.48 packages (Selectable Viewmodel FOV, More
+Scope Zoom, Better Reflections), inspiration only: our fields found in FC64,
+our values, written live.
+
+- Weapon properties: class CWeaponProperties (vtable 0x2804280, constructor
+  0xdb0c30, 0x14d0 bytes, one per weapon archetype), found by the menu's
+  region scan. Descriptor offsets (registrations 0xdc4c50 / 0xdc6124 /
+  0xdc6194): IronSight fLookSensitivityFactorMouse 0x378,
+  fIronsightFOVDegrees 0x3a8, fIronsightNearFOVDegrees 0x3ac, transition time
+  0x3b4, fNearFovDegrees 0x454, fDriveAndShootNearFOVDegrees 0x45c. The menu
+  dump holds no weapon, so each object is checked with plausible values at its
+  start and at +0x20, and the base used is logged (`weapon_props base=`).
+- 0x7E17 "Enhanced : FOV de l'arme" (ini `weapon_fov`): 70 / 80 / 90 / 100 /
+  110 degrees on the weapon's near FOV (and drive-and-shoot); aiming keeps the
+  game's own near FOV, so sights stay aligned.
+- 0x7E18 "Enhanced : sensibilité en visée (souris)" (ini `ads_sens`): x0.5 /
+  x0.75 / x1.25 / x1.5 / x2 on the aiming mouse factor; hip-fire sensitivity
+  unchanged.
+- 0x7E19 "Enhanced : zoom en visée" (ini `ads_zoom`): magnification x1.25 /
+  x1.5 / x2 over the game's aiming FOV (tan of the half angle divided).
+- 0x7E1A "Enhanced : reflets de l'eau" (ini `water`): render config water
+  block +0x6c0 (vtable 0x26cff30, registrations 0x12c9f5..:
+  ReflectionTextureSizeX/Y +0x34/+0x38, 1024 x 1024 in the dump) x2. Used when
+  the game recreates its reflection target (water quality changed, or next
+  launch).
+- Logs: `weapon_props`, `weapon_skipped`, `weapon_apply`, `water_config`,
+  `water_apply`, `menu_apply_weapon`. Game values written since our last write
+  (archetype reloaded, quality changed) become the base again.
+
 ## Pass 267 — HD textures and tree models from the owner's own zip (2026-12-13)
 
 Owner's request, for personal use: the HD textures and tree / vegetation

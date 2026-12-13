@@ -1,5 +1,6 @@
 // Far Cry Enhanced rows: entry indexes and value clamping.
 #include "enhanced_menu.hpp"
+#include <cmath>
 #include <cstdio>
 
 namespace {
@@ -26,8 +27,10 @@ int main() {
     check(ourRow(0x7E12, &row) && row == 17, "post target row");
     check(ourRow(0x7E14, &row) && row == 19, "world row");
     check(ourRow(0x7E15, &row) && row == 20, "blood row");
-    check(ourRow(0x7E16, &row) && row == 21, "last row");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E17, &row) && !ourRow(0x48, &row), "game rows");
+    check(ourRow(0x7E16, &row) && row == 21, "hd textures row");
+    check(ourRow(0x7E17, &row) && row == 22, "weapon fov row");
+    check(ourRow(0x7E1A, &row) && row == 25, "last row");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E1B, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -77,7 +80,22 @@ int main() {
     check(bloodSize(0) == 1.f && bloodSize(1) == 1.5f && bloodSize(2) == 2.f && bloodLife(0) == 1.f && bloodLife(2) == 3.f, "blood factors");
     s = withValue(s, 21, 1); check(s.hdTextures == 1 && s.blood == 2, "hd textures");
     s = withValue(s, 21, 2); check(s.hdTextures == 1, "hd textures range");
-    s = withValue(s, 22, 0); check(s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
+    s = withValue(s, 22, 5); check(s.weaponFov == 5 && s.hdTextures == 1, "weapon fov");
+    s = withValue(s, 22, 6); check(s.weaponFov == 5, "weapon fov range");
+    s = withValue(s, 23, 1); check(s.adsSens == 1, "ads sens");
+    s = withValue(s, 24, 3); check(s.adsZoom == 3, "ads zoom");
+    s = withValue(s, 24, 4); check(s.adsZoom == 3, "ads zoom range");
+    s = withValue(s, 25, 1); check(s.water == 1, "water");
+    s = withValue(s, 25, 2); check(s.water == 1, "water range");
+    check(weaponFovDegrees(0) == 0.f && weaponFovDegrees(1) == 70.f && weaponFovDegrees(5) == 110.f && weaponFovDegrees(6) == 0.f, "weapon fov degrees");
+    check(adsSensFactor(0) == 1.f && adsSensFactor(1) == 0.5f && adsSensFactor(5) == 2.f && adsSensFactor(9) == 1.f, "ads sens factors");
+    check(adsZoomFactor(0) == 1.f && adsZoomFactor(3) == 2.f && zoomedFov(60.f, 1.f) == 60.f, "ads zoom factors");
+    {   // x2 magnification: tan(half angle) halves
+        const float z = zoomedFov(60.f, 2.f);
+        check(std::fabs(std::tan(z * 0.5f * 3.14159265f / 180.f) - 0.5f * std::tan(30.f * 3.14159265f / 180.f)) < 1e-4f && z < 60.f, "zoomed fov");
+    }
+    check(waterScale(0) == 1 && waterScale(1) == 2, "water scale");
+    s = withValue(s, 26, 0); check(s.water == 1 && s.adsZoom == 3 && s.adsSens == 1 && s.weaponFov == 5 && s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
     check(groupFactor(Group::Lod, 0, 0) == 1.f && groupFactor(Group::Lod, 1, 0) == 0.6f && groupFactor(Group::Lod, 2, 0) == 0.35f, "lod factor");
     check(groupFactor(Group::Vegetation, 2, 0) == 0.3f && groupFactor(Group::Vegetation, 3, 0) == 1.f, "vegetation factor");
     check(groupFactor(Group::Shadows, 2, 0) == 1.f && groupFactor(Group::Shadows, 1, 1) == 2.f && groupFactor(Group::Shadows, 2, 2) == 5.f &&
