@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "as_of": "2026-12-10",
+  "as_of": "2026-12-13",
   "source_commit": "8d1bb532dea3760124c4f8bd583e29b7d574bda8",
   "verified_ci": {
     "number": 796,
@@ -537,7 +537,7 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends Far Cry 4 Enhanced sur https://github.com/grg914/Far-Cry-4-Enhanced. Lis D'ABORD AGENTS.md, docs/session-handoff.md, les champs actuels de docs/project-state.json et docs/pre-dlaa-progress.md. Vérifie HEAD et les CI exactes. Le journal docs/pre-dlaa-project-audit-2026-12-08.md et les campagnes clôturées du registre contiennent les preuves et découvertes : recherche le sujet avant de proposer une modification ou un test. ETAT_AVANCEMENT.txt et la roadmap conservent l'historique, pas une priorité concurrente. Ne répète aucun travail ni capture déjà effectué sans régression, changement de contrat ou nouvelle preuve discriminante; explique la différence. Reprends le prochain blocage concret, pas une ancienne recommandation. Respecte docs/owner-acceptance-criteria.md, docs/offline-first-validation.md, docs/private-ngx-validation-gates.md et les décisions récentes du propriétaire. DLAA natif stable campagne principale puis DLC, DLSS 4.5 Quality ensuite; autres options selon leurs dépendances. Aucun asset propriétaire/SDK privé, secret, force-push ou activation non prouvée. À chaque avancée et avant de terminer une conversation, mets à jour le point de reprise, le registre canonique, l'état A53–A64 et l'historique des découvertes/échecs avec commit, preuves, CI réellement vérifiée, limites, prochain blocage et actions utilisateur déjà faites. Si aucune avancée, ne crée pas de faux progrès. Les commandes Windows doivent toujours inclure bypass de session et détection CMake via vswhere/PATH, voir guide. Ne demande pas de refaire le nouveau corpus s'il est déjà fourni; exploite-le d'abord. Priorité propriétaire : M1 couverture raster >=95% sur 600 images de scène, M2 chaîne primaire, M3 contrat temporel même image, M4 NGX direct preset M, M5 sortie/repli, M6 campagne principale groupée A validation seule -> B jitter seul -> C DLAA. Ne lance rien avant M1–M5 hors ligne et CI verte, sauf diagnostic permissif privé explicitement autorisé (build et lancement opt-in, jamais preuve A61/A62/A63/release; garde-fous matériels et repli inchangés). Dernière décision propriétaire : prototype-live séparé, premier affichage expérimental avant les 14 sessions; essais visuels privés courts autorisés après régressions ciblées, main strict inchangé; voir AGENTS.md. Liste les refus restants, nomme le nœud du registre et le jalon pour chaque tâche. Pas de micro-preuves hors chemin critique. DLC, DLSS SR, Reflex/HDR/MSAA et autres fonctions après DLAA. Conserve les gates plus strictes existantes jusqu'à réconciliation explicite.",
+  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur gpt-test (base Claude main Pass274 996fea6). Lis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md et docs/private-ngx-validation-gates.md. Vérifie HEAD et CI exactes; ne modifie ni main, ni claude/* ni chatgpt/enhanced-features. Les 16 branches Claude recensées avaient leurs derniers commits fusionnés sur la base. Priorités propriétaire 2026-12-13: corriger bandes bleues bas/droite méthode DLSS Moteur sans recadrage, fiabiliser persistance de tous les réglages avancés, intégrer NR avec deux préférences indépendantes Enhanced/Moteur (off/pre/post), qualité maximale/FPS réels/latence minimale, Frame Generation exclue, NR et Latewarp D3D11 natif avant D3D12. T01 a0c5e28: schéma commun et LocalAppData Windows, parse borné, retry save. T02 eebc57b: alignement moteur multiple de quatre, source t0 et raster de sortie exigés, restauration CS SRV1, clé tailles entrée/sortie, copie détachée. Bandes pas encore vérifiées; jitter matriciel et MRT4/HDR doivent être qualifiés sans double jitter/motion ni upscale. T03 5b610e1: menu natif 38 valeurs (2 préférences NR explicitement en attente), sélecteur fail-closed route/placement, sondes NR E45 et Latewarp E48, politiques originales transférées sélectivement depuis dbd0efb; aucun backend NR réellement lié ni inférence/Frame Generation. DLAA suit Enhanced comme existant. CI base Pass274 49165990808 5/5; aucun run push T01–T03 trouvé car filtre workflow excluait gpt-test; ajouter uniquement gpt-test au filtre, vérification en attente. Conserver le chemin Enhanced historique et les options Claude, ne pas importer en bloc l'ancien runtime ou des assets tiers. Exacte qualification NR native (SDK/identité autorisés, ressources, même session SR, Pre/Post pour chacun, retour natif), Latewarp signature Windows/feature15 (preuve statique E48 seulement), puis exposition comme disponible uniquement après validation réelle. D3D12 présentation Claude existante conservée, aucun nouveau pont NR/FG. Pas de test utilisateur intermédiaire; une campagne privée groupée après contrôles, rollback. Consulter provenance et critères propriétaire; tests SDK-free ne prouvent pas inference RTX. Aucun binaire propriétaire, secret, force-push, promesse de test en arrière-plan. Actualiser registre, journal, prompts identiques et limites à chaque avancée; conserver les gates historiques non résolues. Les commandes PowerShell respectent AGENTS.md.",
   "last_work": {
     "scope": "Pass 93 — fix actual private VS parent-solution MSB1009. Owner actual 8d1bb53 private Windows MSVC19.52/VS18/CMake4.3.1-msvc1 log: 75 Python tests OK, SDK configure and all three DLLs linked, second build fails MSB1009 native_geometry_warmup_test.vcxproj. No receipt, no game launch established. Test-generated temporary base/group reports and crash warnings are fixtures, not actual game events. Root cause: parent Visual Studio solution does not expose direct excluded child target build names. Add parent FC4PrivatePrototypeChecks aggregate with explicit dependencies and exact TARGET_FILE commands for all four existing fixtures. Script invokes only parent aggregate, propagates nonzero exit, receipt remains after checks. SDK-free Windows CI reproduces excluded nested projects using same include and verifies child failure propagation. No renderer changes, no bypass, no reuse/relabel of previous binaries. CI796 exact 8d1bb53 5/5 verified, but private parent graph was not covered. New CI pending; actual private rebuild not yet executed. No original console log or private SDK/assets in Git.",
     "validation": "CI796 5/5; owner private SDK DLL compile/link succeeded, targeted fixture build failed MSB1009; corrected source CI pending.",
@@ -693,6 +693,38 @@
       "base_commit": "7c5bd115fa8fa1a626f6e910063192bc3abc256d",
       "scope": "private opt-in camera-only native DLAA, fast native route arming; no strict milestone promotion",
       "game_verified": false
-    }
+    },
+    "gpt_test": "Verify exact CI, correct failures; full matrix jitter and geometry, qualified NR adapter and live placements, preserve rollback, no owner intermediate trial"
+  },
+  "gpt_test": {
+    "branch": "gpt-test",
+    "base_commit": "996fea66f7bc7831f5dc5ed4996e620529453173",
+    "base_ci": {
+      "run": 49165990808,
+      "jobs": "5/5",
+      "verified": true
+    },
+    "source_checkpoint": "5b610e1b646be408a3e76495a0345a0e78467042",
+    "claude_branches_checked": 16,
+    "t01": "a0c5e28783b9e99b7b19c4a2f7741b85db4d2053",
+    "t02": "eebc57bab37d4efd0f54f5f406742a1c4e0b8985",
+    "t03": "5b610e1b646be408a3e76495a0345a0e78467042",
+    "source_nr_latewarp": "dbd0efb9b03f5aa527b176996b2b2d0f845964e2",
+    "nr_preferences": {
+      "enhanced": "nr_enhanced",
+      "motor": "nr_motor",
+      "choices": [
+        "off",
+        "preSR",
+        "postSR"
+      ],
+      "effective": "off",
+      "private_execution": false
+    },
+    "fg": false,
+    "band_fix_verified": false,
+    "menu_persistence_game_verified": false,
+    "ci": "T01-T03 no push runs; gpt-test excluded from branch filter, enable branch in this commit",
+    "next": "Verify exact CI, correct failures; full matrix jitter and geometry, qualified NR adapter and live placements, preserve rollback, no owner intermediate trial"
   }
 }
