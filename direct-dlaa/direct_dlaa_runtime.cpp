@@ -129,7 +129,7 @@ std::atomic<uint64_t> gDofPatches{0};
 // cbuffer CViewportShaderParameterProvider), read when the game writes it; a few
 // shaders are enough to learn the shared buffer. Never changed here.
 constexpr uint64_t kVtKindFov = 1ull << 60;
-// Pass 264: off. In the 12:29 trial every buffer read held 90 whatever the
+// Pass 263: off. In the 12:29 trial every buffer read held 90 whatever the
 // FOV factor (not the player camera), and the 64 shaders filled the buffer
 // table that the DOF and terrain patches need.
 constexpr bool kReadCameraFov = false;
