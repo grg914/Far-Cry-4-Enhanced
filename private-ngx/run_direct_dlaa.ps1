@@ -58,7 +58,7 @@ function Remove-Proxy {
     return $true
 }
 
-# Pass 256: mods chosen in the in-game menu (rows "Mod : ..."). fc4e_mods.ps1
+# Pass 257: mods chosen in the in-game menu (rows "Mod : ..."). fc4e_mods.ps1
 # and its pins are copied to <work>\mods, where the menu's restart helper also
 # runs them; -Apply merges the owner's mod files into data_win32\patch_hd
 # before the game starts, -Restore puts the stock pair back at the end.

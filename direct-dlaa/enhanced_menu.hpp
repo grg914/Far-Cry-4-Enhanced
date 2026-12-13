@@ -23,7 +23,7 @@ struct Settings {
     int mip0{0};     // 0 game, 1 AlwaysMip0Loading: full-resolution texture files always loaded (textures loaded afterwards)
     int detail{0};   // terrain detail texture distances: 0 game (200 m), 1 x2, 2 x3 (live)
     int sharp{0};    // Pass 255: ground/road virtual texture mip bias: 0 game, 1 -1 level, 2 -2 levels (live)
-    // Pass 256: owner's third-party mods, merged into data_win32\patch_hd by
+    // Pass 257: owner's third-party mods, merged into data_win32\patch_hd by
     // private-ngx/fc4e_mods.ps1 before the game starts (next launch).
     int modGraphics{0};  // 0 off, 1 Improved Graphics 1.1
     int modBlood{0};     // 0 off, 1 Blood Size Splatter

@@ -65,7 +65,7 @@ Pass 110 — CryHook5 native scripting reference and CI reconciliation: Owner re
 
 - NVIDIA NVAPI (https://github.com/NVIDIA/nvapi, licence MIT) — Pass 208 : seuls les identifiants publics de nvapi_QueryInterface (NvAPI_Initialize 0x0150e828, NvAPI_D3D_SetSleepMode 0xac1ca9e0, NvAPI_D3D_Sleep 0x852cd1d2, NvAPI_D3D_SetLatencyMarker 0xd9984c05) et la disposition des structures NV_SET_SLEEP_MODE_PARAMS_V1 / NV_LATENCY_MARKER_PARAMS_V1 sont repris ; aucun en-tête ni bibliothèque NVIDIA n'est copié dans le dépôt. nvapi64.dll est chargé depuis System32 (installé par le pilote).
 
-## Owner's third-party mods (Pass 256, 2026-12-13)
+## Owner's third-party mods (Pass 257, 2026-12-13)
 
 Integrated as local merges of the owner's own downloads, never stored or
 redistributed here (pins only, `private-ngx/mod-sources.json`). The owner

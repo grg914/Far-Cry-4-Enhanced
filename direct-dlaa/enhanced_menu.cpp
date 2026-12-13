@@ -222,7 +222,7 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Distance jusqu'\u00e0 laquelle le sol et les routes gardent leur texture d\u00e9taill\u00e9e (gravier, terre) au lieu de la version lointaine lisse. Appliqu\u00e9 tout de suite.", kDetail, 3, gShown.detail);
     addSelector(kFirstIndex + 8, L"Enhanced : nettet\u00e9 du sol et des routes",
         L"Far Cry Enhanced. Le moteur peint le sol et les routes plus finement au loin (texture virtuelle 2x ou 4x plus d\u00e9taill\u00e9e). Plus de travail pour le moteur. Appliqu\u00e9 tout de suite.", kSharp, 3, gShown.sharp);
-    // Pass 256: third-party mods (files from the owner's PC, merged before the game starts).
+    // Pass 257: third-party mods (files from the owner's PC, merged before the game starts).
     addSelector(kFirstIndex + 9, L"Mod : Improved Graphics",
         L"Mod d'auteur tiers (Nexus Mods, mod 115). Profils de rendu et v\u00e9g\u00e9tation am\u00e9lior\u00e9s : distances, ombres, filtrage. Pris en compte au prochain lancement du jeu.", kOnOff, 2, gShown.modGraphics);
     addSelector(kFirstIndex + 10, L"Mod : Blood Size Splatter",
@@ -288,7 +288,7 @@ DWORD WINAPI restartThread(void*) {
     wchar_t log[MAX_PATH]{};
     const DWORD logLen = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", log, MAX_PATH);
     if (!logLen || logLen >= MAX_PATH || std::wcschr(log, L'\'')) wcscpy_s(log, L"NUL");
-    // Pass 256: the mods rows are merged into data_win32\patch_hd by
+    // Pass 257: the mods rows are merged into data_win32\patch_hd by
     // <work>\mods\fc4e_mods.ps1 (copied there by run_direct_dlaa.ps1) once
     // the game has ended, before it starts again.
     wchar_t mods[MAX_PATH]{};
@@ -718,7 +718,7 @@ void applyPresetEnvironment(int preset) noexcept {
     SetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", preset >= 1 && preset <= 3 ? names[preset] : nullptr);
 }
 
-// Pass 256: mods chosen in the menu and what fc4e_mods.ps1 last put in
+// Pass 257: mods chosen in the menu and what fc4e_mods.ps1 last put in
 // data_win32 (<work>\mods\applied.txt, first line).
 void logMods(const Settings& s) noexcept {
     char applied[200] = "none";

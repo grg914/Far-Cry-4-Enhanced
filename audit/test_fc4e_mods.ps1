@@ -1,4 +1,4 @@
-# Pass 256: synthetic end-to-end test of private-ngx/fc4e_mods.ps1 (no game
+# Pass 257: synthetic end-to-end test of private-ngx/fc4e_mods.ps1 (no game
 # file, no third-party mod): a tiny stock patch_hd, a mod zip with one new and
 # one changed entry, a Blood-like .a3 package. Import, Apply, re-Apply, Restore.
 # Runs under Windows PowerShell 5.1 (the owner's) in CI, and under pwsh.

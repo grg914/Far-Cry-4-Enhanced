@@ -143,7 +143,18 @@ or a value outside +-8 is left alone. Logs: `vt_shader`, `vt_buffer`,
 `vt_buffer_mixed`, `vt_bias_patch game= new= next=`, `vt_bias` summary every
 ~20 s.
 
-Pass 256 adds the "Mod : ..." rows (owner's third-party mods, next launch):
+780da92 trial: 13 terrain shaders found (slots 3/4/6, offset 16, cbuffer 32 B)
+but `draws=0`: only ~90-100 draws per frame reach the immediate context; the
+terrain is recorded on deferred contexts by worker threads, which the
+render-thread filter skipped. Pass 256: the last pixel shader is kept per
+thread, buffers go into a lock-free table, Map/Unmap/UpdateSubresource patch
+on every context and thread; CreateDeferredContext (device slot 27) compares
+the deferred methods with the immediate ones and hooks them separately if they
+differ (`vt_deferred_context same_methods=`, `vt_deferred_hooks`,
+`vt_context deferred`). Summary: `vt_bias ... draws_immediate= draws_deferred=
+contexts=`.
+
+Pass 257 adds the "Mod : ..." rows (owner's third-party mods, next launch):
 0x7E0A Improved Graphics (ini `mods_graphics`), 0x7E0B Blood Size Splatter
 (`mods_blood`), 0x7E0C armes: jeu / FC4E Weapons 014 / Competent Weapons
 (`mods_weapons`; the two weapon mods change 57 of the same files, so one or

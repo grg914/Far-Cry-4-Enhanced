@@ -1,4 +1,4 @@
-# Pass 256: the owner's third-party mods, chosen in the in-game Enhanced menu
+# Pass 257: the owner's third-party mods, chosen in the in-game Enhanced menu
 # (rows "Mod : ..."), merged into data_win32\patch_hd.fat/.dat before Far Cry 4
 # starts. Private and local: the mod files come from the owner's own PC, are
 # checked against the pins of mod-sources.json and are never published.
