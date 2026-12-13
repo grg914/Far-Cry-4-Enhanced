@@ -748,7 +748,18 @@ sharpening / vibrance rows also work there, always on the final image. Log:
 WARP test `warp_final_post_test`; runtime test 6e checks the DLSS output is
 left alone when the final image is chosen.
 
-## Pass 263 — firing frames alternate with normal frames (soft shadows)
+## Pass 263 — FOV row without the GPU camera reading (2026-12-13)
+
+Trial 12:29 local (a25264f, Quality K): every `_CameraDirection_FOVDeg`
+read held 90 whatever FOVScaleFactor was (a buffer of another camera), so
+the learned ratio grew and the factor drifted from 1.89 to 1.75 in a few
+minutes. The reading is switched off (`kReadCameraFov`, its 64 shaders also
+filled the buffer table needed by DOF/terrain patches) and the row uses the
+fixed reference only: 1.0 = 75° across at 16:9, converted with the display's
+width / height (120° at 16:9 = factor 1.89). `fov_apply target_h= aspect=
+scale=`. Same trial: DOF shaders found (5) but never drawn while playing
+(`dof_off patches=0`).
+## Pass 264 — firing frames alternate with normal frames (soft shadows)
 
 Combined trial a25264f (Quality K, soft shadows, 12:29 local): Pass 261
 holds (`shrunk_live` 21-30, no cap), but firing pixelated distant scenery,

@@ -129,6 +129,10 @@ std::atomic<uint64_t> gDofPatches{0};
 // cbuffer CViewportShaderParameterProvider), read when the game writes it; a few
 // shaders are enough to learn the shared buffer. Never changed here.
 constexpr uint64_t kVtKindFov = 1ull << 60;
+// Pass 264: off. In the 12:29 trial every buffer read held 90 whatever the
+// FOV factor (not the player camera), and the 64 shaders filled the buffer
+// table that the DOF and terrain patches need.
+constexpr bool kReadCameraFov = false;
 std::atomic<unsigned> gFovShaders{0};
 std::atomic<float> gCameraFovDeg{0.f};
 std::atomic<bool> gFovTracking{false}; // reads only while the menu's FOV row asks
@@ -374,7 +378,7 @@ struct Render {
     // distant landscape shimmer). Adoption now needs a previous frame with no
     // hash anchor at all.
     bool hashDrawnThisFrame{}; unsigned hashResumeLogs{};
-    // Pass 263: the Pass 257 gate (no adoption in a frame that follows a frame
+    // Pass 264: the Pass 257 gate (no adoption in a frame that follows a frame
     // with the listed anchor) also refused the firing frames, which alternate
     // with normal ones (a25264f trial, soft shadows: miss / ok / miss...,
     // motion=1 anchor=0): DLSS fell back and the image pixelated while
@@ -828,7 +832,7 @@ void noteVtShader(const void* sh, const void* code, size_t size, bool vertex) no
         }
         return;
     }
-    if (!has && gFovShaders.load(std::memory_order_relaxed) < 64) {
+    if (kReadCameraFov && !has && gFovShaders.load(std::memory_order_relaxed) < 64) {
         fc4direct::CbVariable f{};
         if (fc4direct::findCbVariable(code, size, "_CameraDirection_FOVDeg", &f) && f.size == 16 && f.offset % 16 == 0 && f.offset + 16 <= f.cbSize) {
             vtStore(sh, (1ull << 63) | kVtKindFov | (16ull << 56) | (uint64_t(f.cbSize & 0xffffff) << 32) | (uint64_t(f.slot) << 16) | f.offset);
@@ -2757,7 +2761,7 @@ bool adoptAnchor(ID3D11PixelShader* ps) noexcept {
     }
     return true;
 }
-// Pass 263: an adopted anchor came before the listed anchor in one frame: it
+// Pass 264: an adopted anchor came before the listed anchor in one frame: it
 // is a scene reader of the normal chain, never an anchor (Pass 257 shimmer).
 void dropFrom(ID3D11PixelShader** list, UINT& n, ID3D11PixelShader* ps) noexcept {
     UINT k = 0;
@@ -2790,7 +2794,7 @@ void roleDraw() noexcept {
     if (motion) { if (!gR->motionSeen) captureMotion(); }
     else if (!gR->anchorSeen) { gR->anchorByHash = true; onAnchor(); }
     if (!motion) gR->hashDrawnThisFrame = true;
-    if (gR->currentRole == roleAnchor && gR->adoptedThisFrame) gR->listedAfterAdopt = true; // Pass 263
+    if (gR->currentRole == roleAnchor && gR->adoptedThisFrame) gR->listedAfterAdopt = true; // Pass 264
     if (!motion && !gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
 }
 // ---- DLSS Quality, before the anchor: small twins (Pass 217).
@@ -3353,7 +3357,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (gR->adoptedThisFrame && gR->listedAfterAdopt) unadopt(gR->adoptedThisFrame);
     else if (report.published && gR->adoptedThisFrame && gR->adoptedCount < 16 && !inList(gR->adopted, gR->adoptedCount, gR->adoptedThisFrame))
         gR->adopted[gR->adoptedCount++] = gR->adoptedThisFrame;
-    if (report.motionSeen && !report.anchorSeen) // Pass 263: candidates of a frame without anchor
+    if (report.motionSeen && !report.anchorSeen) // Pass 264: candidates of a frame without anchor
         for (UINT i = 0; i < gR->frameReaderCount && gR->missCandidateCount < 16; ++i)
             if (!inList(gR->missCandidates, gR->missCandidateCount, gR->frameReaders[i]) && !inList(gR->preReaders, gR->preReaderCount, gR->frameReaders[i])) {
                 gR->missCandidates[gR->missCandidateCount++] = gR->frameReaders[i];
