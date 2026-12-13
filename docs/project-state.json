@@ -1154,7 +1154,11 @@
         "gate_ctest": "19/20",
         "failure": "nr_policy_test.cpp:101 invalid render>output fixture",
         "other_jobs_passed": 3,
-        "windows": "in_progress at inspection"
+        "windows": "completed failure",
+        "jobs": "3/5",
+        "windows_job": 151198573917,
+        "windows_ctest": "65/66",
+        "nr_transport_tests": "passed D3D11, interop, interop_producer"
       },
       "e40": {
         "private_scratch_mode": "--generic-scratch",
@@ -1169,7 +1173,9 @@
         "private_compiled": false,
         "actual_inference": false,
         "live_wired": false,
-        "ci": "pending"
+        "ci": "in_progress at inspection",
+        "source_commit": "1e58b4a6e85f3d5c98321521fd56f9ad139b02d6",
+        "ci_run": 49151869140
       }
     }
   },
