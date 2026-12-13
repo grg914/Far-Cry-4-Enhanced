@@ -65,23 +65,13 @@ Pass 110 — CryHook5 native scripting reference and CI reconciliation: Owner re
 
 - NVIDIA NVAPI (https://github.com/NVIDIA/nvapi, licence MIT) — Pass 208 : seuls les identifiants publics de nvapi_QueryInterface (NvAPI_Initialize 0x0150e828, NvAPI_D3D_SetSleepMode 0xac1ca9e0, NvAPI_D3D_Sleep 0x852cd1d2, NvAPI_D3D_SetLatencyMarker 0xd9984c05) et la disposition des structures NV_SET_SLEEP_MODE_PARAMS_V1 / NV_LATENCY_MARKER_PARAMS_V1 sont repris ; aucun en-tête ni bibliothèque NVIDIA n'est copié dans le dépôt. nvapi64.dll est chargé depuis System32 (installé par le pilote).
 
-## Owner's third-party mods (Pass 257, 2026-12-13)
+## Owner's third-party mods — ideas only (2026-12-13)
 
-Integrated as local merges of the owner's own downloads, never stored or
-redistributed here (pins only, `private-ngx/mod-sources.json`). The owner
-states they have the authors' permission; credits shown in the menu rows.
-
-| Mod | Source | What is used |
-| --- | --- | --- |
-| Improved Graphics 1.1 | Nexus Mods FC4 mod 115 | its patch_hd entries (render/engine profiles, sampler states, vegetation) |
-| Blood Size Splatter 1.0 (op1344) | Nexus Mods FC4 mod 152 | generated/databases/generic/decal.ndb |
-| FC4E Weapons and Attachments 014 | Nexus Mods FC4 mod 17 | its patch_hd entries (weapons, attachments, textures) |
-| Competent Weapons 1.4 | Nexus Mods FC4 mod 59 | its patch_hd entries (weapon archetypes) |
-
-Reviewed, not integrated: FOV Mod (mod 95: its FC64.dll is another game build,
-its archive part matches native-builder/viewmodel.py), FC4Hook 1.24 (mod 185:
-Steam build, inline hooks refused by the owner's build; technique notes only),
-Fixed 16x AF (mod 126: license forbids modification; menu AF16 row exists),
-RTGI Realistic Visual 3.0 (mod 116: ReShade preset needing paid iMMERSE Pro),
-SweetFX Ultra Realism (mod 11: values only, possible own post-process later),
-Golden Path 1.48 (native-builder golden-audit.json, not yet in the menu).
+The owner's downloaded mods were studied to see which engine settings they
+change and in which direction. Nothing from them is copied, merged or
+derived here (no files, resources, textures, shaders or values): any feature
+inspired by them is our own implementation, with values chosen and tested by
+us. Inspiration credited to: Improved Graphics 1.1, Blood Size Splatter 1.0
+(op1344), FC4E Weapons and Attachments 014, Competent Weapons, FC4 FOV Mod,
+FC4Hook 1.24, FC4 Golden Path 1.48, RTGI Realistic Visual 3.0, SweetFX Ultra
+Realism, Fixed 16x AF (Ev3rgr33n).
