@@ -870,7 +870,7 @@
     "mip_bias_toggle": "Integrated on this branch: -SansMipBias sets FC4_DIRECT_DLSS_MIPBIAS=0 only when present; unset otherwise. Sidecar SHA-256 ownership prevents overwriting or deleting pre-existing/modified files.",
     "neural_rendering": {
       "checkpoint": "E23-NR official D3D11 controlled preflight",
-      "status": "official_sdk_and_native_api_unconfirmed_ci_pending",
+      "status": "official_sdk_and_native_api_unconfirmed_preflight_ci_passed",
       "available": false,
       "default_enabled": false,
       "baseline_commit": "d1be8aa3780e0730edd39450f9d8a65cc7dfc890",
@@ -880,7 +880,7 @@
       "runtime_modified": false,
       "main_modified": false,
       "game_verified": false,
-      "next": "No repeated module snapshots. Require per-feature evaluation witness or authorized official native D3D11 SDK contract; retain NR disabled and Claude handoff.",
+      "next": "Compare owner Last Light inventory once; require official native D3D11 NR SDK or per-feature evaluation evidence. No bridge or activation.",
       "policy": "neural-rendering/nr_policy.hpp",
       "test": "neural-rendering/nr_policy_test.cpp",
       "prior_policy_commit": "69f9d0a4fcd49f8416d75d592db368e77df731d1",
@@ -929,6 +929,15 @@
           "d3d12_both": true,
           "nr_dll_both": true,
           "setting_or_restart_independently_verified": false
+        },
+        "external_hybrid_evidence": {
+          "checked": "2026-12-13",
+          "wine_bug": 60916,
+          "wine_comment_date": "2026-12-02",
+          "optiscaler_wiki_date": "2026-10-25",
+          "d3d12_device_reported": true,
+          "internal_dx12_interop_reported": true,
+          "nr_evaluation_api_proven": false
         }
       },
       "e23_commit": "2aeb6387f6f718a85916374086517f2dc5c1b4c0",
@@ -937,6 +946,12 @@
         "commit": "e13b8ef978ec7bd9466365b2f0ce65eaad51be85",
         "run": 49092841323,
         "jobs": "5/5"
+      },
+      "metro_last_light_reference": {
+        "status": "owner inventory requested; report pending",
+        "steam_dx11_requirement": true,
+        "nextgen_dlss_update": "2026-10-22",
+        "script_commit": "1479e7a5276d1a5ff41ca5bb8c59a114eaf1c6ed"
       }
     }
   },
