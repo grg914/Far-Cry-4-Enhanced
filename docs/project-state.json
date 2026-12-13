@@ -537,7 +537,7 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur https://github.com/grg914/Far-Cry-4-Enhanced/tree/chatgpt/enhanced-features. Ne modifie ni main ni les autres branches; aucun merge, rebase ou force-push. Vérifie HEAD/CI exacts. Dernier état E43-NR: priorité propriétaire au NR D3D11 natif avant D3D12; création/évaluation D3D11 isolées implémentées, non compilées/exécutées. Voir docs/hybrid-hdr-plan.md et docs/dlssnr-community-core-reference.md. Dernière CI verte E40 49151869140 5/5, 66/66 CTest; E43 privé non compilé et exclu de la CI publique. Aucun build SDK privé ni essai jeu de cette branche.\nLis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/external-source-registry.md, docs/owner-acceptance-criteria.md, docs/offline-first-validation.md et docs/private-ngx-validation-gates.md.\nPropriétaire autorise la réutilisation FarCry4-DLSS (MIT, notice conservée). Référence épinglée 41debd3a869329e584679b3b53b0b9827950c0c93ff38e9b7a8922d947712647. Priorité hybride: garder Legacy HDR et backend NGX/Reflex/menu, qualifier SubResolution interne sans double réduction ni double upscale, puis MRT4 natif et jitter matriciel. Native SDR = contrôle comparatif séparé. Ne pas activer le chemin natif avant preuves statiques FC64, durée de vie/rollback, résolution réelle et publication HDR; quarantaine XML v0.55 intacte. Le localisateur offline ne prouve pas le contrat vivant.\nMotionHybrid/Validity/JitterCorrection/ZeroValid OFF par défaut; provenance MRT4 même image déjà implantée, couverture et conventions non prouvées. Comparer -MotionZeroValid vs sentinelle, signe, unité et jitter sans doubler mouvement caméra. Jitter viewport et projection exclusifs. HairWorks/fourrure/terrain seulement après audit ciblé.\nPréserver E20-HDR query guard, quatre fixtures privées, Pass241 profondeur/stencil, Pass242 rollback sidecar, -SansMipBias. NR: E33 transport WARP sans copies inter-API supplémentaires, E43 Create/Evaluate D3D11 natif privé prioritaire, recette expérimentale, vérifier pixels puis coexistence SR; E42 D3D12 en réserve sans activation ni intégration avant blocage natif concret; E40 scratch indépendant; E39 contrôleur Pre-SR à taille interne et Post-SR à taille sortie, seam onAnchor documenté; aucune inférence réelle, contrat Direct3D et coexistence encore à qualifier. Ne pas inventer de backend ou menu inerte.\nAvant tout jeu, quatre fixtures privées et reçu exact, qualification groupée en campagne principale puis DLC. Comparer Legacy HDR, Native SDR et Hybrid HDR à réglages identiques; FPS réels, 1% lows, latence, VRAM, qualité et rollback. Preset M pour acceptation 4.5, K comparaison. Aucun SDK/asset propriétaire dans Git; aucune demande d'essai intermédiaire. Commandes Windows autonomes avec bypass session et détection CMake via PATH/vswhere.\nÀ chaque avancée actualise session-handoff, project-state, pre-dlaa-progress, enhanced-parallel, native-hdr-direct-plan, journal technique, ETAT_AVANCEMENT. Garde ce prompt identique dans project-state.json, graphics-enhancement-roadmap.md et ETAT_AVANCEMENT.txt.",
+  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur https://github.com/grg914/Far-Cry-4-Enhanced/tree/chatgpt/enhanced-features. Ne modifie ni main ni les autres branches; aucun merge, rebase ou force-push. Vérifie HEAD/CI exacts. Dernier état E43-NR: priorité propriétaire au NR D3D11 natif avant D3D12; création/évaluation D3D11 isolées implémentées, non compilées/exécutées. Voir docs/hybrid-hdr-plan.md et docs/dlssnr-community-core-reference.md. Dernière CI verte E40 49151869140 5/5, 66/66 CTest; E43 privé non compilé et exclu de la CI publique. Aucun build SDK privé ni essai jeu de cette branche.\nLis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/external-source-registry.md, docs/owner-acceptance-criteria.md, docs/offline-first-validation.md et docs/private-ngx-validation-gates.md.\nPropriétaire autorise la réutilisation FarCry4-DLSS (MIT, notice conservée). Référence épinglée 41debd3a869329e584679b3b53b0b9827950c0c93ff38e9b7a8922d947712647. Priorité hybride: garder Legacy HDR et backend NGX/Reflex/menu, qualifier SubResolution interne sans double réduction ni double upscale, puis MRT4 natif et jitter matriciel. Native SDR = contrôle comparatif séparé. Ne pas activer le chemin natif avant preuves statiques FC64, durée de vie/rollback, résolution réelle et publication HDR; quarantaine XML v0.55 intacte. Le localisateur offline ne prouve pas le contrat vivant.\nMotionHybrid/Validity/JitterCorrection/ZeroValid OFF par défaut; provenance MRT4 même image déjà implantée, couverture et conventions non prouvées. Comparer -MotionZeroValid vs sentinelle, signe, unité et jitter sans doubler mouvement caméra. Jitter viewport et projection exclusifs. HairWorks/fourrure/terrain seulement après audit ciblé.\nPréserver E20-HDR query guard, quatre fixtures privées, Pass241 profondeur/stencil, Pass242 rollback sidecar, -SansMipBias. NR: E33 transport WARP sans copies inter-API supplémentaires, E43 Create/Evaluate D3D11 natif privé prioritaire, recette expérimentale, vérifier pixels puis coexistence SR; E42 D3D12 en réserve sans activation ni intégration avant blocage natif concret; E40 scratch indépendant; E39 contrôleur Pre-SR à taille interne et Post-SR à taille sortie, seam onAnchor documenté; aucune inférence réelle, contrat Direct3D et coexistence encore à qualifier. Ne pas inventer de backend ou menu inerte.\nObjectif conjoint: qualité visuelle maximale, FPS réellement rendus maximaux, latence minimale; comparer Pareto à réglages identiques, FG séparé, pas de gain supposé. Avant tout jeu, quatre fixtures privées et reçu exact, qualification groupée en campagne principale puis DLC. Comparer Legacy HDR, Native SDR et Hybrid HDR à réglages identiques; FPS réels, 1% lows, latence, VRAM, qualité et rollback. Preset M pour acceptation 4.5, K comparaison. Aucun SDK/asset propriétaire dans Git; aucune demande d'essai intermédiaire. Commandes Windows autonomes avec bypass session et détection CMake via PATH/vswhere.\nÀ chaque avancée actualise session-handoff, project-state, pre-dlaa-progress, enhanced-parallel, native-hdr-direct-plan, journal technique, ETAT_AVANCEMENT. Garde ce prompt identique dans project-state.json, graphics-enhancement-roadmap.md et ETAT_AVANCEMENT.txt.",
   "last_work": {
     "scope": "Pass241 depth/stencil invalidation policy; Pass242 hash-owned DLAA sidecar rollback; E20-HDR D3D11 query observer guard.",
     "validation": "CI1028 run 48993907425 completed 5/5 on b037269415d70b976c2b833098b14d8667b62759. Windows native CTest 61/61 including native_warp_direct_dlaa; dedicated PowerShell sidecar ownership/rollback test passed; Python gate, full-adapter Windows/Linux and AVM1 compile passed.",
@@ -1239,6 +1239,33 @@
         "actual_inference": false,
         "sr_coexistence": false,
         "live_wired": false
+      },
+      "owner_objective": {
+        "date": "2026-12-13",
+        "goals": [
+          "maximum visual quality",
+          "maximum real rendered FPS",
+          "minimum end-to-end latency"
+        ],
+        "hard_constraints": [
+          "stability",
+          "correctness",
+          "rollback",
+          "existing qualification gates"
+        ],
+        "decision_method": "proposed Pareto comparison at matched settings, no fixed weights or thresholds",
+        "metrics": [
+          "real FPS",
+          "generated/display FPS separately",
+          "1% lows",
+          "CPU/GPU frame time p95/p99",
+          "stage GPU timing",
+          "latency measured or labeled proxy",
+          "VRAM",
+          "visual temporal/HDR quality"
+        ],
+        "reference": "docs/owner-acceptance-criteria.md",
+        "benchmarks_performed": false
       }
     }
   },
