@@ -1,5 +1,5 @@
 // Standalone private NGX discovery and optional initialized capability query.
-// No game hooks, CreateFeature, EvaluateFeature or direct snippet calls.
+// Optional isolated D3D12 creation/retirement, no game hooks, evaluation or direct snippet calls.
 // Optional generic scratch-size queries only; no scratch allocations.
 // Use the general, pinned NGX SDK with the owner's own project identity.
 // Reserved18 is a community NR candidate, NOT an official NR API contract.
@@ -175,9 +175,99 @@ bool scratchQuery(bool d12,NVSDK_NGX_Feature feature,const char* label) {
     if(destroy!=NVSDK_NGX_Result_Success){std::fflush(stdout);ExitProcess(9);}
     return ok;
 }
+// The ordinary NGX D3D12 core route is observed in the pinned community
+// implementation. This deliberately minimal creation recipe is experimental,
+// not a complete NVIDIA D3D12 NR contract. No compatibility runtime.
+[[noreturn]] void creationAbort(const char* reason) noexcept {
+    // Standalone process only. After an ambiguous SDK result or submission,
+    // do not release a handle/map/allocator whose ownership is unproven.
+    std::puts(reason); std::fflush(stdout); ExitProcess(13);
+}
+bool createNr12(ID3D12Device* device,const fs::path& sr,const fs::path& nr) {
+    if(!device||device->GetNodeCount()!=1||
+       module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
+       module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)return false;
+    D3D12_COMMAND_QUEUE_DESC qdesc{};
+    qdesc.Type=D3D12_COMMAND_LIST_TYPE_DIRECT;
+    qdesc.NodeMask=1;
+    ComPtr<ID3D12CommandQueue> queue;
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> list;
+    ComPtr<ID3D12Fence> fence;
+    if(FAILED(device->CreateCommandQueue(&qdesc,IID_PPV_ARGS(queue.GetAddressOf())))||
+       FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+           IID_PPV_ARGS(allocator.GetAddressOf())))||
+       FAILED(device->CreateCommandList(1,D3D12_COMMAND_LIST_TYPE_DIRECT,
+           allocator.Get(),nullptr,IID_PPV_ARGS(list.GetAddressOf())))||
+       FAILED(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(fence.GetAddressOf()))))
+        return false;
+    // Establish a bounded retirement mechanism before calling the runtime.
+    HANDLE event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    if(!event)return false;
+    struct EventOwner {
+        HANDLE h;
+        ~EventOwner(){CloseHandle(h);}
+    } eventOwner{event};
+    NVSDK_NGX_Parameter* p=nullptr;
+    const auto map=NVSDK_NGX_D3D12_GetCapabilityParameters(&p);
+    std::printf("nr_create_map result=0x%08x nonnull=%d\n",static_cast<unsigned>(map),p?1:0);
+    if(map!=NVSDK_NGX_Result_Success&&p)creationAbort("nr_create_map_ownership_unconfirmed");
+    if(map!=NVSDK_NGX_Result_Success||!p)return false;
+    // Observed community D3D12 creation keys, independently expressed.
+    // Exact vendor preset name/value from the locally authorized header;
+    // NVIDIA Remix uses preset B for its lightweight NR network on Vulkan.
+    // No assumed equivalence to SR presets, no guessed style/tuning values.
+    NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Enabled",1u);
+    NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Width",1920u);
+    NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Height",1080u);
+    NVSDK_NGX_Parameter_SetUI(p,NVSDK_NGX_Parameter_CreationNodeMask,1u);
+    NVSDK_NGX_Parameter_SetUI(p,NVSDK_NGX_Parameter_VisibilityNodeMask,1u);
+    NVSDK_NGX_Parameter_SetI(p,NVSDK_NGX_Parameter_DLSSNR_Hint_Render_Preset,
+        NVSDK_NGX_DLSSNR_Hint_Render_Preset_B);
+    // Scratch-size result is NOT an admission criterion: the observed
+    // community direct CreateFeature route does not require that query.
+    if(module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
+       module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)
+        creationAbort("nr_create_module_changed_before_call");
+    NVSDK_NGX_Handle* feature=nullptr;
+    const auto result=NVSDK_NGX_D3D12_CreateFeature(list.Get(),
+        NVSDK_NGX_Feature_Reserved18,p,&feature);
+    std::printf("nr_create result=0x%08x nonnull=%d\n",static_cast<unsigned>(result),feature?1:0);
+    if(result!=NVSDK_NGX_Result_Success||!feature)
+        creationAbort("nr_create_refused_or_partial; no command submission; inconclusive recipe");
+    if(module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
+       module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)
+        creationAbort("nr_create_module_changed_after_call");
+    if(FAILED(list->Close())||FAILED(device->GetDeviceRemovedReason()))
+        creationAbort("nr_create_command_close_or_device_failure");
+    ID3D12CommandList* lists[]{list.Get()};
+    queue->ExecuteCommandLists(1,lists);
+    constexpr UINT64 target=1;
+    if(FAILED(queue->Signal(fence.Get(),target))||
+       FAILED(fence->SetEventOnCompletion(target,event)))
+        creationAbort("nr_create_retirement_signal_failed");
+    if(WaitForSingleObject(event,30000)!=WAIT_OBJECT_0)
+        creationAbort("nr_create_retirement_timeout_or_wait_failure");
+    const auto completed=fence->GetCompletedValue();
+    if(completed==(std::numeric_limits<UINT64>::max)()||completed<target||
+       FAILED(device->GetDeviceRemovedReason()))
+        creationAbort("nr_create_retirement_unproven");
+    const auto release=NVSDK_NGX_D3D12_ReleaseFeature(feature);
+    std::printf("nr_release result=0x%08x\n",static_cast<unsigned>(release));
+    if(release!=NVSDK_NGX_Result_Success)creationAbort("nr_release_failed");
+    const auto destroy=NVSDK_NGX_D3D12_DestroyParameters(p);
+    std::printf("nr_create_destroy_map result=0x%08x\n",static_cast<unsigned>(destroy));
+    if(destroy!=NVSDK_NGX_Result_Success)creationAbort("nr_create_destroy_map_failed");
+    if(FAILED(device->GetDeviceRemovedReason()))creationAbort("nr_create_device_removed_after_release");
+    if(module(L"nvngx_dlss.dll",sr)==ModuleState::unexpected||
+       module(L"nvngx_dlssnr.dll",nr)==ModuleState::unexpected)
+        creationAbort("nr_create_module_changed_after_release");
+    std::puts("nr_create_and_retire_positive_only; no evaluation, no SR coexistence proof");
+    return true;
+}
 int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& project,
     const wchar_t* data,NVSDK_NGX_FeatureCommonInfo& common,
-    const fs::path& sr,const fs::path& nr,bool scratch) {
+    const fs::path& sr,const fs::path& nr,bool scratch,bool create) {
     ComPtr<ID3D11Device> d11;
     ComPtr<ID3D11DeviceContext> c11;
     ComPtr<ID3D12Device> device12;
@@ -247,6 +337,9 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
         }
         std::puts(scratchPositive?"generic_scratch_positive_only":"generic_scratch_inconclusive");
     }
+    bool createPositive=false;
+    if(create&&d12&&control&&positive&&srState==ModuleState::pinned&&nrState==ModuleState::pinned)
+        createPositive=createNr12(device12.Get(),sr,nr);
     const auto shutdown=d12?NVSDK_NGX_D3D12_Shutdown1(device12.Get()):
         NVSDK_NGX_D3D11_Shutdown1(d11.Get());
     std::printf("shutdown result=0x%08x\n",static_cast<unsigned>(shutdown));
@@ -254,19 +347,21 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
     if(srState==ModuleState::unexpected||nrState==ModuleState::unexpected||unexpectedScratchModule)return 4;
     if(!control){std::puts("initialized_sr_control_failed");return 5;}
     if(!positive){std::puts("initialized_nr_capability_not_positive");return 10;}
-    std::puts("initialized_nr_capability_positive_only; no creation or evaluation");
+    std::puts(create?"initialized_nr_capability_positive; see separate creation result":"initialized_nr_capability_positive_only; no creation or evaluation");
     // Lack of residency is not proof of refusal, but is insufficient to
     // attribute this capability result to the reviewed runtime.
     if(nrState!=ModuleState::pinned)return 11;
     if(scratch&&!scratchPositive)return 12;
+    if(create&&!createPositive)return 13;
     return 0;
 }
 #endif
 int run(int argc,wchar_t** argv) {
     const bool scratch=argc==7&&std::wstring_view(argv[6])==L"--generic-scratch";
-    const bool initialized=scratch||(argc==7&&std::wstring_view(argv[6])==L"--initialized-capabilities");
+    const bool create=argc==7&&std::wstring_view(argv[6])==L"--create-nr-d3d12";
+    const bool initialized=create||scratch||(argc==7&&std::wstring_view(argv[6])==L"--initialized-capabilities");
     if((argc!=6&&!initialized)||std::wstring_view(argv[1])!=L"--confirm-authorized-nr-use"){
-        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--initialized-capabilities|--generic-scratch]");
+        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--initialized-capabilities|--generic-scratch|--create-nr-d3d12]");
         return 2;
     }
 #ifndef FC4_NR_CAPABILITY_DEFS
@@ -274,6 +369,7 @@ int run(int argc,wchar_t** argv) {
 #endif
     const std::wstring_view api=argv[2];
     if(api!=L"d3d11"&&api!=L"d3d12")return 2;
+    if(create&&api!=L"d3d12")return 2;
     std::string project;
     const fs::path runtime=argv[4],data=argv[5];
     if(!guid(argv[3],project)||!ordinaryDirectory(runtime)||!ordinaryDirectory(data))return 2;
@@ -336,7 +432,7 @@ int run(int argc,wchar_t** argv) {
     if(!nrSupport){std::puts("reserved18_not_admitted_by_discovery");return 6;}
     std::puts("reserved18_discovery_positive_only");
 #ifdef FC4_NR_CAPABILITY_DEFS
-    if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr,scratch);
+    if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr,scratch,create);
 #endif
     return 0;
 }
