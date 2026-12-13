@@ -6,6 +6,7 @@
 #include "nr_interop_timeline.hpp"
 #include <d3d11_4.h>
 #include <d3d12.h>
+#include <d3dcompiler.h>
 #include <dxgi1_4.h>
 #include <windows.h>
 #include <algorithm>
@@ -175,6 +176,53 @@ int main(int argc,char** argv) {
        FAILED(d11->CreateTexture2D(&sd,nullptr,referenceStage.GetAddressOf()))) return 1;
     if(validateOutputPair(d11.Get(),c.Get(),reference.Get(),td,candidate.Get(),td,
         {width,height})!=D3D11Refusal::none) return 1;
+    // An identical downstream consumer for both hybrid variants. The
+    // optimized path binds the shared texture itself as an SRV; no private
+    // return copy. The shader is a controlled pixel-preserving consumer,
+    // NOT an NR implementation or a proof of Dunia consumer compatibility.
+    ComPtr<ID3D11Texture2D> returnCopy;
+    ComPtr<ID3D11ShaderResourceView> referenceView, copiedView, sharedView;
+    ComPtr<ID3D11UnorderedAccessView> candidateView;
+    if(FAILED(d11->CreateTexture2D(&td,nullptr,returnCopy.GetAddressOf())) ||
+       FAILED(d11->CreateShaderResourceView(reference.Get(),nullptr,referenceView.GetAddressOf())) ||
+       FAILED(d11->CreateShaderResourceView(returnCopy.Get(),nullptr,copiedView.GetAddressOf())) ||
+       FAILED(d11->CreateUnorderedAccessView(candidate.Get(),nullptr,candidateView.GetAddressOf())))
+        return 1;
+    if(FAILED(hr=d11->CreateShaderResourceView(out11.Get(),nullptr,sharedView.GetAddressOf())))
+        return refused("shared FP16 SRV",hr,hardware);
+    static constexpr char shader[]=R"hlsl(
+Texture2D<float4> source : register(t0);
+RWTexture2D<float4> destination : register(u0);
+[numthreads(8,8,1)]
+void main(uint3 tid : SV_DispatchThreadID) {
+    uint w,h;
+    destination.GetDimensions(w,h);
+    if(tid.x<w && tid.y<h)
+        destination[tid.xy]=source.Load(int3(tid.xy,0));
+}
+)hlsl";
+    ComPtr<ID3DBlob> binary,errors;
+    hr=D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,"main","cs_5_0",
+        D3DCOMPILE_OPTIMIZATION_LEVEL3,0,binary.GetAddressOf(),errors.GetAddressOf());
+    if(FAILED(hr)) {
+        if(errors) std::fprintf(stderr,"%s\n",static_cast<const char*>(errors->GetBufferPointer()));
+        return 1;
+    }
+    ComPtr<ID3D11ComputeShader> consumer;
+    if(FAILED(d11->CreateComputeShader(binary->GetBufferPointer(),binary->GetBufferSize(),
+        nullptr,consumer.GetAddressOf()))) return 1;
+    auto consume=[&](ID3D11ShaderResourceView* source) {
+        ID3D11UnorderedAccessView* dest=candidateView.Get();
+        c->CSSetShader(consumer.Get(),nullptr,0);
+        c->CSSetShaderResources(0,1,&source);
+        c->CSSetUnorderedAccessViews(0,1,&dest,nullptr);
+        c->Dispatch((width+7)/8,(height+7)/8,1);
+        // No bound cross-API resource may survive ownership handoff.
+        source=nullptr; dest=nullptr;
+        c->CSSetShaderResources(0,1,&source);
+        c->CSSetUnorderedAccessViews(0,1,&dest,nullptr);
+        c->CSSetShader(nullptr,nullptr,0);
+    };
     InteropTimeline timeline;
     // Native controlled baseline: same private textures, no cross-API work.
     // Reuse the D3D11 fence only for this isolated baseline (separate from interop).
@@ -187,7 +235,7 @@ int main(int argc,char** argv) {
     UINT64 nativeValue=0;
     const auto pixelCount=static_cast<size_t>(width)*height*4;
     Pixels p(pixelCount), poison(pixelCount,0x4400);
-    Samples nativeSamples(frames), interopSamples(frames);
+    Samples nativeSamples(frames), interopSamples(frames), directSamples(frames);
     auto retireNative=[&]() {
         const auto value=++nativeValue;
         if(FAILED(c4->Signal(nativeFence.Get(),value))) failSubmitted("native signal");
@@ -195,10 +243,10 @@ int main(int argc,char** argv) {
         if(!bounded(nativeFence.Get(),value,event.value) ||
            nativeFence->GetCompletedValue()!=value) failSubmitted("native retire");
     };
-    auto prepare=[&](UINT i,bool interop) {
+    auto prepare=[&](UINT i,UINT route) {
         // Distinct content for each route/frame; poison candidate before each
         // measured run so a stale or unwritten output cannot pass readback.
-        const unsigned short base=static_cast<unsigned short>(0x3000+2*i+(interop?1:0));
+        const unsigned short base=static_cast<unsigned short>(0x3000+3*i+route);
         std::fill(p.begin(),p.end(),base);
         for(UINT y=0;y<height;++y) {
             const auto offset=static_cast<size_t>(y)*width*4;
@@ -207,6 +255,7 @@ int main(int argc,char** argv) {
         }
         c->UpdateSubresource(reference.Get(),0,nullptr,p.data(),width*8,0);
         c->UpdateSubresource(candidate.Get(),0,nullptr,poison.data(),width*8,0);
+        c->UpdateSubresource(returnCopy.Get(),0,nullptr,poison.data(),width*8,0);
         retireNative();
     };
     auto verify=[&]() {
@@ -220,9 +269,9 @@ int main(int argc,char** argv) {
             failSubmitted("device removal");
     };
     auto runNative=[&](UINT i) {
-        prepare(i,false);
+        prepare(i,0);
         const auto t=Clock::now();
-        c->CopyResource(candidate.Get(),reference.Get());
+        consume(referenceView.Get());
         const auto value=++nativeValue;
         if(FAILED(c4->Signal(nativeFence.Get(),value))) failSubmitted("native measured signal");
         c->Flush();
@@ -233,8 +282,8 @@ int main(int argc,char** argv) {
         if(i>warmup) nativeSamples.record(submit,complete);
         verify();
     };
-    auto runInterop=[&](UINT i) {
-        prepare(i,true);
+    auto runInterop=[&](UINT i,bool direct) {
+        prepare(i,direct?2:1);
         const auto t=Clock::now();
         FenceValues v;
         if(!timeline.begin(to12->GetCompletedValue(),to11->GetCompletedValue(),v))
@@ -253,7 +302,11 @@ int main(int argc,char** argv) {
         q->ExecuteCommandLists(1,lists);
         if(FAILED(q->Signal(to11.Get(),v.result))) failSubmitted("result signal");
         if(FAILED(c4->Wait(from12.Get(),v.result))) failSubmitted("D3D11 wait");
-        c->CopyResource(candidate.Get(),out11.Get());
+        if(direct) consume(sharedView.Get());
+        else {
+            c->CopyResource(returnCopy.Get(),out11.Get());
+            consume(copiedView.Get());
+        }
         if(FAILED(c4->Signal(from11.Get(),v.retired))) failSubmitted("retire signal");
         c->Flush();
         const double submit=elapsed(t);
@@ -261,21 +314,30 @@ int main(int argc,char** argv) {
            !timeline.retire(to12->GetCompletedValue(),to11->GetCompletedValue()))
             failSubmitted("bounded retirement");
         const double complete=elapsed(t);
-        if(i>warmup) interopSamples.record(submit,complete);
+        if(i>warmup) (direct?directSamples:interopSamples).record(submit,complete);
         verify();
     };
     // Alternate order to reduce systematic warm/cache bias. No claim that
     // the host wall delta is GPU timestamp or game end-to-end latency.
     for(UINT i=1;i<=warmup+frames;++i) {
-        if(i%2) { runNative(i); runInterop(i); }
-        else { runInterop(i); runNative(i); }
+        // Rotate all six orderings, rather than always giving one variant
+        // the same cache position.
+        switch(i%6) {
+        case 0: runNative(i); runInterop(i,false); runInterop(i,true); break;
+        case 1: runNative(i); runInterop(i,true); runInterop(i,false); break;
+        case 2: runInterop(i,false); runNative(i); runInterop(i,true); break;
+        case 3: runInterop(i,false); runInterop(i,true); runNative(i); break;
+        case 4: runInterop(i,true); runNative(i); runInterop(i,false); break;
+        default: runInterop(i,true); runInterop(i,false); runNative(i); break;
+        }
     }
     std::printf("Controlled %s adapter vendor=0x%04x device=0x%04x LUID=%08lx:%08lx, %u x %u, %u warmup + %u measured verified frames per route\n",
         hardware?"hardware":"WARP",ad.VendorId,ad.DeviceId,
         (unsigned long)ad.AdapterLuid.HighPart,(unsigned long)ad.AdapterLuid.LowPart,
         width,height,warmup,frames);
     std::puts("Synthetic copy transport only; excludes upload/readback validation; includes recording, submit, flush and fixture CPU fence retirement. NOT GPU-only or game latency.");
-    nativeSamples.print("Native D3D11: one texture copy");
-    interopSamples.print("D3D11/D3D12: three texture copies and shared fences");
+    nativeSamples.print("Native D3D11: consumer only (lower bound, not NR)");
+    interopSamples.print("D3D11/D3D12: three texture copies + consumer + shared fences");
+    directSamples.print("D3D11/D3D12: two texture copies + direct shared consumer + shared fences");
     return 0;
 }
