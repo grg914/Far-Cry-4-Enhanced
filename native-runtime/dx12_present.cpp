@@ -1,0 +1,391 @@
+#include "dx12_present.hpp"
+#include <d3d11_4.h>
+#include <d3d12.h>
+#include <dxgi1_6.h>
+#include <d3dcompiler.h>
+#include <wrl/client.h>
+#include <windows.h>
+#include <cmath>
+#include <cstring>
+#include <cwchar>
+#include <new>
+using Microsoft::WRL::ComPtr;
+
+namespace fc4native {
+
+// ---- HDR curve (same formulas as the pixel shader below)
+float hdrCurve(float x) noexcept {
+    if (!(x > 0.f)) return 0.f;
+    const float t = x * (10.f * x + 1.3f) / ((9.78f * x + 4.8f) * x + 1.5f);
+    return t > 1.f ? 1.f : t;
+}
+float hdrShoulder(float y, float knee, float maxRatio) noexcept {
+    if (!(y > knee)) return hdrCurve(y);
+    const float tk = hdrCurve(knee);
+    const float slope = (hdrCurve(knee + 0.01f) - tk) / 0.01f;
+    const float room = maxRatio - tk;
+    if (!(room > 0.001f) || !(slope > 0.f)) return hdrCurve(y);
+    return tk + room * (1.f - std::exp(-(y - knee) * slope / room));
+}
+float hdrGain(float y, float knee, float maxRatio) noexcept {
+    const float t = hdrCurve(y);
+    return t > 1e-4f ? hdrShoulder(y, knee, maxRatio) / t : 1.f;
+}
+
+namespace {
+constexpr UINT kBuffers = 3;
+
+constexpr char kVertex[] = R"(
+float4 main(uint i : SV_VertexID) : SV_Position { float2 uv = float2((i << 1) & 2, i & 2); return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); }
+)";
+// Final: the game's back buffer (sRGB-encoded 8/10-bit). Sdr: compose output
+// before the interface. Scene/Bloom: compose inputs (linear). Output: scRGB.
+constexpr char kPixel[] = R"(
+Texture2D<float4> Final : register(t0);
+Texture2D<float4> Sdr : register(t1);
+Texture2D<float4> Scene : register(t2);
+Texture2D<float4> Bloom : register(t3);
+SamplerState Lin : register(s0);
+cbuffer P : register(b0) { float Scale, Knee, MaxRatio, HudTol; float2 InvSize; uint Expand, HasBloom; };
+float3 toLinear(float3 c) { c = saturate(c); return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+float T(float x) { x = max(x, 0); return saturate(x * (10 * x + 1.3) / ((9.78 * x + 4.8) * x + 1.5)); }
+float H(float y) {
+    if (y <= Knee) return T(y);
+    float tk = T(Knee), slope = (T(Knee + 0.01) - tk) / 0.01, room = MaxRatio - tk;
+    if (room <= 0.001 || slope <= 0) return T(y);
+    return tk + room * (1 - exp(-(y - Knee) * slope / room));
+}
+float4 main(float4 pos : SV_Position) : SV_Target {
+    int2 p = int2(pos.xy);
+    float3 f = Final.Load(int3(p, 0)).rgb;
+    float3 lin = toLinear(f);
+    if (Expand) {
+        float3 s = Sdr.Load(int3(p, 0)).rgb;
+        if (all(abs(f - s) <= HudTol)) {
+            float2 uv = (float2(p) + 0.5) * InvSize;
+            float3 sc = Scene.SampleLevel(Lin, uv, 0).rgb;
+            if (HasBloom) sc += Bloom.SampleLevel(Lin, uv, 0).rgb;
+            float y = max(dot(sc, float3(0.2126, 0.7152, 0.0722)), 0);
+            float t = T(y);
+            if (y > Knee && t > 1e-4) lin *= H(y) / t;
+        }
+    }
+    return float4(lin * Scale, 1);
+}
+)";
+
+struct SharedTexture {
+    ComPtr<ID3D11Texture2D> d11;
+    ComPtr<ID3D12Resource> d12;
+    ComPtr<ID3D11RenderTargetView> rtv;
+    UINT w{}, h{}; DXGI_FORMAT f{};
+    void reset() noexcept { rtv.Reset(); d12.Reset(); d11.Reset(); w = h = 0; f = DXGI_FORMAT_UNKNOWN; }
+};
+struct SharedFence { ComPtr<ID3D12Fence> d12; ComPtr<ID3D11Fence> d11; };
+
+// Windows "SDR content brightness" of the display named by the output (nits).
+float windowsSdrWhite(const wchar_t* gdiName) noexcept {
+    UINT32 np = 0, nm = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) != ERROR_SUCCESS || !np || np > 64 || nm > 128) return 0.f;
+    DISPLAYCONFIG_PATH_INFO paths[64]; DISPLAYCONFIG_MODE_INFO modes[128];
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths, &nm, modes, nullptr) != ERROR_SUCCESS) return 0.f;
+    for (UINT32 i = 0; i < np; ++i) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME src{};
+        src.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME; src.header.size = sizeof(src);
+        src.header.adapterId = paths[i].sourceInfo.adapterId; src.header.id = paths[i].sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&src.header) != ERROR_SUCCESS || std::wcscmp(src.viewGdiDeviceName, gdiName) != 0) continue;
+        struct { DISPLAYCONFIG_DEVICE_INFO_HEADER header; ULONG level; } white{}; // DISPLAYCONFIG_SDR_WHITE_LEVEL
+        white.header.type = static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(11);  // DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL
+        white.header.size = sizeof(white);
+        white.header.adapterId = paths[i].targetInfo.adapterId; white.header.id = paths[i].targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&white.header) != ERROR_SUCCESS || !white.level) return 0.f;
+        return float(white.level) / 1000.f * 80.f;
+    }
+    return 0.f;
+}
+
+bool convertibleSdr(DXGI_FORMAT f) noexcept {
+    switch (f) {
+    case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+    case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: case DXGI_FORMAT_R10G10B10A2_UNORM: return true;
+    default: return false;
+    }
+}
+DXGI_FORMAT chainFormatFor(DXGI_FORMAT f) noexcept { // flip chains take no _SRGB formats
+    if (f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) return DXGI_FORMAT_B8G8R8A8_UNORM;
+    if (f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) return DXGI_FORMAT_R8G8B8A8_UNORM;
+    return f;
+}
+struct Restore {
+    ID3D11DeviceContext1* ctx; ComPtr<ID3DDeviceContextState> old;
+    Restore(ID3D11DeviceContext1* c, ID3DDeviceContextState* s) : ctx(c) { ctx->SwapDeviceContextState(s, old.GetAddressOf()); }
+    ~Restore() { ctx->ClearState(); ctx->SwapDeviceContextState(old.Get(), nullptr); }
+};
+} // namespace
+
+struct Dx12Presenter::Impl {
+    enum class State { undecided, running, off } state{State::undecided};
+    const char* why{""};
+    HWND window{};
+    ComPtr<ID3D11Device5> d11;
+    ComPtr<ID3D11DeviceContext4> c11;
+    ComPtr<IDXGIFactory5> factory;
+    ComPtr<ID3D12Device> d12;
+    ComPtr<ID3D12CommandQueue> queue;
+    ComPtr<IDXGISwapChain4> chain;
+    struct Picture { ComPtr<ID3D12Resource> tex; ComPtr<ID3D12CommandAllocator> alloc; ComPtr<ID3D12GraphicsCommandList> list; UINT64 usedBy{}; } pics[kBuffers];
+    SharedTexture shared;
+    SharedFence d11Done, d12Done;
+    HANDLE event{};
+    UINT64 frame{};
+    UINT w{}, h{}; DXGI_FORMAT gameFormat{}, format{};
+    bool tearing{};
+    // HDR pass (D3D11)
+    bool hdrAttempted{}, hdrFailed{};
+    ComPtr<ID3DDeviceContextState> scratch;
+    ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11PixelShader> ps;
+    ComPtr<ID3D11Buffer> params; ComPtr<ID3D11RasterizerState> raster; ComPtr<ID3D11SamplerState> sampler;
+    ComPtr<ID3D11Texture2D> copy; ComPtr<ID3D11ShaderResourceView> copySrv; D3D11_TEXTURE2D_DESC copyDesc{};
+    // display
+    bool displayHdr{}; float maxLum{}, sdrWhite{}; unsigned displayCheck{};
+    PresenterStats st{};
+    double copyAcc{}; unsigned copyN{};
+    LARGE_INTEGER qpf{};
+
+    bool fail(const char* reason) noexcept { why = reason; state = State::off; return false; }
+
+    void waitFor(UINT64 value) noexcept {
+        if (!value || d12Done.d12->GetCompletedValue() >= value) return;
+        if (SUCCEEDED(d12Done.d12->SetEventOnCompletion(value, event))) WaitForSingleObject(event, 2000);
+    }
+    void idle() noexcept { if (frame) waitFor(frame); }
+
+    bool makeShared(UINT tw, UINT th, DXGI_FORMAT f) noexcept {
+        if (shared.d11 && shared.w == tw && shared.h == th && shared.f == f) return true;
+        shared.reset();
+        D3D11_TEXTURE2D_DESC td{}; td.Width = tw; td.Height = th; td.MipLevels = td.ArraySize = td.SampleDesc.Count = 1;
+        td.Format = f; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        td.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED;
+        if (FAILED(d11->CreateTexture2D(&td, nullptr, shared.d11.GetAddressOf()))) return false;
+        ComPtr<IDXGIResource1> res; HANDLE handle{};
+        if (FAILED(shared.d11.As(&res)) || FAILED(res->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &handle))) { shared.reset(); return false; }
+        const HRESULT hr = d12->OpenSharedHandle(handle, IID_PPV_ARGS(shared.d12.GetAddressOf()));
+        CloseHandle(handle);
+        if (FAILED(hr) || FAILED(d11->CreateRenderTargetView(shared.d11.Get(), nullptr, shared.rtv.GetAddressOf()))) { shared.reset(); return false; }
+        shared.w = tw; shared.h = th; shared.f = f;
+        return true;
+    }
+    bool makeFence(SharedFence& sf) noexcept {
+        HANDLE handle{};
+        if (FAILED(d12->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(sf.d12.GetAddressOf()))) ||
+            FAILED(d12->CreateSharedHandle(sf.d12.Get(), nullptr, GENERIC_ALL, nullptr, &handle))) return false;
+        const HRESULT hr = d11->OpenSharedFence(handle, IID_PPV_ARGS(sf.d11.GetAddressOf()));
+        CloseHandle(handle);
+        return SUCCEEDED(hr);
+    }
+    bool takeBuffers() noexcept {
+        for (UINT i = 0; i < kBuffers; ++i) if (FAILED(chain->GetBuffer(i, IID_PPV_ARGS(pics[i].tex.ReleaseAndGetAddressOf())))) return false;
+        return true;
+    }
+    void setColorSpace() noexcept {
+        const DXGI_COLOR_SPACE_TYPE cs = format == DXGI_FORMAT_R16G16B16A16_FLOAT ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        UINT support = 0;
+        if (SUCCEEDED(chain->CheckColorSpaceSupport(cs, &support)) && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)) chain->SetColorSpace1(cs);
+    }
+    // Same size as the game's back buffer; format FP16 for HDR, the game's otherwise.
+    bool reshape(UINT nw, UINT nh, DXGI_FORMAT nf) noexcept {
+        idle();
+        for (auto& p : pics) { p.tex.Reset(); p.usedBy = frame; }
+        if (FAILED(chain->ResizeBuffers(kBuffers, nw, nh, nf, tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0))) return false;
+        w = nw; h = nh; format = nf;
+        setColorSpace();
+        return takeBuffers();
+    }
+
+    bool start(IDXGISwapChain* game, ID3D11Device* device, ID3D11DeviceContext* context) noexcept {
+        DXGI_SWAP_CHAIN_DESC gd{};
+        if (FAILED(game->GetDesc(&gd))) return fail("desc");
+        BOOL full = FALSE; game->GetFullscreenState(&full, nullptr);
+        if (full) return fail("exclusive_fullscreen");
+        if (gd.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || gd.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD) return fail("game_chain_flip");
+        if (gd.SampleDesc.Count != 1) return fail("game_chain_msaa");
+        if (!convertibleSdr(gd.BufferDesc.Format)) return fail("game_chain_format");
+        if (FAILED(device->QueryInterface(IID_PPV_ARGS(d11.GetAddressOf()))) || FAILED(context->QueryInterface(IID_PPV_ARGS(c11.GetAddressOf()))))
+            return fail("no_d3d11_4");
+        ComPtr<IDXGIDevice> dx; ComPtr<IDXGIAdapter> adapter;
+        if (FAILED(device->QueryInterface(IID_PPV_ARGS(dx.GetAddressOf()))) || FAILED(dx->GetAdapter(adapter.GetAddressOf())) ||
+            FAILED(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf())))) return fail("no_factory5");
+        HMODULE lib = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        auto create = lib ? reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(lib, "D3D12CreateDevice")) : nullptr;
+        if (!create || FAILED(create(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(d12.GetAddressOf())))) return fail("no_d3d12");
+        D3D12_COMMAND_QUEUE_DESC qd{}; qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        if (FAILED(d12->CreateCommandQueue(&qd, IID_PPV_ARGS(queue.GetAddressOf())))) return fail("queue");
+        event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!event || !makeFence(d11Done) || !makeFence(d12Done)) return fail("shared_fence");
+        for (auto& p : pics) {
+            if (FAILED(d12->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(p.alloc.GetAddressOf()))) ||
+                FAILED(d12->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, p.alloc.Get(), nullptr, IID_PPV_ARGS(p.list.GetAddressOf())))) return fail("command_list");
+            p.list->Close();
+        }
+        BOOL allow = FALSE;
+        tearing = SUCCEEDED(factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof(allow))) && allow;
+        window = gd.OutputWindow; w = gd.BufferDesc.Width; h = gd.BufferDesc.Height;
+        gameFormat = gd.BufferDesc.Format; format = chainFormatFor(gameFormat);
+        if (!makeShared(w, h, format)) return fail("shared_texture");
+        DXGI_SWAP_CHAIN_DESC1 cd{}; cd.Width = w; cd.Height = h; cd.Format = format; cd.SampleDesc.Count = 1;
+        cd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; cd.BufferCount = kBuffers; cd.Scaling = DXGI_SCALING_STRETCH;
+        cd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD; cd.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED;
+        cd.Flags = tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+        // From here on the window shows Direct3D 12 pictures.
+        ComPtr<IDXGISwapChain1> c1;
+        if (FAILED(factory->CreateSwapChainForHwnd(queue.Get(), window, &cd, nullptr, nullptr, c1.GetAddressOf())) || FAILED(c1.As(&chain)))
+            return fail("swap_chain");
+        factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+        setColorSpace();
+        if (!takeBuffers()) return fail("buffers");
+        QueryPerformanceFrequency(&qpf);
+        state = State::running; why = "";
+        return true;
+    }
+
+    void checkDisplay() noexcept {
+        if (displayCheck++ % 240) return;
+        ComPtr<IDXGIOutput> out; ComPtr<IDXGIOutput6> out6; DXGI_OUTPUT_DESC1 od{};
+        if (FAILED(chain->GetContainingOutput(out.GetAddressOf())) || FAILED(out.As(&out6)) || FAILED(out6->GetDesc1(&od))) { displayHdr = false; return; }
+        displayHdr = od.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+        maxLum = od.MaxLuminance;
+        sdrWhite = windowsSdrWhite(od.DeviceName);
+    }
+
+    bool hdrInit() noexcept {
+        if (hdrAttempted) return !hdrFailed;
+        hdrAttempted = hdrFailed = true;
+        auto level = d11->GetFeatureLevel();
+        if (FAILED(d11->CreateDeviceContextState(0, &level, 1, D3D11_SDK_VERSION, __uuidof(ID3D11Device), nullptr, scratch.GetAddressOf()))) return false;
+        ComPtr<ID3DBlob> v, p;
+        if (FAILED(D3DCompile(kVertex, sizeof(kVertex) - 1, "fc4_hdr_vs", nullptr, nullptr, "main", "vs_5_0", 0, 0, v.GetAddressOf(), nullptr)) ||
+            FAILED(D3DCompile(kPixel, sizeof(kPixel) - 1, "fc4_hdr_ps", nullptr, nullptr, "main", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, p.GetAddressOf(), nullptr)) ||
+            FAILED(d11->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, vs.GetAddressOf())) ||
+            FAILED(d11->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, ps.GetAddressOf()))) return false;
+        D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 32; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        D3D11_RASTERIZER_DESC rd{}; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
+        D3D11_SAMPLER_DESC sd{}; sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sd.MaxLOD = D3D11_FLOAT32_MAX;
+        if (FAILED(d11->CreateBuffer(&bd, nullptr, params.GetAddressOf())) || FAILED(d11->CreateRasterizerState(&rd, raster.GetAddressOf())) ||
+            FAILED(d11->CreateSamplerState(&sd, sampler.GetAddressOf()))) return false;
+        hdrFailed = false; return true;
+    }
+    // Game back buffer -> FP16 scRGB shared texture.
+    bool hdrPass(ID3D11Texture2D* back, const DisplayOptions& o, const HdrSources* s, float paper, float peak) noexcept {
+        if (!hdrInit()) return false;
+        D3D11_TEXTURE2D_DESC td{}; back->GetDesc(&td);
+        if (!copy || copyDesc.Width != td.Width || copyDesc.Height != td.Height || copyDesc.Format != td.Format) {
+            copySrv.Reset(); copy.Reset();
+            D3D11_TEXTURE2D_DESC cd{}; cd.Width = td.Width; cd.Height = td.Height; cd.MipLevels = cd.ArraySize = cd.SampleDesc.Count = 1;
+            cd.Format = td.Format; cd.Usage = D3D11_USAGE_DEFAULT; cd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            D3D11_SHADER_RESOURCE_VIEW_DESC vd{}; vd.Format = chainFormatFor(td.Format); // read encoded values, decode in the shader
+            vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; vd.Texture2D.MipLevels = 1;
+            if (FAILED(d11->CreateTexture2D(&cd, nullptr, copy.GetAddressOf())) || FAILED(d11->CreateShaderResourceView(copy.Get(), &vd, copySrv.GetAddressOf()))) {
+                copy.Reset(); return false;
+            }
+            copyDesc = td;
+        }
+        (void)o;
+        const bool expand = s && s->scene && s->sdr && peak > paper * 1.05f;
+        struct alignas(16) Params { float scale, knee, maxRatio, hudTol; float invW, invH; UINT expand, hasBloom; } p{
+            paper / 80.f, 1.0f, peak / paper, 3.5f / 255.f, 1.f / float(td.Width), 1.f / float(td.Height), expand ? 1u : 0u, expand && s->bloom ? 1u : 0u};
+        ComPtr<ID3D11DeviceContext1> ctx; if (FAILED(c11.As(&ctx))) return false;
+        Restore restore(ctx.Get(), scratch.Get()); ctx->ClearState();
+        ctx->CopyResource(copy.Get(), back);
+        ctx->UpdateSubresource(params.Get(), 0, nullptr, &p, 0, 0);
+        D3D11_VIEWPORT vp{0, 0, float(shared.w), float(shared.h), 0, 1};
+        ctx->RSSetViewports(1, &vp); ctx->RSSetState(raster.Get());
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(vs.Get(), nullptr, 0); ctx->PSSetShader(ps.Get(), nullptr, 0);
+        ID3D11ShaderResourceView* srv[4]{copySrv.Get(), expand ? s->sdr : nullptr, expand ? s->scene : nullptr, expand ? s->bloom : nullptr};
+        ctx->PSSetShaderResources(0, 4, srv);
+        ID3D11Buffer* cb = params.Get(); ctx->PSSetConstantBuffers(0, 1, &cb);
+        ID3D11SamplerState* smp = sampler.Get(); ctx->PSSetSamplers(0, 1, &smp);
+        ID3D11RenderTargetView* rtv = shared.rtv.Get(); ctx->OMSetRenderTargets(1, &rtv, nullptr);
+        ctx->Draw(3, 0);
+        ++st.hdrFrames; if (expand) ++st.expandedFrames;
+        return true;
+    }
+
+    HRESULT show(IDXGISwapChain* game, UINT sync, const DisplayOptions& o, const HdrSources* s) noexcept {
+        LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
+        DXGI_SWAP_CHAIN_DESC gd{};
+        if (FAILED(game->GetDesc(&gd)) || gd.OutputWindow != window) return S_FALSE;
+        checkDisplay();
+        const bool hdr = o.hdr && (displayHdr || o.assumeHdrDisplay);
+        const DXGI_FORMAT want = hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : chainFormatFor(gd.BufferDesc.Format);
+        if (gd.BufferDesc.Width != w || gd.BufferDesc.Height != h || want != format) {
+            if (!gd.BufferDesc.Width || !gd.BufferDesc.Height) return S_FALSE;
+            if (!reshape(gd.BufferDesc.Width, gd.BufferDesc.Height, want)) { fail("resize"); return S_FALSE; }
+        }
+        if (!makeShared(w, h, format)) { fail("shared_texture"); return S_FALSE; }
+        ComPtr<ID3D11Texture2D> back;
+        if (FAILED(game->GetBuffer(0, IID_PPV_ARGS(back.GetAddressOf())))) return S_FALSE;
+        // The GPU, not the CPU, waits until Direct3D 12 has copied the previous picture.
+        if (frame) c11->Wait(d12Done.d11.Get(), frame);
+        const float paper = o.paperNits > 0.f ? o.paperNits : sdrWhite > 0.f ? sdrWhite : 200.f;
+        const float peak = o.peakNits > 0.f ? o.peakNits : maxLum >= 200.f ? maxLum : 400.f;
+        if (hdr) { if (!hdrPass(back.Get(), o, s, paper, peak)) { fail("hdr_pass"); return S_FALSE; } }
+        else c11->CopyResource(shared.d11.Get(), back.Get());
+        const UINT64 n = ++frame;
+        c11->Signal(d11Done.d11.Get(), n);
+        c11->Flush();
+        Picture& pic = pics[chain->GetCurrentBackBufferIndex()];
+        waitFor(pic.usedBy);
+        if (n > 2) waitFor(n - 2); // at most two pictures queued: short input delay
+        pic.alloc->Reset();
+        pic.list->Reset(pic.alloc.Get(), nullptr);
+        D3D12_RESOURCE_BARRIER b{}; b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; b.Transition.pResource = pic.tex.Get();
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        b.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT; b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+        pic.list->ResourceBarrier(1, &b);
+        pic.list->CopyResource(pic.tex.Get(), shared.d12.Get());
+        b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST; b.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+        pic.list->ResourceBarrier(1, &b);
+        pic.list->Close();
+        queue->Wait(d11Done.d12.Get(), n);
+        ID3D12CommandList* lists[]{pic.list.Get()};
+        queue->ExecuteCommandLists(1, lists);
+        const HRESULT hr = chain->Present(sync, sync == 0 && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+        queue->Signal(d12Done.d12.Get(), n);
+        pic.usedBy = n;
+        ++st.frames;
+        LARGE_INTEGER t1; QueryPerformanceCounter(&t1);
+        if (qpf.QuadPart) { copyAcc += double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(qpf.QuadPart); ++copyN; }
+        st.width = w; st.height = h; st.format = int(format); st.tearing = tearing; st.displayHdr = displayHdr;
+        st.paperNits = paper; st.peakNits = peak; st.maxLuminance = maxLum;
+        return hr;
+    }
+};
+
+Dx12Presenter::~Dx12Presenter() {
+    if (impl_) { if (impl_->state == Impl::State::running) impl_->idle(); if (impl_->event) CloseHandle(impl_->event); delete impl_; }
+}
+bool Dx12Presenter::running() const noexcept { return impl_ && impl_->state == Impl::State::running; }
+const char* Dx12Presenter::reason() const noexcept { return impl_ ? impl_->why : ""; }
+PresenterStats Dx12Presenter::stats() noexcept {
+    if (!impl_) return {};
+    PresenterStats s = impl_->st;
+    s.copyMs = impl_->copyN ? impl_->copyAcc / impl_->copyN : 0.0;
+    impl_->copyAcc = 0; impl_->copyN = 0;
+    return s;
+}
+HRESULT Dx12Presenter::present(IDXGISwapChain* game, ID3D11Device* device, ID3D11DeviceContext* context, UINT sync, UINT flags,
+                               const DisplayOptions& options, const HdrSources* sources) noexcept {
+    if (!game || !device || !context || (flags & DXGI_PRESENT_TEST)) return S_FALSE;
+    if (!impl_) { impl_ = new (std::nothrow) Impl(); if (!impl_) return S_FALSE; }
+    Impl& m = *impl_;
+    if (m.state == Impl::State::off) return S_FALSE;
+    if (m.state == Impl::State::undecided && !m.start(game, device, context)) return S_FALSE;
+    ComPtr<ID3D11Device> owner; context->GetDevice(owner.GetAddressOf());
+    if (owner.Get() != device) return S_FALSE;
+    const HRESULT hr = m.show(game, sync, options, sources);
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) m.why = "device_removed";
+    return hr;
+}
+
+} // namespace fc4native
