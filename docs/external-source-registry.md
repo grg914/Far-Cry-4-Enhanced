@@ -85,3 +85,12 @@ Nothing of the mod is stored in this repository or in any build output:
 `private-ngx/mod-sources.json` holds only file sizes and SHA-256 pins. The
 mod's configuration files (XML) are never installed. Credit: the authors of
 Improved Graphics.
+
+## FC4 Golden Path 1.48 — inspiration for Pass 268 (2026-12-13)
+
+Rows weapon FOV, aiming zoom and water reflections take only the idea of the
+Golden Path packages Selectable Viewmodel FOV (Schrotflinte12, LowPolyOWG),
+More Scope Zoom (LowPolyOWG) and Better Reflections (kronos): which engine
+values to change. Fields were found in FC64.dll by us; values are ours; no
+file of the pack is used.
+
