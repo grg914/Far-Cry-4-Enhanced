@@ -82,6 +82,19 @@ if(FC4_NGX_NR_DISCOVERY)
   set_target_properties(fc4_private_nr_discovery PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/nr-discovery")
 endif()
 
+# Optional isolated Latewarp discovery, no private NR headers, no D3D12 or Streamline.
+option(FC4_NGX_LATEWARP_DISCOVERY "Build private standalone D3D11 Latewarp discovery" OFF)
+if(FC4_NGX_LATEWARP_DISCOVERY)
+  add_executable(fc4_private_latewarp_discovery EXCLUDE_FROM_ALL latewarp_discovery.cpp)
+  target_compile_features(fc4_private_latewarp_discovery PRIVATE cxx_std_17)
+  set_property(TARGET fc4_private_latewarp_discovery PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+  target_compile_options(fc4_private_latewarp_discovery PRIVATE /analyze /we6011 /we6001)
+  target_compile_definitions(fc4_private_latewarp_discovery PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_include_directories(fc4_private_latewarp_discovery PRIVATE "${FC4_NGX_SDK_ROOT}/include")
+  target_link_libraries(fc4_private_latewarp_discovery PRIVATE d3d11 dxgi bcrypt wintrust crypt32 "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+  set_target_properties(fc4_private_latewarp_discovery PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/latewarp-discovery")
+endif()
+
 # Source-only private backend, excluded from hosted CI. Common public
 # Streamline headers supply types; no Streamline runtime is loaded.
 option(FC4_NGX_FRAME_BACKEND "Build private NGX frame backend" OFF)

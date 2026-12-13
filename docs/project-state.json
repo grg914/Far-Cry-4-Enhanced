@@ -537,7 +537,7 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur https://github.com/grg914/Far-Cry-4-Enhanced/tree/chatgpt/enhanced-features. Ne modifie ni main ni les autres branches; aucun merge, rebase ou force-push. Vérifie HEAD/CI exacts. Dernier état E46-LATEWARP: audit Reflex 2 direct D3D12 externe, inventaire PE statique D3D11/12; E45 NR/SR privé non compilé/exécuté. Voir docs/hybrid-hdr-plan.md et docs/dlssnr-community-core-reference.md. Dernière CI verte E40 49151869140 5/5, 66/66 CTest; E45 privé non compilé et exclu de la CI publique; CI E46 à vérifier. Aucun build SDK privé ni essai jeu de cette branche.\nLis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/external-source-registry.md, docs/owner-acceptance-criteria.md, docs/offline-first-validation.md et docs/private-ngx-validation-gates.md.\nPropriétaire autorise la réutilisation FarCry4-DLSS (MIT, notice conservée). Référence épinglée 41debd3a869329e584679b3b53b0b9827950c0c93ff38e9b7a8922d947712647. Priorité hybride: garder Legacy HDR et backend NGX/Reflex/menu, qualifier SubResolution interne sans double réduction ni double upscale, puis MRT4 natif et jitter matriciel. Native SDR = contrôle comparatif séparé. Ne pas activer le chemin natif avant preuves statiques FC64, durée de vie/rollback, résolution réelle et publication HDR; quarantaine XML v0.55 intacte. Le localisateur offline ne prouve pas le contrat vivant.\nMotionHybrid/Validity/JitterCorrection/ZeroValid OFF par défaut; provenance MRT4 même image déjà implantée, couverture et conventions non prouvées. Comparer -MotionZeroValid vs sentinelle, signe, unité et jitter sans doubler mouvement caméra. Jitter viewport et projection exclusifs. HairWorks/fourrure/terrain seulement après audit ciblé.\nPréserver E20-HDR query guard, quatre fixtures privées, Pass241 profondeur/stencil, Pass242 rollback sidecar, -SansMipBias. NR: E33 transport WARP sans copies inter-API supplémentaires, E44 préflight public D3D11 sans header NR, pas de création; E45 Create/Evaluate D3D11 strict et coexistence SR Qualité dans une session, test synthétique non exécuté; E42 D3D12 en réserve sans activation ni intégration avant blocage natif concret; E40 scratch indépendant; E39 contrôleur Pre-SR à taille interne et Post-SR à taille sortie, seam onAnchor documenté; aucune inférence réelle, contrat Direct3D et coexistence encore à qualifier. Reflex 2: v310.7.0 Latewarp local autorisé, ID15 candidat, inventaire hors ligne puis discovery D3D11; préserver Reflex 1, aucun sample ID emprunté, aucune preuve native ni activation. Ne pas inventer de backend ou menu inerte.\nObjectif conjoint: qualité visuelle maximale, FPS réellement rendus maximaux, latence minimale; comparer Pareto à réglages identiques, phase initiale strictement sans Frame Generation (FG OFF), développement et essais FG reportés après qualification du rendu réel, pas de gain supposé. Avant tout jeu, quatre fixtures privées et reçu exact, qualification groupée en campagne principale puis DLC. Comparer Legacy HDR, Native SDR et Hybrid HDR à réglages identiques; FPS réels, 1% lows, latence, VRAM, qualité et rollback. Preset M pour acceptation 4.5, K comparaison. Aucun SDK/asset propriétaire dans Git; aucune demande d'essai intermédiaire. Commandes Windows autonomes avec bypass session et détection CMake via PATH/vswhere.\nÀ chaque avancée actualise session-handoff, project-state, pre-dlaa-progress, enhanced-parallel, native-hdr-direct-plan, journal technique, ETAT_AVANCEMENT. Garde ce prompt identique dans project-state.json, graphics-enhancement-roadmap.md et ETAT_AVANCEMENT.txt.",
+  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur https://github.com/grg914/Far-Cry-4-Enhanced/tree/chatgpt/enhanced-features. Ne modifie ni main ni les autres branches; aucun merge, rebase ou force-push. Vérifie HEAD/CI exacts. Dernier état E47-LATEWARP: sonde discovery NGX D3D11 privée implantée, E46 inventaire PE validé; E45 NR/SR privé non compilé/exécuté. Voir docs/hybrid-hdr-plan.md et docs/dlssnr-community-core-reference.md. Dernière CI verte E46 49155630788 5/5, 66/66 CTest; E47/E45 privés non compilés et exclus de la CI publique. Aucun build SDK privé ni essai jeu de cette branche.\nLis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/external-source-registry.md, docs/owner-acceptance-criteria.md, docs/offline-first-validation.md et docs/private-ngx-validation-gates.md.\nPropriétaire autorise la réutilisation FarCry4-DLSS (MIT, notice conservée). Référence épinglée 41debd3a869329e584679b3b53b0b9827950c0c93ff38e9b7a8922d947712647. Priorité hybride: garder Legacy HDR et backend NGX/Reflex/menu, qualifier SubResolution interne sans double réduction ni double upscale, puis MRT4 natif et jitter matriciel. Native SDR = contrôle comparatif séparé. Ne pas activer le chemin natif avant preuves statiques FC64, durée de vie/rollback, résolution réelle et publication HDR; quarantaine XML v0.55 intacte. Le localisateur offline ne prouve pas le contrat vivant.\nMotionHybrid/Validity/JitterCorrection/ZeroValid OFF par défaut; provenance MRT4 même image déjà implantée, couverture et conventions non prouvées. Comparer -MotionZeroValid vs sentinelle, signe, unité et jitter sans doubler mouvement caméra. Jitter viewport et projection exclusifs. HairWorks/fourrure/terrain seulement après audit ciblé.\nPréserver E20-HDR query guard, quatre fixtures privées, Pass241 profondeur/stencil, Pass242 rollback sidecar, -SansMipBias. NR: E33 transport WARP sans copies inter-API supplémentaires, E44 préflight public D3D11 sans header NR, pas de création; E45 Create/Evaluate D3D11 strict et coexistence SR Qualité dans une session, test synthétique non exécuté; E42 D3D12 en réserve sans activation ni intégration avant blocage natif concret; E40 scratch indépendant; E39 contrôleur Pre-SR à taille interne et Post-SR à taille sortie, seam onAnchor documenté; aucune inférence réelle, contrat Direct3D et coexistence encore à qualifier. Reflex 2: v310.7.0 Latewarp local autorisé, ID15 candidat, inventaire hors ligne E46, discovery D3D11 E47 avec pin et Authenticode, non exécutée; préserver Reflex 1, aucun sample ID emprunté, aucune preuve native ni activation. Ne pas inventer de backend ou menu inerte.\nObjectif conjoint: qualité visuelle maximale, FPS réellement rendus maximaux, latence minimale; comparer Pareto à réglages identiques, phase initiale strictement sans Frame Generation (FG OFF), développement et essais FG reportés après qualification du rendu réel, pas de gain supposé. Avant tout jeu, quatre fixtures privées et reçu exact, qualification groupée en campagne principale puis DLC. Comparer Legacy HDR, Native SDR et Hybrid HDR à réglages identiques; FPS réels, 1% lows, latence, VRAM, qualité et rollback. Preset M pour acceptation 4.5, K comparaison. Aucun SDK/asset propriétaire dans Git; aucune demande d'essai intermédiaire. Commandes Windows autonomes avec bypass session et détection CMake via PATH/vswhere.\nÀ chaque avancée actualise session-handoff, project-state, pre-dlaa-progress, enhanced-parallel, native-hdr-direct-plan, journal technique, ETAT_AVANCEMENT. Garde ce prompt identique dans project-state.json, graphics-enhancement-roadmap.md et ETAT_AVANCEMENT.txt.",
   "last_work": {
     "scope": "Pass241 depth/stencil invalidation policy; Pass242 hash-owned DLAA sidecar rollback; E20-HDR D3D11 query observer guard.",
     "validation": "CI1028 run 48993907425 completed 5/5 on b037269415d70b976c2b833098b14d8667b62759. Windows native CTest 61/61 including native_warp_direct_dlaa; dedicated PowerShell sidecar ownership/rollback test passed; Python gate, full-adapter Windows/Linux and AVM1 compile passed.",
@@ -1301,7 +1301,7 @@
       }
     },
     "latewarp": {
-      "checkpoint": "E46-LATEWARP",
+      "checkpoint": "E47-LATEWARP",
       "reference_repo": "chasmlol/reflex2-warp-lab",
       "reference_commit": "c29f1c27d216b9abbae4af7fc57222e38c81eeb3",
       "reference_license": "MIT repository only",
@@ -1315,12 +1315,29 @@
       "signature_verified": false,
       "activation_allowed": false,
       "fg": false,
-      "next": "Authorized local inventory and signature; native own-identity NGX discovery; camera/HUD/depth/HDR/latency contract. No D3D12 integration.",
+      "next": "Actual authorized DLL inventory/signature, compile and run native discovery, qualify creation and evaluation only on concrete admission; late camera/HUD/depth/HDR contract. No FG/D3D12.",
       "source_commit": "960053fac5128d1de56cc58fbdcdbe3a6db644f9",
       "ci_observation": {
         "run": 49155630788,
-        "status": "in_progress",
-        "conclusion": null
+        "status": "completed",
+        "conclusion": "success",
+        "jobs": "5/5",
+        "windows_ctest": "66/66",
+        "audit": 428,
+        "audit_skipped": 2,
+        "settings": 50
+      },
+      "e47": {
+        "target": "fc4_private_latewarp_discovery",
+        "option": "FC4_NGX_LATEWARP_DISCOVERY",
+        "mode": "--initialized-discovery",
+        "native_only": true,
+        "requires_nr_header": false,
+        "authenticode_required": true,
+        "private_compiled": false,
+        "actual_discovery_observed": false,
+        "actual_execution": false,
+        "activation_allowed": false
       }
     }
   },
