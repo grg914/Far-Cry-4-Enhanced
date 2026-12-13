@@ -25,13 +25,15 @@ struct Surface {
     Extent extent{};
     Stamp stamp{};
 };
-struct Config { bool requested{}; };
+enum class Placement { postSR, preSR };
+struct Config { bool requested{}; Placement placement{Placement::postSR}; };
 struct Frame {
     Stamp stamp{};
     Extent renderExtent{}, outputExtent{};
     Surface reference{}, candidate{};
     bool srSucceeded{}, hudFree{}, queriesSafe{}, ownershipSafe{}, inputsOrdered{};
     bool reset{};
+    bool preparedScene{}; // pre-SR color/depth/motion prepared, before SR evaluation
 };
 struct Capability {
     bool authorizedApi{}, supportedDevice{}, compatibleSession{};
@@ -115,13 +117,18 @@ private:
         return a.allocation == b.allocation && a.adapter == b.adapter &&
             a.extent == b.extent && a.stamp == b.stamp;
     }
-    static constexpr bool valid(const Frame& f) noexcept {
-        return f.srSucceeded && f.hudFree && f.queriesSafe && f.ownershipSafe &&
+    constexpr bool valid(const Frame& f) const noexcept {
+        const bool pre = config_.placement == Placement::preSR;
+        if (!pre && config_.placement != Placement::postSR) return false;
+        const Extent processing = pre ? f.renderExtent : f.outputExtent;
+        return (pre ? f.preparedScene && !f.srSucceeded : f.srSucceeded) &&
+            f.renderExtent.width <= f.outputExtent.width && f.renderExtent.height <= f.outputExtent.height &&
+            f.hudFree && f.queriesSafe && f.ownershipSafe &&
             f.inputsOrdered && f.stamp.epoch != 0 && f.renderExtent.valid() &&
             f.outputExtent.valid() && f.reference.allocation != 0 &&
             f.candidate.allocation != 0 && f.reference.allocation != f.candidate.allocation &&
             f.reference.adapter != 0 && f.reference.adapter == f.candidate.adapter &&
-            f.reference.extent == f.outputExtent && f.candidate.extent == f.outputExtent &&
+            f.reference.extent == processing && f.candidate.extent == processing &&
             f.reference.stamp == f.stamp && f.candidate.stamp == f.stamp;
     }
     Decision stop(Reason why, bool reset = false) noexcept {

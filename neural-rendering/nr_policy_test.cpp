@@ -143,7 +143,42 @@ static void failure_and_selection() {
         CHECK(m.calls == 2);
     }
 }
+static void placement_contract() {
+    Mock m; Controller c({true,Placement::preSR});
+    auto f=frame();
+    f.preparedScene=true;
+    CHECK(c.select(f,&m).reason==Reason::unsafe_frame);
+    f.srSucceeded=false;
+    CHECK(c.select(f,&m).reason==Reason::unsafe_frame);
+    f.reference.extent=f.candidate.extent=f.renderExtent;
+    f.preparedScene=false;
+    CHECK(c.select(f,&m).reason==Reason::unsafe_frame);
+    CHECK(m.calls==0 && m.probes==0);
+    f.preparedScene=true;
+    CHECK(c.select(f,&m).useCandidate && m.reset);
+    f.stamp.frame=2; f.reference.stamp=f.candidate.stamp=f.stamp;
+    CHECK(c.select(f,&m).useCandidate && !m.reset);
+    f.stamp.frame=3; f.reference.stamp=f.candidate.stamp=f.stamp;
+    f.outputExtent={1920,1080};
+    CHECK(c.select(f,&m).reason==Reason::unsafe_frame);
+    f.outputExtent={3840,2160};
+    CHECK(c.select(f,&m).useCandidate && m.reset);
+    f.stamp.frame=4; f.reference.stamp=f.candidate.stamp=f.stamp;
+    m.written=false;
+    CHECK(c.select(f,&m).reason==Reason::output_unproven);
+    CHECK(c.select(f,&m).reason==Reason::session_disabled);
+    Mock p; Controller post({true});
+    f=frame(); f.preparedScene=true; f.srSucceeded=false;
+    CHECK(post.select(f,&p).reason==Reason::unsafe_frame && p.calls==0);
+    f.srSucceeded=true;
+    CHECK(post.select(f,&p).useCandidate);
+    Controller off({false,Placement::preSR});
+    CHECK(off.select(f,&p).reason==Reason::disabled && p.calls==1);
+    Mock invalid; Controller bad({true,static_cast<Placement>(99)});
+    CHECK(bad.select(f,&invalid).reason==Reason::unsafe_frame && invalid.calls==0 && invalid.probes==0);
+}
 int main() {
+    placement_contract();
     disabled_and_capability(); frame_guards(); history_and_session(); failure_and_selection();
     if (!failures) std::puts("NR1 policy: default-off, capability, resource, history and fallback checks passed");
     return failures ? 1 : 0;

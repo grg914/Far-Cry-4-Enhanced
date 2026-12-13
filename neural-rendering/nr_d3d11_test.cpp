@@ -64,13 +64,16 @@ struct NativeCopy final : Backend {
     }
 };
 static void nativeSelection(ID3D11Device* d, ID3D11DeviceContext* c,
-    ID3D11Texture2D* r,ID3D11Texture2D* n) {
+    ID3D11Texture2D* r,ID3D11Texture2D* n,Placement placement) {
     D3D11_TEXTURE2D_DESC rd{},nd{}; r->GetDesc(&rd); n->GetDesc(&nd);
     CHECK(validateOutputPair(d,c,r,rd,n,nd,{4,4})==D3D11Refusal::none);
     NativeCopy mock(c,r,n);
-    Controller off, enabled({true});
-    Frame f{}; f.renderExtent=f.outputExtent={4,4};
-    f.srSucceeded=f.hudFree=f.queriesSafe=f.ownershipSafe=f.inputsOrdered=true;
+    Controller off, enabled({true,placement});
+    Frame f{}; f.renderExtent={4,4};
+    const bool pre=placement==Placement::preSR;
+    f.outputExtent=pre?Extent{8,8}:Extent{4,4};
+    f.preparedScene=pre; f.srSucceeded=!pre;
+    f.hudFree=f.queriesSafe=f.ownershipSafe=f.inputsOrdered=true;
     std::array<unsigned short,64> p{},sentinel{}; sentinel.fill(0x4000);
     c->UpdateSubresource(n,0,nullptr,sentinel.data(),32,0);
     for(unsigned i=1;i<=32;++i) {
@@ -145,7 +148,8 @@ int main() {
     }
     // Actual GPU texture bytes after all preflight calls: neither surface changed.
     pixels(d.Get(),c.Get(),r.Get(),a); pixels(d.Get(),c.Get(),n.Get(),b);
-    nativeSelection(d.Get(),c.Get(),r.Get(),n.Get());
+    nativeSelection(d.Get(),c.Get(),r.Get(),n.Get(),Placement::postSR);
+    nativeSelection(d.Get(),c.Get(),r.Get(),n.Get(),Placement::preSR);
     if (!failures) std::puts("NR official gate, WARP resource and native selection checks passed");
     return failures ? 1 : 0;
 }
