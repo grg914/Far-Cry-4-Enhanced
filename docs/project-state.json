@@ -880,7 +880,7 @@
       "runtime_modified": false,
       "main_modified": false,
       "game_verified": false,
-      "next": "Compare owner Last Light inventory once; require official native D3D11 NR SDK or per-feature evaluation evidence. No bridge or activation.",
+      "next": "Native D3D11 NR remains preferred. Conditional interop study recorded; only SDK-free controlled transport if owner requests implementation; no live activation. Claude handoff.",
       "policy": "neural-rendering/nr_policy.hpp",
       "test": "neural-rendering/nr_policy_test.cpp",
       "prior_policy_commit": "69f9d0a4fcd49f8416d75d592db368e77df731d1",
@@ -948,10 +948,25 @@
         "jobs": "5/5"
       },
       "metro_last_light_reference": {
-        "status": "owner inventory requested; report pending",
+        "status": "live inventory received; same SR/NR runtime hashes as Metro 2033; evaluation API unresolved",
         "steam_dx11_requirement": true,
         "nextgen_dlss_update": "2026-10-22",
-        "script_commit": "1479e7a5276d1a5ff41ca5bb8c59a114eaf1c6ed"
+        "script_commit": "1479e7a5276d1a5ff41ca5bb8c59a114eaf1c6ed",
+        "game_version": "1.0.0.4",
+        "game_sha256": "8b16746b2786ea3de533c8aec6fddb96de72633ef0b4234f6eb0eed1509adb31",
+        "runtime_version": "310.9.16.0",
+        "identical_sr_nr_hashes": true,
+        "observed_modules": 10,
+        "d3d11_loaded": true,
+        "d3d12_loaded": true,
+        "fidelityfx_dx12_import": true,
+        "nr_evaluation_api_proven": false
+      },
+      "interop_feasibility": {
+        "status": "conditional study only; not implemented or authorized for activation",
+        "plan": "docs/dlss5-d3d11-d3d12-interop-feasibility.md",
+        "native_preferred": true,
+        "authorized_sdk_required": true
       }
     }
   },
