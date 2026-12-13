@@ -7,7 +7,7 @@ namespace fc4direct {
 struct alignas(16) MotionHybridParams {
     float jitterX{}, jitterY{};
     UINT width{}, height{};
-    UINT useNativeMotion{}, correctObjectJitter{}, writeValidity{}, padding{};
+    UINT useNativeMotion{}, correctObjectJitter{}, writeValidity{}, nativeZeroValid{};
 };
 static_assert(sizeof(MotionHybridParams)==32,"motion hybrid parameter layout");
 inline constexpr char kPrepareShader[] = R"(
@@ -19,7 +19,7 @@ cbuffer Params : register(b0) {
     uint UseNativeMotion;
     uint CorrectObjectJitter;
     uint WriteValidity;
-    uint Padding;
+    uint NativeZeroValid;
 };
 cbuffer Engine : register(b1) { float4 EngineWords[4]; };
 RWTexture2D<float2> Motion : register(u0);
@@ -31,14 +31,14 @@ RWTexture2D<uint> MotionValidity : register(u2);
     bool validDepth = !(isnan(z) || isinf(z));
     DepthOut[id.xy] = validDepth ? saturate(z) : 0;
     float2 motion = 0;
-    uint provenance = 0; // 0 invalid camera/depth, 1 camera-only, 2 native-zero/camera, 3 native object, 4 invalid native
+    uint provenance = 0; // 0 invalid camera/depth, 1 camera-only, 2 native-zero/camera, 3 accepted native, 4 invalid native
     bool cameraFallback = true;
     if (UseNativeMotion != 0) {
         float2 objectMotion = NativeMotion.Load(int3(id.xy, 0));
         if (!all(isfinite(objectMotion))) {
             motion = 0; cameraFallback = false; provenance = 4;
-        } else if (any(objectMotion != 0)) {
-            // Test the raw sentinel BEFORE adding the current viewport shift.
+        } else if (NativeZeroValid != 0 || any(objectMotion != 0)) {
+            // Classify raw zero before compensation; accept only on opt-in.
             if (CorrectObjectJitter != 0)
                 objectMotion += Jitter / float2(Extent);
             bool validObject = all(isfinite(objectMotion)) && all(abs(objectMotion) <= 4.0);

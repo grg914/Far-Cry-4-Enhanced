@@ -31,3 +31,7 @@ SubResolution and legacy shrinking must be mutually exclusive. Do not flip engin
 ## Offline tool
 
 audit/subresolution_native_locator.py consumes a local FC64.dll, reports JSON to stdout and never writes the file. Only the known hash from game_preflight.py is considered the current recognized binary; even its static candidate does not establish safe writable memory or effect. Synthetic PE tests are integrated into the existing audit unittest discovery. No game executable or raw bytes committed. No game test or private SDK build requested at E37.
+
+
+## E38-HYBRID
+E38-HYBRID — E37 CI49149390073 5/5, Windows 66/66, audit 423 and settings 50 passed. Add opt-in -MotionZeroValid (requires MotionHybrid), default off; reuse 32-byte CS parameter padding, finite raw zero accepted only when requested, optional jitter correction independent; invalid suppression and same-frame MRT4 provenance unchanged. WARP tests extend existing shader, no extra GPU pass/allocation. Upstream shaders.h accepts abs(vector)<4 incl zero and falls back for invalid; our <=4 and invalid suppression intentionally distinct. Coverage not proven. No private build, game or main changes. [skip ci] only to group with E39 NR placement before combined CI.

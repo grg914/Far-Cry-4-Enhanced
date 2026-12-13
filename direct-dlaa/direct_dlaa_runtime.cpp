@@ -1905,8 +1905,8 @@ void captureNativeMotion() noexcept {
     gR->nativeMotionValid=true;
     if(!gR->motionHybridReadyLogged) {
         gR->motionHybridReadyLogged=true;
-        char line[180]; std::snprintf(line,sizeof(line),"motion_hybrid_input_ready extent=%ux%u format=%u convention=current_viewport_shifted correction=+jitter/extent\r\n",
-            td.Width,td.Height,unsigned(vd.Format)); logRaw(line);
+        char line[220]; std::snprintf(line,sizeof(line),"motion_hybrid_input_ready extent=%ux%u format=%u correction=%u zero_valid=%u convention_unverified=1\r\n",
+            td.Width,td.Height,unsigned(vd.Format),unsigned(gCfg.motionJitterCorrection),unsigned(gCfg.motionZeroValid)); logRaw(line);
     }
 }
 
@@ -1994,6 +1994,7 @@ void onAnchor() noexcept {
     p.width=gR->width; p.height=gR->height;
     p.useNativeMotion=(gCfg.motionHybrid && gR->nativeMotionValid)?1u:0u;
     p.correctObjectJitter=(p.useNativeMotion && gCfg.motionJitterCorrection)?1u:0u;
+    p.nativeZeroValid=(p.useNativeMotion && gCfg.motionZeroValid)?1u:0u;
     p.writeValidity=(gCfg.motionValidity && gR->motionValidityUav && (gR->frameNo%120==0))?1u:0u;
     Inside inside;
     SegScope seg(segDlss); // motion/depth preparation, DLSS, publication

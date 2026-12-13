@@ -85,10 +85,10 @@ static int testMotionHybridShader(ID3D11Device* d,ID3D11DeviceContext* c) {
     float engine[16]{1,0,0,.25f, 0,1,0,-.125f, 0,0,1,0, 0,0,0,1};
     cbd.ByteWidth=sizeof(engine); D3D11_SUBRESOURCE_DATA engineInit{engine,0,0};
     if(FAILED(d->CreateBuffer(&cbd,&engineInit,engineCb.GetAddressOf())))return 14;
-    auto dispatch=[&](UINT useNative,UINT correct,UINT writeMask,float* result,uint32_t* mask)->int {
+    auto dispatch=[&](UINT useNative,UINT correct,UINT writeMask,float* result,uint32_t* mask,UINT zeroValid=0)->int {
         if(writeMask && !mask)return 1;
         MotionHybridParams p{}; p.jitterX=9.f/32.f; p.jitterY=-7.f/32.f;
-        p.width=mw; p.height=mh; p.useNativeMotion=useNative; p.correctObjectJitter=correct; p.writeValidity=writeMask;
+        p.width=mw; p.height=mh; p.useNativeMotion=useNative; p.correctObjectJitter=correct; p.writeValidity=writeMask; p.nativeZeroValid=zeroValid;
         c->UpdateSubresource(paramsCb.Get(),0,nullptr,&p,0,0);
         ID3D11Buffer* cbs[]{paramsCb.Get(),engineCb.Get()};
         ID3D11ShaderResourceView* srvs[]{depthSrv.Get(),rawSrv.Get()};
@@ -138,8 +138,20 @@ static int testMotionHybridShader(ID3D11Device* d,ID3D11DeviceContext* c) {
     for(size_t i=0;i<pixels;++i)if(mask[i]!=1)return 28;
     if(dispatch(1,1,0,result,nullptr)!=0)return 29;
     if(!close(result[2],.28125f)||!close(result[3],-.53125f))return 30;
+    if(dispatch(1,0,1,result,mask,1)!=0)return 31;
+    if(!close(result[0],0.f)||!close(result[1],0.f)||mask[0]!=3)return 32;
+    for(size_t i=6;i<pixels;++i)if(!close(result[2*i],0.f)||!close(result[2*i+1],0.f)||mask[i]!=3)return 33;
+    if(mask[1]!=3||mask[2]!=3||mask[3]!=4||mask[4]!=3||mask[5]!=4)return 34;
+    if(!close(result[2],.25f)||!close(result[3],-.5f)||
+       !close(result[6],0.f)||!close(result[7],0.f)||!close(result[10],0.f)||!close(result[11],0.f))return 35;
+    if(dispatch(1,1,1,result,mask,1)!=0)return 36;
+    if(!close(result[0],.03125f)||!close(result[1],-.03125f)||mask[0]!=3)return 37;
+    if(!close(result[4],0.f)||!close(result[5],0.f)||mask[2]!=3)return 38;
+    if(dispatch(0,0,1,result,mask,1)!=0)return 39;
+    for(size_t i=0;i<pixels;++i)if(mask[i]!=1||!close(result[2*i],.125f)||!close(result[2*i+1],.0625f))return 40;
+    if(dispatch(1,0,0,result,nullptr,1)!=0||!close(result[0],0.f)||!close(result[1],0.f))return 41;
     c->ClearState();
-    std::puts("motion_hybrid_shader: object, camera, sentinel, invalid and provenance-mask cases passed");
+    std::puts("motion_hybrid_shader: object, camera, both zero conventions, invalid and provenance-mask cases passed");
     return 0;
 }
 
