@@ -869,8 +869,8 @@
     "code_checkpoint": "c68ec349c60196ef9dda053bd13fbd24b6513430",
     "mip_bias_toggle": "Integrated on this branch: -SansMipBias sets FC4_DIRECT_DLSS_MIPBIAS=0 only when present; unset otherwise. Sidecar SHA-256 ownership prevents overwriting or deleting pre-existing/modified files.",
     "neural_rendering": {
-      "checkpoint": "E22-NR / NR1-B adapter-pinned skeleton",
-      "status": "policy_implemented_ci_pending_sdk_blocked",
+      "checkpoint": "E23-NR official D3D11 controlled preflight",
+      "status": "official_sdk_and_native_api_unconfirmed_ci_pending",
       "available": false,
       "default_enabled": false,
       "baseline_commit": "d1be8aa3780e0730edd39450f9d8a65cc7dfc890",
@@ -880,12 +880,24 @@
       "runtime_modified": false,
       "main_modified": false,
       "game_verified": false,
-      "next": "Verify exact NR1 CI; obtain authorized NR contract and establish controlled host; existing private DLAA gate unchanged.",
+      "next": "Verify exact CI; Claude port isolated module/tests; authorized native D3D11 SDK contract required; no live toggle.",
       "policy": "neural-rendering/nr_policy.hpp",
       "test": "neural-rendering/nr_policy_test.cpp",
       "prior_policy_commit": "69f9d0a4fcd49f8416d75d592db368e77df731d1",
       "prior_policy_ci_run": 49092078191,
-      "adapter_change": "terminal refuse; no backend reuse across physical adapter changes"
+      "adapter_change": "terminal refuse; no backend reuse across physical adapter changes",
+      "nr1_verified": {
+        "commit": "dd6fc09d11245a2feb5d1e67f6eb75628e2f71da",
+        "run": 49092136247,
+        "jobs": "5/5"
+      },
+      "main_audit": {
+        "commit": "587eb79589eae98116094fd269e482d7b0a308df",
+        "run": 49089118061,
+        "jobs": "5/5"
+      },
+      "priority": "official native D3D11 only; no bridge",
+      "handoff": "docs/dlss5-official-d3d11-handoff.md"
     }
   },
   "pending_ci": null
