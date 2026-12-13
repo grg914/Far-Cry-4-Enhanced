@@ -304,7 +304,8 @@ int main() {
     frame(true, false);
     r = frame();
     CHECK(mock.last.reset && r.scene[0] == 1.f);
-    frame(true, false); frame(true, false); frame(true, false);
+    for (uint32_t i = 0; i + 1 < fc4direct::Config{}.maxMisses; ++i) { frame(true, false); CHECK(stats().mode == Mode::armed); }
+    frame(true, false);
     CHECK(stats().mode == Mode::fallback);
     r = frame();
     CHECK(sameVp(r.mainVp, 0, 0) && r.scene[0] == 0.75f);

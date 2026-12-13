@@ -72,8 +72,7 @@ static void misses_reset_then_fall_back_then_relearn() {
     CHECK(c.mode() == Mode::armed && c.decision().reset && c.stats().consecutive == 0);
     c.onPresent(seen(true));
     CHECK(!c.decision().reset);
-    c.onPresent(FrameReport{}); c.onPresent(FrameReport{});
-    CHECK(c.mode() == Mode::armed);
+    for (uint32_t i = 0; i + 1 < c.config().maxMisses; ++i) { c.onPresent(FrameReport{}); CHECK(c.mode() == Mode::armed && c.decision().jitter && c.decision().reset); }
     c.onPresent(FrameReport{});
     CHECK(c.mode() == Mode::fallback && !c.decision().jitter && c.stats().fallbacks == 1);
     for (uint32_t i = 0; i + 1 < c.config().cooldown; ++i) { c.onPresent(seen()); CHECK(c.mode() == Mode::fallback && !c.decision().jitter); }
