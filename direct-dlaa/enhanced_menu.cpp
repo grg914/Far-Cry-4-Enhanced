@@ -50,14 +50,15 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
-    int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0};
+    int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail};
     *fields[row] = value;
     return s;
 }
 
 float streamBudget(int stream) noexcept { return stream == 1 ? 0.006f : stream == 2 ? 0.012f : 0.f; }
+int detailScale(int detail) noexcept { return detail == 1 ? 2 : detail == 2 ? 3 : 1; }
 
 } // namespace detail
 
@@ -194,6 +195,7 @@ const wchar_t* const kCounter[] = {L"D\u00e9sactiv\u00e9", L"FPS seul", L"Latenc
 const wchar_t* const kAf[] = {L"Jeu d'origine", L"16x"};
 const wchar_t* const kStream[] = {L"Jeu d'origine", L"Rapide", L"Tr\u00e8s rapide"};
 const wchar_t* const kMip0[] = {L"Jeu d'origine", L"Toujours"};
+const wchar_t* const kDetail[] = {L"Jeu d'origine (200 m)", L"400 m", L"600 m"};
 
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
@@ -210,6 +212,8 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Temps donn\u00e9 au moteur pour peindre le sol et les routes (2, 6 ou 12 ms par image) : moins d'apparitions tardives en v\u00e9hicule rapide. Appliqu\u00e9 tout de suite.", kStream, 3, gShown.stream);
     addSelector(kFirstIndex + 6, L"Enhanced : textures pleine r\u00e9solution",
         L"Far Cry Enhanced. Charge toujours les textures les plus d\u00e9taill\u00e9es (AlwaysMip0Loading), plus de m\u00e9moire vid\u00e9o. Pris en compte au prochain lancement du jeu.", kMip0, 2, gShown.mip0);
+    addSelector(kFirstIndex + 7, L"Enhanced : d\u00e9tails du sol au loin",
+        L"Far Cry Enhanced. Distance jusqu'\u00e0 laquelle le sol et les routes gardent leur texture d\u00e9taill\u00e9e (gravier, terre) au lieu de la version lointaine lisse. Appliqu\u00e9 tout de suite.", kDetail, 3, gShown.detail);
 }
 
 // A wrong address must end the menu, never the game.
@@ -308,6 +312,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     const bool saved = save(next);
     logLine("menu_apply mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d saved=%d", next.mode, next.preset, next.reflex, next.counter,
         next.af, next.stream, next.mip0, saved ? 1 : 0);
+    if (row == 7) logLine("menu_apply_detail detail=%d", next.detail);
     if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0))) offerRestart();
 }
 
@@ -473,31 +478,48 @@ bool readable(DWORD protect) noexcept {
 // The rows' values are written into every one found, the game's own values
 // kept to put them back. Plain aligned 4-byte stores: the engine reads the
 // budget every frame and the mip0 flag when it loads textures.
-constexpr uint32_t kRvaConfigVtable = 0x26d0190, kRvaTexResVtable = 0x26cfb00;
-constexpr size_t kCfgTexRes = 0x670, kCfgBudget = 0x1b8, kCfgMip0 = kCfgTexRes + 0x14;
-struct StreamConfig { unsigned char* at; float gameBudget; uint32_t gameMip0; float budget; uint32_t mip0; };
+constexpr uint32_t kRvaConfigVtable = 0x26d0190, kRvaTexResVtable = 0x26cfb00, kRvaTerrainVtable = 0x26d0070;
+constexpr size_t kCfgTexRes = 0x670, kCfgBudget = 0x1b8, kCfgMip0 = kCfgTexRes + 0x14, kCfgTerrain = 0x7b0;
+// Terrain config (embedded at +0x7b0): detail texture distance, detail blend
+// distance, terrain-to-vista transition start (metres; game 200, 200, 165).
+constexpr size_t kTerrainFields[3] = {kCfgTerrain + 0x24, kCfgTerrain + 0x28, kCfgTerrain + 0x7c};
+struct StreamConfig {
+    unsigned char* at;
+    float gameBudget; uint32_t gameMip0; float gameTerrain[3];
+    float budget; uint32_t mip0; float terrain[3];  // last written
+};
 StreamConfig gConfigs[8]{};
 std::atomic<unsigned> gConfigCount{0};  // written by the scan thread only
-bool gStreamOk = false;                 // both vtables as in the dump (install)
+bool gStreamOk = false;                 // the three vtables as in the dump (install)
+unsigned gStreamLogs = 0;
+
+float* field(unsigned char* at, size_t offset) noexcept { return reinterpret_cast<float*>(at + offset); }
+bool plausibleDistance(float v) noexcept { return v > 1.f && v < 100000.f; }
 
 void noteConfig(uintptr_t* p) noexcept {
     auto* at = reinterpret_cast<unsigned char*>(p);
     const unsigned n = gConfigCount.load();
     for (unsigned i = 0; i < n; ++i) if (gConfigs[i].at == at) return;
-    const float budget = *reinterpret_cast<const float*>(at + kCfgBudget);
+    const float budget = *field(at, kCfgBudget);
     const uint32_t mip0 = *reinterpret_cast<const uint32_t*>(at + kCfgMip0);
+    float terrain[3];
+    for (int k = 0; k < 3; ++k) terrain[k] = *field(at, kTerrainFields[k]);
     if (!(budget > 0.f && budget < 0.1f) || mip0 > 1 || n >= 8) return;
-    gConfigs[n] = {at, budget, mip0, budget, mip0};
+    for (float v : terrain) if (!plausibleDistance(v)) return;
+    gConfigs[n] = {at, budget, mip0, {terrain[0], terrain[1], terrain[2]}, budget, mip0, {terrain[0], terrain[1], terrain[2]}};
     gConfigCount = n + 1;
-    logLine("stream_config at=%p game_budget_ms=%.2f game_mip0=%u", static_cast<void*>(at), double(budget) * 1000.0, mip0);
+    logLine("stream_config at=%p game_budget_ms=%.2f game_mip0=%u detail_m=%.0f blend_m=%.0f vista_m=%.0f", static_cast<void*>(at),
+        double(budget) * 1000.0, mip0, double(terrain[0]), double(terrain[1]), double(terrain[2]));
 }
 void applyStream() noexcept {
-    const uintptr_t vtable = uintptr_t(gBase + kRvaConfigVtable), texRes = uintptr_t(gBase + kRvaTexResVtable);
-    const float wanted = streamBudget(gShown.stream);
+    const uintptr_t vtable = uintptr_t(gBase + kRvaConfigVtable), texRes = uintptr_t(gBase + kRvaTexResVtable),
+        terrainVt = uintptr_t(gBase + kRvaTerrainVtable);
+    const float wanted = streamBudget(gShown.stream), scale = float(detailScale(gShown.detail));
     for (unsigned i = 0, n = gConfigCount.load(); i < n; ++i) {
         StreamConfig& c = gConfigs[i];
         if (!c.at) continue;
-        if (*reinterpret_cast<const uintptr_t*>(c.at) != vtable || *reinterpret_cast<const uintptr_t*>(c.at + kCfgTexRes) != texRes) {
+        if (*reinterpret_cast<const uintptr_t*>(c.at) != vtable || *reinterpret_cast<const uintptr_t*>(c.at + kCfgTexRes) != texRes ||
+            *reinterpret_cast<const uintptr_t*>(c.at + kCfgTerrain) != terrainVt) {
             logLine("stream_config_gone at=%p", static_cast<void*>(c.at)); c.at = nullptr; continue;
         }
         auto* budget = reinterpret_cast<volatile float*>(c.at + kCfgBudget);
@@ -505,13 +527,25 @@ void applyStream() noexcept {
         // A value the game wrote since (profile reloaded) becomes the game's own.
         if (*budget != c.budget) c.gameBudget = *budget;
         if (*mip0 != c.mip0 && *mip0 <= 1) c.gameMip0 = *mip0;
+        bool changed = false;
         const float b = wanted > 0.f ? wanted : c.gameBudget;
         const uint32_t m = gShown.mip0 ? 1u : c.gameMip0;
-        if (*budget != b || *mip0 != m) {
-            *budget = b; *mip0 = m;
-            logLine("stream_apply at=%p budget_ms=%.2f mip0=%u", static_cast<void*>(c.at), double(b) * 1000.0, m);
-        }
+        if (*budget != b) { *budget = b; changed = true; }
+        if (*mip0 != m) { *mip0 = m; changed = true; }
         c.budget = b; c.mip0 = m;
+        for (int k = 0; k < 3; ++k) {
+            auto* v = reinterpret_cast<volatile float*>(c.at + kTerrainFields[k]);
+            const float now = *v;
+            if (now != c.terrain[k] && plausibleDistance(now)) c.gameTerrain[k] = now;
+            const float t = c.gameTerrain[k] * scale;
+            if (now != t) { *v = t; changed = true; }
+            c.terrain[k] = t;
+        }
+        if (changed && gStreamLogs < 12) {
+            ++gStreamLogs;
+            logLine("stream_apply at=%p budget_ms=%.2f mip0=%u detail_m=%.0f vista_m=%.0f", static_cast<void*>(c.at), double(b) * 1000.0, m,
+                double(c.terrain[0]), double(c.terrain[2]));
+        }
     }
 }
 void guardedApplyStream() noexcept {
@@ -616,6 +650,7 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "af16")) { s.af = clampInt(v, 0, 1, s.af); any = true; }
             else if (!std::strcmp(line, "stream")) { s.stream = clampInt(v, 0, 2, s.stream); any = true; }
             else if (!std::strcmp(line, "mip0")) { s.mip0 = clampInt(v, 0, 1, s.mip0); any = true; }
+            else if (!std::strcmp(line, "detail")) { s.detail = clampInt(v, 0, 2, s.detail); any = true; }
         }
         line = next;
     }
@@ -629,9 +664,9 @@ bool save(const Settings& s) noexcept {
     const int n = std::snprintf(text, sizeof(text),
         "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
         "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M; af16 0 jeu 1 16x\r\n"
-        "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours\r\n"
-        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0);
+        "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3\r\n"
+        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -697,14 +732,15 @@ HRESULT install(const Settings& active) noexcept {
     {   // render config: vtable slot 0 and the texture resolution config's GetClass (0x129420)
         const auto* cfg = reinterpret_cast<void* const*>(gBase + kRvaConfigVtable);
         const auto* tex = reinterpret_cast<void* const*>(gBase + kRvaTexResVtable);
-        gStreamOk = cfg[0] == gBase + 0x14ac70 && tex[3] == gBase + 0x129420;
+        const auto* terrain = reinterpret_cast<void* const*>(gBase + kRvaTerrainVtable);
+        gStreamOk = cfg[0] == gBase + 0x14ac70 && tex[3] == gBase + 0x129420 && terrain[3] == gBase + 0x130e30;
         if (!gStreamOk) logLine("stream_skipped vtable_differs");
     }
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d", active.mode, active.preset, active.reflex,
-        active.counter, active.af, active.stream, active.mip0);
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d", active.mode, active.preset, active.reflex,
+        active.counter, active.af, active.stream, active.mip0, active.detail);
     return S_OK;
 }
 
