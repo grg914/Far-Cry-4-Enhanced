@@ -659,7 +659,30 @@ Logs: `post_apply`, `post_failed`, `menu_apply_post`; RuntimeStats
 `postPasses`, checked in the WARP test (section 6e). Off in mode
 "Désactivé" (no runtime).
 
-## Pass 260 — settings that re-create render targets (soft shadows, distances)
+## Pass 260 — field of view row (2026-12-13)
+
+Idea from the owner's FOV mods (wider view); our own implementation. Row
+0x7E0F "Enhanced : champ de vision" (ini `fov`): game / +10 % / +20 % / +30 %
+of the game's own FOVScaleFactor, written live into CRenderBaseConfig +0x54
+(descriptor near 0x14ed74, "Set a scale factor for FOV"; 1.5 in the owner's
+dump, which the game's FOV slider writes). Same machinery as the Pass 258
+distance rows: a value the game writes later (slider moved) becomes the base.
+Logs: `distance_config ... fov=`, `distance_apply ... fov=`, `menu_apply_fov`.
+Weapon (viewmodel) FOV is not changed.
+
+Row 0x7E10 "Enhanced : alpha to coverage" (ini `a2c`, owner's request): forces
+AlphaToCoverage (CRenderBaseConfig +0xcf0, int, descriptor near 0x14ea02, "Set
+alpha to coverage level (0,1,2)"; 1 in the owner's dump) to 2, the engine's
+maximum; off puts the game's value back. Written live like the other fields;
+the engine may only read it when it builds materials, so a reload or a
+restart may be needed. Logged as `a2c=` on the distance lines and
+`menu_apply_a2c`.
+
+Next lead (not done): depth of field off. DOF shaders keep RDEF cbuffer
+CPostFxDepthOfFieldParameterProvider with `_BlurScale`, `_FocusDistances`,
+`_FocusPlane`, `_BokehMaskParams` (from shader bytecode in the dump); the
+Pass 255 cbuffer patch route could zero `_BlurScale`.
+## Pass 261 — settings that re-create render targets (soft shadows, distances)
 
 Owner trial 2026-12-13 (DLSS Quality, preset K, 7eb5f8a): NVIDIA soft
 shadows (PCSS) cost 60-70 -> 50 fps and, with the shadow distance row below

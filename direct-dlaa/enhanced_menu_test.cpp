@@ -9,6 +9,7 @@ void check(bool ok, const char* what) { if (!ok) { std::printf("FAIL %s\n", what
 
 int main() {
     using namespace fc4menu::detail;
+    using fc4menu::detail::Group;
     int row = -1;
     check(ourRow(0x7E01, &row) && row == 0, "first row");
     check(ourRow(0x7E04, &row) && row == 3, "counter row");
@@ -18,8 +19,10 @@ int main() {
     check(ourRow(0x7E09, &row) && row == 8, "sharp row");
     check(ourRow(0x7E0A, &row) && row == 9, "lod row");
     check(ourRow(0x7E0C, &row) && row == 11, "shadows row");
-    check(ourRow(0x7E0E, &row) && row == 13, "last row");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E0F, &row) && !ourRow(0x48, &row), "game rows");
+    check(ourRow(0x7E0E, &row) && row == 13, "vibrance row");
+    check(ourRow(0x7E0F, &row) && row == 14, "fov row");
+    check(ourRow(0x7E10, &row) && row == 15, "last row");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E11, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -48,8 +51,12 @@ int main() {
     s = withValue(s, 13, 3); check(s.vibrance == 1, "vibrance range");
     check(sharpenAmount(0) == 0.f && sharpenAmount(1) == 0.35f && sharpenAmount(2) == 0.7f, "sharpen amount");
     check(vibranceAmount(0) == 0.f && vibranceAmount(1) == 0.15f && vibranceAmount(2) == 0.3f, "vibrance amount");
-    s = withValue(s, 14, 1); check(s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
-    using fc4menu::detail::Group;
+    s = withValue(s, 14, 3); check(s.fov == 3 && s.vibrance == 1, "fov");
+    s = withValue(s, 14, 4); check(s.fov == 3, "fov range");
+    check(groupFactor(Group::Fov, 0, 0) == 1.f && groupFactor(Group::Fov, 1, 0) == 1.1f && groupFactor(Group::Fov, 3, 0) == 1.3f, "fov factor");
+    s = withValue(s, 15, 1); check(s.a2c == 1 && s.fov == 3, "a2c");
+    s = withValue(s, 15, 2); check(s.a2c == 1, "a2c range");
+    s = withValue(s, 16, 1); check(s.a2c == 1 && s.fov == 3 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
     check(groupFactor(Group::Lod, 0, 0) == 1.f && groupFactor(Group::Lod, 1, 0) == 0.6f && groupFactor(Group::Lod, 2, 0) == 0.35f, "lod factor");
     check(groupFactor(Group::Vegetation, 2, 0) == 0.3f && groupFactor(Group::Vegetation, 3, 0) == 1.f, "vegetation factor");
     check(groupFactor(Group::Shadows, 2, 0) == 1.f && groupFactor(Group::Shadows, 1, 1) == 2.f && groupFactor(Group::Shadows, 2, 2) == 5.f &&

@@ -150,7 +150,7 @@ std::atomic<bool> gRecreateFeature{false};
 // DLSS Quality: display (swapchain) size, and textures created at render scale.
 std::atomic<UINT> gDisplayW{0}, gDisplayH{0};
 std::atomic<unsigned> gShrunkTextures{0};
-// Pass 260: render-scale textures still alive. The safety stop used to count
+// Pass 261: render-scale textures still alive. The safety stop used to count
 // every creation since launch: the game creates display-size targets by the
 // hundred at its first world load, so 512 was reached before the first armed
 // frame and every target the game re-created afterwards (soft shadows on,
@@ -306,7 +306,7 @@ Role roleOf(ID3D11PixelShader* ps) noexcept {
         for (const auto& slot : gRole[r]) if (slot.load(std::memory_order_relaxed) == ps) return Role(r);
     return roleNone;
 }
-// Pass 260 (miss diagnosis): role shaders bound on deferred contexts, and
+// Pass 261 (miss diagnosis): role shaders bound on deferred contexts, and
 // command lists the immediate context executed, since the last Present.
 std::atomic<unsigned> gDefRole[roleCount]{};
 std::atomic<unsigned> gCmdLists{0};
@@ -1033,7 +1033,7 @@ bool shrinkable(const D3D11_TEXTURE2D_DESC& d) noexcept {
     // Safety stop: the game creates its render targets once; hundreds of
     // creations mean it keeps rebuilding them, and the process would run out
     // of memory. Later textures keep the game's size.
-    // Pass 260: counted while alive (see gLiveShrunk), not since launch.
+    // Pass 261: counted while alive (see gLiveShrunk), not since launch.
     if (gLiveShrunk.load(std::memory_order_relaxed) >= kMaxLiveShrunk) return false;
     return (d.Width == W && d.Height == H) || (d.Width == W / 2 && d.Height == H / 2);
 }
@@ -2060,7 +2060,7 @@ void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
     oClearState(c);
     forgetBoundState(c);
 }
-// Pass 260: work recorded on deferred contexts reaches the GPU here. Counted
+// Pass 261: work recorded on deferred contexts reaches the GPU here. Counted
 // for the miss diagnosis; without RestoreContextState the immediate context
 // is left in its default state (D3D11 spec), as after ClearState.
 PFN_ExecuteCommandList oExecuteCommandList{};
@@ -3219,7 +3219,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     report.deviceLost = gR->st.deviceRemoved != S_OK;
     const Mode before = gR->controller.mode();
     gR->decision = gR->controller.onPresent(report);
-    // Pass 260: the first two misses of every run (and one frame_ok per armed
+    // Pass 261: the first two misses of every run (and one frame_ok per armed
     // stretch), not only the first 12 of the session; with the deferred-context
     // and command-list counts of the frame.
     const unsigned cmdLists = gCmdLists.exchange(0, std::memory_order_relaxed);
