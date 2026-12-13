@@ -13,6 +13,7 @@
 #include <wrl/client.h>
 #include <nvsdk_ngx.h>
 #include <nvsdk_ngx_params.h>
+#include <nvsdk_ngx_helpers.h>
 #ifdef FC4_NR_CAPABILITY_DEFS
 #include FC4_NR_DEFS_FILE
 #endif
@@ -397,14 +398,14 @@ struct ProbeSurface11 {
     UINT pixelBytes{};
 };
 bool probeSurface11(ID3D11Device* dev,DXGI_FORMAT format,UINT pixelBytes,
-    bool output,ProbeSurface11& s) {
+    bool output,ProbeSurface11& s,UINT width=nrWidth,UINT height=nrHeight) {
     UINT support=0;
     if(FAILED(dev->CheckFormatSupport(format,&support))||
        !(support&D3D11_FORMAT_SUPPORT_TEXTURE2D)||
        !(support&D3D11_FORMAT_SUPPORT_SHADER_LOAD)||
        (output&&!(support&D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)))return false;
     D3D11_TEXTURE2D_DESC d{};
-    d.Width=nrWidth; d.Height=nrHeight; d.MipLevels=d.ArraySize=1;
+    d.Width=width; d.Height=height; d.MipLevels=d.ArraySize=1;
     d.Format=format; d.SampleDesc.Count=1; d.Usage=D3D11_USAGE_DEFAULT;
     d.BindFlags=D3D11_BIND_SHADER_RESOURCE|(output?D3D11_BIND_UNORDERED_ACCESS:0u);
     if(FAILED(dev->CreateTexture2D(&d,nullptr,s.texture.GetAddressOf())))return false;
@@ -449,8 +450,127 @@ bool probeRead11(ID3D11DeviceContext* c,ProbeSurface11& s,ProbeImage kind,
     }
     c->Unmap(s.readback.Get(),0); return true;
 }
+// Same-session coexistence discriminator, not a chained image pipeline.
+// SR and NR each own a feature, parameter map, and four distinct textures.
+constexpr UINT srWidth=1280, srHeight=720;
+struct SrControl11 {
+    std::array<ProbeSurface11,4> surfaces{};
+    NVSDK_NGX_Parameter* params{};
+    NVSDK_NGX_Handle* feature{};
+};
+bool allocateSr11(ID3D11Device* device,SrControl11& sr) {
+    return probeSurface11(device,DXGI_FORMAT_R16G16B16A16_FLOAT,8,false,sr.surfaces[0],srWidth,srHeight)&&
+        probeSurface11(device,DXGI_FORMAT_R32_FLOAT,4,false,sr.surfaces[1],srWidth,srHeight)&&
+        probeSurface11(device,DXGI_FORMAT_R16G16_FLOAT,4,false,sr.surfaces[2],srWidth,srHeight)&&
+        probeSurface11(device,DXGI_FORMAT_R16G16B16A16_FLOAT,8,true,sr.surfaces[3]);
+}
+void makeSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query* event,
+    SrControl11& sr,NVSDK_NGX_Parameter* nrMap,NVSDK_NGX_Handle* nrFeature) {
+    NVSDK_NGX_Parameter* cap=nullptr;
+    const auto capResult=NVSDK_NGX_D3D11_GetCapabilityParameters(&cap);
+    if(capResult!=NVSDK_NGX_Result_Success||!cap||cap==nrMap)
+        creationAbort("coexist_sr_capability_map_refused_or_alias");
+    UINT w=0,h=0,maxw=0,maxh=0,minw=0,minh=0; float sharp=0;
+    const auto optimal=NGX_DLSS_GET_OPTIMAL_SETTINGS(cap,nrWidth,nrHeight,
+        NVSDK_NGX_PerfQuality_Value_MaxQuality,&w,&h,&maxw,&maxh,&minw,&minh,&sharp);
+    std::printf("coexist_sr_optimal result=0x%08x optimal=%ux%u range=%ux%u..%ux%u\n",
+        static_cast<unsigned>(optimal),w,h,minw,minh,maxw,maxh);
+    if(NVSDK_NGX_D3D11_DestroyParameters(cap)!=NVSDK_NGX_Result_Success)
+        creationAbort("coexist_sr_capability_destroy_failed");
+    if(optimal!=NVSDK_NGX_Result_Success||w!=srWidth||h!=srHeight||
+       minw>w||minh>h||maxw<w||maxh<h)
+        creationAbort("coexist_sr_quality_geometry_inconclusive");
+    const auto alloc=NVSDK_NGX_D3D11_AllocateParameters(&sr.params);
+    if(alloc!=NVSDK_NGX_Result_Success||!sr.params||sr.params==nrMap)
+        creationAbort("coexist_sr_parameter_map_refused_or_alias");
+    NVSDK_NGX_DLSS_Create_Params create{};
+    create.Feature.InWidth=srWidth; create.Feature.InHeight=srHeight;
+    create.Feature.InTargetWidth=nrWidth; create.Feature.InTargetHeight=nrHeight;
+    create.Feature.InPerfQualityValue=NVSDK_NGX_PerfQuality_Value_MaxQuality;
+    create.InFeatureCreateFlags=NVSDK_NGX_DLSS_Feature_Flags_IsHDR|
+        NVSDK_NGX_DLSS_Feature_Flags_AutoExposure|NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
+    NVSDK_NGX_Parameter_SetUI(sr.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
+        NVSDK_NGX_DLSS_Hint_Render_Preset_M);
+    const auto made=NGX_D3D11_CREATE_DLSS_EXT(context,&sr.feature,sr.params,&create);
+    std::printf("coexist_sr_create result=0x%08x nonnull=%d preset_requested=M\n",
+        static_cast<unsigned>(made),sr.feature?1:0);
+    if(made!=NVSDK_NGX_Result_Success||!sr.feature||sr.feature==nrFeature)
+        creationAbort("coexist_sr_create_refused_or_alias");
+    retire11(device,context,event);
+}
+bool evaluateSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query* event,
+    SrControl11& sr,std::vector<unsigned char>& upload,unsigned frame) {
+    context->ClearState();
+    // Stationary uniform linear-HDR field; no inferred engine exposure/jitter.
+    // Same content each time, a fresh poison pattern in the destination.
+    for(unsigned i=0;i<sr.surfaces.size();++i) {
+        const UINT w=i==3?nrWidth:srWidth,h=i==3?nrHeight:srHeight;
+        const UINT stride=sr.surfaces[i].pixelBytes,pitch=w*stride;
+        unsigned char pixel[8]{};
+        if(i==0||i==3) {
+            std::uint16_t rgba[4]{0x3800,0x3400,0x3000,0x3c00};
+            if(i==3)for(unsigned k=0;k<3;++k)rgba[k]=static_cast<std::uint16_t>(0x7e10+frame);
+            std::memcpy(pixel,rgba,8);
+        } else if(i==1) {
+            const float depth=0.5f; std::memcpy(pixel,&depth,4);
+        }
+        for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x)
+            std::memcpy(upload.data()+size_t(y)*pitch+size_t(x)*stride,pixel,stride);
+        context->UpdateSubresource(sr.surfaces[i].texture.Get(),0,nullptr,upload.data(),pitch,0);
+    }
+    NVSDK_NGX_D3D11_DLSS_Eval_Params eval{};
+    eval.Feature.pInColor=sr.surfaces[0].texture.Get();
+    eval.pInDepth=sr.surfaces[1].texture.Get();
+    eval.pInMotionVectors=sr.surfaces[2].texture.Get();
+    eval.Feature.pInOutput=sr.surfaces[3].texture.Get();
+    eval.InRenderSubrectDimensions.Width=srWidth; eval.InRenderSubrectDimensions.Height=srHeight;
+    eval.InMVScaleX=eval.InMVScaleY=1.f;
+    eval.InPreExposure=eval.InExposureScale=1.f;
+    eval.InFrameTimeDeltaInMsec=16.6667f; eval.InReset=frame==0?1:0;
+    const auto result=NGX_D3D11_EVALUATE_DLSS_EXT(context,sr.feature,sr.params,&eval);
+    std::printf("coexist_sr_eval frame=%u result=0x%08x\n",frame,static_cast<unsigned>(result));
+    if(result!=NVSDK_NGX_Result_Success)creationAbort("coexist_sr_evaluation_refused");
+    context->ClearState();
+    auto& output=sr.surfaces[3];
+    context->CopyResource(output.readback.Get(),output.texture.Get());
+    retire11(device,context,event);
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if(FAILED(context->Map(output.readback.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped)))
+        creationAbort("coexist_sr_readback_failed");
+    if(!mapped.pData||mapped.RowPitch<nrWidth*8u) {
+        context->Unmap(output.readback.Get(),0); return false;
+    }
+    UINT64 invalid=0,nonzero=0;
+    const auto* bytes=static_cast<const unsigned char*>(mapped.pData);
+    for(UINT y=0;y<nrHeight;++y)for(UINT x=0;x<nrWidth;++x) {
+        std::uint16_t rgb[3]{};
+        std::memcpy(rgb,bytes+size_t(y)*mapped.RowPitch+size_t(x)*8,sizeof(rgb));
+        bool bad=false,lit=false;
+        for(auto v:rgb) {
+            bad|=(v&0x7c00)==0x7c00;
+            lit|=(v&0x7fff)!=0;
+        }
+        invalid+=bad; nonzero+=lit;
+    }
+    context->Unmap(output.readback.Get(),0);
+    std::printf("coexist_sr_readback frame=%u invalid_rgb=%llu nonzero_rgb=%llu\n",
+        frame,static_cast<unsigned long long>(invalid),static_cast<unsigned long long>(nonzero));
+    // RGB only: do not require DLSS to reconstruct alpha or differ from input.
+    return invalid==0&&nonzero==UINT64(nrWidth)*nrHeight;
+}
+void releaseSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query* event,SrControl11& sr) {
+    context->ClearState();
+    retire11(device,context,event);
+    if(NVSDK_NGX_D3D11_ReleaseFeature(sr.feature)!=NVSDK_NGX_Result_Success)
+        creationAbort("coexist_sr_release_failed");
+    sr.feature=nullptr;
+    if(NVSDK_NGX_D3D11_DestroyParameters(sr.params)!=NVSDK_NGX_Result_Success)
+        creationAbort("coexist_sr_destroy_failed");
+    sr.params=nullptr;
+    retire11(device,context,event);
+}
 bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
-    const fs::path& sr,const fs::path& nr,bool evaluate) {
+    const fs::path& sr,const fs::path& nr,bool evaluate,bool coexist) {
     if(!device||!context||context->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
        module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
        module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)return false;
@@ -459,6 +579,8 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
     ComPtr<ID3D11Query> event;
     if(FAILED(device->CreateQuery(&desc,event.GetAddressOf())))return false;
     std::array<ProbeSurface11,4> surfaces{};
+    SrControl11 srControl{};
+    if(coexist&&(!evaluate||!allocateSr11(device,srControl)))return false;
     std::vector<unsigned char> upload;
     if(evaluate) {
         if(!probeSurface11(device,DXGI_FORMAT_R16G16B16A16_FLOAT,8,false,surfaces[0])||
@@ -491,6 +613,16 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
        module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)
         creationAbort("nr_d3d11_module_changed_after_create");
     retire11(device,context,event.Get());
+    const auto pinnedPair=[&](){
+        return module(L"nvngx_dlss.dll",sr)==ModuleState::pinned&&
+            module(L"nvngx_dlssnr.dll",nr)==ModuleState::pinned;
+    };
+    if(coexist) {
+        makeSr11(device,context,event.Get(),srControl,p,feature);
+        if(!pinnedPair())creationAbort("coexist_modules_changed_after_sr_create");
+        if(!evaluateSr11(device,context,event.Get(),srControl,upload,0)||!pinnedPair())
+            creationAbort("coexist_sr_baseline_inconclusive");
+    }
     bool evaluationPositive=evaluate;
     for(unsigned frame=0;evaluate&&frame<nrFrames;++frame) {
         // State mutation is permitted only in this private immediate context.
@@ -536,7 +668,15 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
         if(counts.invalid||counts.poison||counts.modified||!counts.rgbDifferent) {
             evaluationPositive=false; break;
         }
+        if(coexist) {
+            // NR and SR handles stay live; only the independent SR history
+            // advances, with no new reset after the baseline frame.
+            if(!evaluateSr11(device,context,event.Get(),srControl,upload,frame+1)||!pinnedPair()) {
+                evaluationPositive=false; break;
+            }
+        }
     }
+    if(coexist)releaseSr11(device,context,event.Get(),srControl);
     context->ClearState();
     // Creation and any evaluations have retired; no in-flight frame to reuse.
     const auto released=NVSDK_NGX_D3D11_ReleaseFeature(feature);
@@ -549,6 +689,11 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
     if(module(L"nvngx_dlss.dll",sr)==ModuleState::unexpected||
        module(L"nvngx_dlssnr.dll",nr)==ModuleState::unexpected)
         creationAbort("nr_d3d11_module_changed_after_release");
+    if(coexist) {
+        std::puts(evaluationPositive?"nr_sr_d3d11_same_session_synthetic_coexistence_observed; not chained rendering":
+            "nr_sr_d3d11_same_session_inconclusive");
+        return evaluationPositive;
+    }
     if(evaluate) {
         std::puts(evaluationPositive?"nr_d3d11_synthetic_nonidentity_output_observed; not game/model proof":
             "nr_d3d11_synthetic_output_inconclusive");
@@ -705,7 +850,7 @@ bool createNr12(ID3D12Device* device,const fs::path& sr,const fs::path& nr,bool 
 #endif
 int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& project,
     const wchar_t* data,NVSDK_NGX_FeatureCommonInfo& common,
-    const fs::path& sr,const fs::path& nr,bool scratch,bool create,bool evaluate) {
+    const fs::path& sr,const fs::path& nr,bool scratch,bool create,bool evaluate,bool coexist) {
     ComPtr<ID3D11Device> d11;
     ComPtr<ID3D11DeviceContext> c11;
     HRESULT hr;
@@ -796,10 +941,10 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
     bool createPositive=false;
     if(create&&control&&positive&&srState==ModuleState::pinned&&nrState==ModuleState::pinned) {
 #ifdef FC4_NR_NATIVE11_ONLY
-        createPositive=createNr11(d11.Get(),c11.Get(),sr,nr,evaluate);
+        createPositive=createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist);
 #else
         createPositive=d12?createNr12(device12.Get(),sr,nr,evaluate):
-            createNr11(d11.Get(),c11.Get(),sr,nr,evaluate);
+            createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist);
 #endif
     }
 #ifdef FC4_NR_NATIVE11_ONLY
@@ -825,14 +970,15 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
 int run(int argc,wchar_t** argv) {
     const bool scratch=argc==7&&std::wstring_view(argv[6])==L"--generic-scratch";
     const std::wstring_view mode=argc==7?std::wstring_view(argv[6]):std::wstring_view{};
-    const bool nativeMode=mode==L"--create-nr-d3d11"||mode==L"--evaluate-nr-d3d11";
+    const bool coexist=mode==L"--coexist-nr-sr-d3d11";
+    const bool nativeMode=coexist||mode==L"--create-nr-d3d11"||mode==L"--evaluate-nr-d3d11";
     const bool bridgeMode=mode==L"--create-nr-d3d12"||mode==L"--evaluate-nr-d3d12";
-    const bool evaluate=mode==L"--evaluate-nr-d3d11"||mode==L"--evaluate-nr-d3d12";
+    const bool evaluate=coexist||mode==L"--evaluate-nr-d3d11"||mode==L"--evaluate-nr-d3d12";
     const bool create=nativeMode||bridgeMode;
     const bool publicPreflight=mode==L"--native-public-preflight";
     const bool initialized=create||scratch||mode==L"--initialized-capabilities";
     if((argc!=6&&!initialized&&!publicPreflight)||std::wstring_view(argv[1])!=L"--confirm-authorized-nr-use"){
-        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--native-public-preflight|--initialized-capabilities|--generic-scratch|--create-nr-d3d11|--evaluate-nr-d3d11|--create-nr-d3d12|--evaluate-nr-d3d12]");
+        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--native-public-preflight|--initialized-capabilities|--generic-scratch|--create-nr-d3d11|--evaluate-nr-d3d11|--coexist-nr-sr-d3d11|--create-nr-d3d12|--evaluate-nr-d3d12]");
         return 2;
     }
 #ifndef FC4_NR_CAPABILITY_DEFS
@@ -909,7 +1055,7 @@ int run(int argc,wchar_t** argv) {
     if(!nrSupport){std::puts("reserved18_not_admitted_by_discovery");return 6;}
     std::puts("reserved18_discovery_positive_only");
 #ifdef FC4_NR_CAPABILITY_DEFS
-    if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr,scratch,create,evaluate);
+    if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr,scratch,create,evaluate,coexist);
 #endif
     return 0;
 }
