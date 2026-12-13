@@ -1,305 +1,175 @@
-# Far Cry 4 Enhanced — current status (2026-12-09)
+# Far Cry 4 Enhanced
 
-**Development / diagnostics only. No playable DLAA/DLSS release.** Start with [AGENTS.md](AGENTS.md), [current handoff](docs/session-handoff.md), [repository maturity audit](docs/repository-status-audit-2026-12-09.md) and [A53–A64 progress](docs/pre-dlaa-progress.md). The older version sections below are historical and must not be used to request repeated diagnostics. The updated offline corpus summary has been received and analyzed; do not repeat the scan. Next: correct the base-first qualification plan; no game launch yet. The numeric plan now uses 14 base-only sessions (CI pending); A63 handoff, deferred visual checks and remaining A60 evidence still block owner trial.
+**Modernisation du moteur Dunia 2 en Direct3D 11 : DLSS Super Resolution, DLAA, réglages graphiques natifs, latence et restauration visuelle.**
 
----
+[![Main CI](https://img.shields.io/badge/main%20Pass%20268-CI%205%2F5-brightgreen)](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/49132806992)
+[![Experimental CI](https://img.shields.io/badge/E36%20NR-CI%205%2F5-brightgreen)](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/49102544594)
+![Platform](https://img.shields.io/badge/Windows-x64%20%7C%20D3D11-blue)
+![Status](https://img.shields.io/badge/status-private%20development-orange)
 
-# v0.46 — one supervised validation campaign across Kyrat and DLC
+**État vérifié au 13 décembre 2026.** Le DLAA et plusieurs modes DLSS ont déjà produit des images jouables lors d'essais privés dans Far Cry 4. Le projet n'est donc plus un simple diagnostic. Il ne s'agit toutefois pas d'une version finale qualifiée ou d'un kit public prêt à installer. Les fonctions récentes du menu, les modes et les DLC doivent encore être vérifiés sur une même version. Le Neural Rendering et le HDR natif ne sont pas disponibles en jeu.
 
-[Complete validation instructions](docs/full-validation-v0.46.md). One command, isolated profile variants, one ZIP; offline single-player only. DLSS activation remains gated.
+> **English summary:** Native D3D11 DLAA and DLSS SR have been exercised in private gameplay trials. The main branch now includes 26 Enhanced menu controls. Experimental native NR and D3D11/D3D12 shared-resource paths are under development; the transport passed WARP tests but actual NVIDIA NR inference has not been demonstrated. No final public playable release is claimed.
 
----
+## Sommaire
 
-# v0.45 — bounded Dunia pass identity graph
+- [État des branches](#état-des-branches)
+- [DLSS et performances](#dlss-et-performances)
+- [Menu Enhanced — 26 réglages](#menu-enhanced--26-réglages)
+- [Fonctions expérimentales](#fonctions-expérimentales)
+- [DLSS Neural Rendering](#dlss-neural-rendering)
+- [Validation et limites](#validation-et-limites)
+- [Développement et installation](#développement-et-installation)
+- [Documentation et références](#documentation-et-références)
 
-See [v0.45 instructions](docs/diagnostic-session-v0.45.md). Opt-in --fps or --settings Enhanced.cfg (fps_overlay=on) on the reversible diagnostic, no ReShade needed. FPS is top-left. DLSS/HDR/Reflex are not enabled by these preferences.
+## État des branches
 
----
+| Branche | Révision de référence | Validation automatique | Rôle |
+|---|---|---|---|
+| [main](https://github.com/grg914/Far-Cry-4-Enhanced/tree/main) | [Pass 268 — 7919388](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7919388ab6f0861e3ee9d4e9276fd9f63088d3eb) | [5/5 jobs, 63/63 tests natifs](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/49132806992) | Intégration principale : rendu, performances, menu et améliorations visuelles |
+| [chatgpt/enhanced-features](https://github.com/grg914/Far-Cry-4-Enhanced/tree/chatgpt/enhanced-features) | [E36-NR — 71b8754](https://github.com/grg914/Far-Cry-4-Enhanced/commit/71b8754bbba58dcf8646654920676503ee7f0571) | [5/5 jobs, 66/66 tests natifs](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/49102544594) | Développement parallèle : vecteurs de mouvement, HDR, NR natif et hybride |
+| [prototype-live](https://github.com/grg914/Far-Cry-4-Enhanced/tree/prototype-live) | Historique du premier prototype | Consulter ses CI propres | Anciennes campagnes privées de qualification |
 
-# v0.41 — découverte du chemin de rendu actif
+Les deux branches actives divergent : les dernières fonctions de main ne sont pas toutes présentes dans la branche expérimentale, et les prototypes de celle-ci ne sont pas automatiquement intégrés dans main. Ce README présente l'ensemble du projet, pas une promesse de disponibilité de chaque fonction dans un même binaire.
 
-Le rapport réel v0.40 a confirmé le hook, mais aucun shader temporel reconnu n'a été utilisé pendant la collecte. Le nouveau [diagnostic v0.41](docs/diagnostic-session-v0.41.md) inventorie les pixel shaders réellement liés, indépendamment des signatures. Diagnostic seulement. Le runtime DLSS autonome RTX est déjà validé ; ne pas refaire le même test matériel.
+## DLSS et performances
 
----
+Le chemin principal utilise NGX directement en D3D11, sans nécessiter ReShade pour le DLSS. Les textures de scène sont adaptées à la résolution interne, puis la scène est reconstruite avant les post-traitements et l'interface native. Le runtime gère le jitter, la profondeur et les vecteurs de mouvement, les changements d'ancrage de composition et le repli natif.
 
-# Validation RTX autonome réussie — prochaine étape Dunia 2
+| Mode | Échelle de rendu nominale | Exemple pour une sortie 4K | Preset Auto demandé |
+|---|---:|---:|---|
+| DLAA | 100 % | 3840 × 2160 | K |
+| Qualité | 2/3 | 2560 × 1440 | K |
+| Équilibré | ~58 % | selon arrondi et plage NGX | K |
+| Performance | 52 % | 1997 × 1123 | K |
+| Ultra Performance | 1/3 | 1280 × 720 | L |
+| Désactivé | Rendu d'origine | selon le jeu | aucun |
 
-Le premier essai RTX utilisateur a réussi dans les trois modes. Voir [résultats agrégés](audit/rtx-hardware-validation.json) et [protocole](docs/validation-materielle.md). La [CI 87](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46989671628) est verte. Le diagnostic v0.40 en jeu est maintenant requis ; le DLSS natif Far Cry 4 reste inactif.
+K, L ou M peuvent être demandés manuellement. Le preset demandé n'est pas une attestation indépendante du modèle effectivement exécuté. L'échelle Performance à 52 % évite la collision avec les cibles demi-résolution du moteur ; sa correction doit être vérifiée dans toutes les scènes.
 
----
+### Étapes franchies en jeu (essais privés historiques)
 
-# Point d'arrêt : validation matérielle requise
+| Étape | Observation |
+|---|---|
+| Pass 199 | 3 004 publications DLAA consécutives, sans gel lors de cet essai |
+| Pass 205–206 | Corrections des ombres, de la barre inférieure et du flou ; essai Valley of the Yetis réussi |
+| Pass 234 | HBAO+ corrigé en Qualité ; disparition des ombres fantômes rapportée |
+| Pass 235 | Équilibré et Ultra Performance essayés avec succès ; bandes en Performance à 50 % identifiées |
+| Pass 239 | Coût DLSS Qualité relevé : K ~3,2 ms, M ~6,3 ms dans l'essai comparatif |
+| Pass 251–268 | Recherche et adoption d'ancrages alternatifs pour les tirs, l'eau et les variantes de scène ; corrections successives, validation finale commune à faire |
 
-Suivre [le protocole de validation matérielle](docs/validation-materielle.md) et [ETAT_AVANCEMENT.txt](ETAT_AVANCEMENT.txt). Les composants contrôlés sont testés en CI ; le DLSS dans Far Cry 4 n'est pas activé. Ne pas confondre un test WARP avec un test RTX.
+Les essais historiques rapportent environ 60 FPS en Qualité, 60–70 FPS en Équilibré et 90 FPS en Ultra Performance, dans des situations particulières. **Ce ne sont pas des benchmarks contrôlés sur la dernière révision ni des gains garantis.**
 
----
+Optimisations implémentées : biais mip adapté à l'échelle DLSS (option de comparaison `-SansMipBias`), cache des constantes et réduction du coût CPU des hooks, restauration d'état D3D11, traitement des ressources à taille réelle pour HBAO+, correction de copies et profondeurs de tailles différentes, gestion des masques stencil, profilage CPU/GPU. La tentative de suivi d'écritures de profondeur Pass 240 a été retirée de main à la Pass 240 revert ; ne pas la présenter comme optimisation active de main.
 
-# v0.40 — collecte dynamique des matrices caméra
+Sources : [journal DLAA/DLSS](https://github.com/grg914/Far-Cry-4-Enhanced/blob/7919388ab6f0861e3ee9d4e9276fd9f63088d3eb/docs/pre-dlaa-progress.md), [passation main](https://github.com/grg914/Far-Cry-4-Enhanced/blob/7919388ab6f0861e3ee9d4e9276fd9f63088d3eb/docs/session-handoff.md), [route directe (description historique)](https://github.com/grg914/Far-Cry-4-Enhanced/blob/7919388ab6f0861e3ee9d4e9276fd9f63088d3eb/docs/direct-dlaa-route.md).
 
-Voir [le diagnostic v0.40](docs/diagnostic-session-v0.40.md) et [la passation](ETAT_AVANCEMENT.txt). Diagnostic uniquement ; aucun DLSS/HDR activé dans le jeu. Utiliser le kit complet d'une CI réussie.
+## Menu Enhanced — 26 réglages
 
----
+Le menu natif de Far Cry 4 a été étendu dans les menus principal et pause. Les premières pages, la sauvegarde et la demande de redémarrage ont été observées en jeu. La Pass 268 contient les 26 sélecteurs suivants ; leur présence dans le code et les tests ne prouve pas l'effet visuel de chacun.
 
-# v0.39 — diagnostic du chemin single-sample et multisample
+| Domaine | Réglages intégrés à main | Application prévue |
+|---|---|---|
+| Reconstruction (2) | Mode DLAA/DLSS/Off ; preset Auto/K/L/M | Mode au redémarrage ; preset à chaud |
+| Latence et affichage (2) | Reflex Off/On/Boost ; compteur Off/FPS/latence/les deux | À chaud |
+| Filtrage et textures (3) | AF16× ciblé ; budget de streaming du sol/routes 2/6/12 ms ; AlwaysMip0Loading | AF et mip0 au redémarrage ; budget à chaud |
+| Terrain et distances (5) | Détails du sol 200/400/600 m ; netteté du sol/routes ; LOD objets ; distance végétation ; distance des ombres | À chaud ; coûts FPS possibles |
+| Post-traitement (4) | Netteté ; vibrance ; suppression du flou de profondeur ; traitement de la scène ou de l'image finale | À chaud ; DOF dans les modes DLSS/DLAA |
+| Caméra et AA (2) | FOV horizontal 90–120° ; alpha-to-coverage niveau 2 | FOV à chaud ; alpha-to-coverage peut nécessiter rechargement |
+| Monde et effets (3) | Densité végétation ; distance de chargement du monde ; taille/durée des taches de sang | Nouveaux chargements ou effets selon réglage |
+| Ressources HD (1) | Textures et arbres HD provenant du ZIP Improved Graphics fourni par l'utilisateur | Au redémarrage ; aucun asset inclus |
+| Armes et eau (4) | FOV arme 70–110° ; sensibilité ADS ×0,5 à ×2 ; zoom ADS ×1,25 à ×2 ; reflets de l'eau ×2 | Armes à chaud ; reflets à la recréation ou au redémarrage |
 
-Voir [le kit v0.39](docs/diagnostic-session-v0.39.md) et [ETAT_AVANCEMENT.txt](ETAT_AVANCEMENT.txt). Diagnostic uniquement ; aucune activation DLSS/HDR en jeu. Utiliser les artefacts d'une CI entièrement réussie.
+Les réglages sont conservés dans `%LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini` (avec mécanismes de repli). Le mode Off désactive le chemin DLAA/DLSS, Reflex et son compteur tout en conservant le menu ; certaines améliorations indépendantes peuvent rester configurées. Les valeurs originales sont conservées pour les réglages réversibles selon leur implémentation.
 
----
+**Limites connues :** le budget de streaming, la distance et le biais de texture virtuelle ont été essayés sur les routes, sans corriger le défaut de route observé ; ne pas annoncer une résolution garantie. Les réglages élevés augmentent potentiellement les coûts CPU/GPU et VRAM. L'indicateur de latence Reflex actuellement journalisé correspond à la mesure simulation → fin GPU rapportée par le pilote ; ce n'est pas une mesure indépendante clic → photon.
 
-# État du projet et reprise de session
+Sources : [code des 26 sélecteurs](https://github.com/grg914/Far-Cry-4-Enhanced/blob/7919388ab6f0861e3ee9d4e9276fd9f63088d3eb/direct-dlaa/enhanced_menu.cpp), [menu natif et essais](https://github.com/grg914/Far-Cry-4-Enhanced/blob/7919388ab6f0861e3ee9d4e9276fd9f63088d3eb/docs/native-enhanced-menu.md), [Pass 268](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7919388ab6f0861e3ee9d4e9276fd9f63088d3eb).
 
-Lire [ETAT_AVANCEMENT.txt](ETAT_AVANCEMENT.txt) avant toute nouvelle session de développement. Kit de diagnostic [v0.38](docs/diagnostic-session-v0.38.md) et [banc RTX autonome](docs/rtx-smoke.md). Utiliser uniquement les artefacts d'une CI entièrement réussie. Ni DLSS ni HDR ne sont actuellement activés dans le jeu.
+## Fonctions expérimentales
 
----
+Ces travaux ne sont **pas** annoncés comme fonctions jouables ou fusionnées dans main.
 
-# v0.37 compute/pixel dependency diagnostic
+| Sous-système | Avancée | Reste à valider |
+|---|---|---|
+| Vecteurs de mouvement hybrides | Caméra + candidat mouvement natif MRT4, identité de ressource même image, masque de provenance ; opt-in `-MotionHybrid` | Couverture dense, convention des vecteurs, jitter, ghosting sur objets mobiles, essai en jeu |
+| HDR natif scRGB | Pipeline FP16 contrôlé, réglages luminance/white point, composition UI, frontière pré-tone mapping candidate et observation des requêtes | Liaison réelle producteur-consommateur, exposition/encodage, UI, espace couleur, sortie HDR réelle |
+| Restauration vanilla | Analyse des cinq textures de viseurs, conflits de ressources, staging sélectif ; recherche des réglages d'arme et ADS | Effet réel et compatibilité d'archives ; ne pas confondre avec les nouveaux réglages natifs de main |
+| Sécurité des essais | Repli natif, contrôle de provenance, rollback du sidecar par empreinte, quatre fixtures privées obligatoires sur la branche expérimentale | Validation de la compilation privée et du rollback sur la révision finale |
 
-See [v0.37 diagnostic kit](docs/diagnostic-session-v0.37.md). Compute discovery, bounded resource identity correlation and adjacent compute-inventory analysis. Diagnostic only; no renderer activation. Use a fully successful CI artifact.
+Voir [journal parallèle](https://github.com/grg914/Far-Cry-4-Enhanced/blob/chatgpt/enhanced-features/docs/enhanced-parallel.md), [HDR](https://github.com/grg914/Far-Cry-4-Enhanced/blob/chatgpt/enhanced-features/docs/native-hdr-direct-plan.md) et [restauration vanilla](https://github.com/grg914/Far-Cry-4-Enhanced/blob/chatgpt/enhanced-features/docs/vanilla-restoration.md).
 
----
-
-# v0.36 targeted diagnostic
-
-See [v0.36 diagnostic kit](docs/diagnostic-session-v0.36.md). Adds exact candidate-usage tracking and offline static-role correlation. No rendering activation. Use only a fully successful CI artifact; do not mix versions.
-
----
-
-# v0.35 experimental diagnostic update
-
-See [diagnostic kit v0.35](docs/diagnostic-session-v0.35.md). New sampled-depth, viewport, TXAA usage and direct instanced-draw evidence. No playable DLSS/HDR mod. Check the complete CI before using the kit.
-
----
-
-# Controlled render-target separation
-
-See [target allocation and resize](docs/streamline-resize.md). SDK-recommended internal textures and isolated output are available to a controlled host. Native engine allocation/viewport binding and RTX tests remain pending.
-
----
-
-# Connected controlled-host DLSS pipeline
-
-See [Dunia frame evidence](docs/dunia-frame-assembly.md), [scene publication](docs/streamline-scene-publication.md) and [DLSS mode lifecycle](docs/streamline-modes.md). The portable evidence-to-SDK path is now connected to D3D11 publication. The game engine binding and RTX validation are still pending; defaults remain native.
-
----
-
-# Controlled FP16 scene publication update
-
-See [scene publication](docs/streamline-scene-publication.md). Opt-in controlled host, not a game hook.
-
----
-
-# Temporal frame assembly update
-
-See [Dunia frame evidence contract](docs/dunia-frame-assembly.md). Synthetic validation only; real resource provenance remains unverified.
-
----
-
-# DLSS controlled-host mode update
-
-See [DLSS mode lifecycle](docs/streamline-modes.md) and [resize lifecycle](docs/streamline-resize.md). Quality K/M, Balanced K and Performance M are selectable requests. No automatic game activation. Check CI.
-
----
-
-# v0.28 development update
-
-See [guided experimental diagnostic](docs/diagnostic-session-v0.28.md). One interactive command, explicit cleanup consent, no real game validation or DLSS/HDR activation.
-
----
-
-# v0.27 development update
-
-See [experimental diagnostic with manual gameplay trigger](docs/diagnostic-session-v0.27.md). No DLSS/HDR activation or game validation.
-
----
-
-# v0.26 development update
-
-See [experimental reversible diagnostic](docs/diagnostic-session-v0.26.md). Opt-in game trial only; no playable graphics mod. Check CI before using the kit.
-
----
-
-# v0.25 development update
-
-See [static-import identity correction](docs/static-import-v0.25.md). Fixes the v0.24 test's import thunk check. No game installer.
-
----
-
-# v0.24 development update
-
-See [isolated ordinary-import experiment](docs/static-import-v0.24.md). Normal Windows loader test, not a playable game mod.
-
----
-
-# v0.23 development update
-
-See [diagnostic preflight and isolated kit](docs/diagnostic-preflight-v0.23.md). Read-only compatibility scan and standalone self-test; no game deployment.
-
----
-
-# v0.22 development update
-
-See [automatic diagnostic report](docs/present-report-v0.22.md). Explicit controlled host, legacy Present only. No game installation or DLSS/HDR activation.
-
----
-
-# v0.21 development update
-
-See [runtime evidence export](docs/runtime-report-v0.21.md). Controlled-host report and offline analyzer; no game deployment or DLSS/HDR activation.
-
----
-
-# v0.20 development update
-
-See [Dunia temporal constants](docs/dunia-constants-v0.20.md). Opt-in one-shot diagnostic and conservative decoder; no actual game capture or activation yet.
-
----
-
-# v0.19 development update
-
-See [controlled D3D11 frame submission](docs/streamline-frame-v0.19.md). Real D3D11 resource validation and mock SDK evaluation; not a playable mod.
-
----
-
-# v0.18 development update
-
-See [DLSS optimal settings and presentation lifecycle](docs/streamline-presentation-v0.18.md). Controlled host only; no frame evaluation or game deployment.
-
----
-
-# v0.17 development update
-
-See [Windows Streamline runtime host](docs/streamline-runtime-v0.17.md). Explicit verified runtime loading and initialization only; no in-game DLSS activation. Check CI for results.
-
----
-
-# v0.16 development update
-
-See [native HDR DLL API](docs/native-hdr-v0.16.md). Explicit host API and guarded DXGI output configuration. Not an in-game HDR integration.
-
----
-
-# v0.15 development update
-
-See [native HDR rendering pass](docs/native-hdr-v0.15.md). Actual controlled-host HLSL draw, not yet a game integration. Check CI for results.
-
----
-
-# v0.14 development update
-
-See [correlated frame geometry](docs/native-frame-evidence-v0.14.md). Native diagnostic only; no game deployment or DLSS/HDR activation.
-
----
-
-# v0.13 development update
-
-See [DXGI observation and resolution evidence](docs/native-dxgi-v0.13.md). Explicit controlled-host factory hook and backbuffer inspection; no game deployment, HDR or DLSS activation.
-
----
-
-# v0.12 development update
-
-See [isolated native D3D11 proxy experiment](docs/native-proxy-v0.12.md). New Windows WARP tests exercise real DLL loading; this remains a test-only prototype, not a game installer. No DLSS or HDR is activated.
-
----
-
-# v0.11 development update
-
-See [native temporal diagnostics](docs/native-temporal-v0.11.md). This is a diagnostic prototype, not a playable DLSS or HDR integration. Check GitHub Actions for compilation/test results.
-
----
-
-# v0.10 development update
-
-See [native bootstrap and CI](docs/native-bootstrap-v0.10.md). The independent D3D11 bridge is a controlled-host prototype, not a drop-in game proxy. CI results must be checked before using the development binaries.
-
----
-
-# Far Cry 4 Enhanced — v0.9 (development only)
-
-Native DirectX 11 observation DLL, independent of ReShade and FC4Hook. Not a playable mod. No DLSS, HDR or native menu activation. Full previous source retained; game/mod binaries and original assets excluded.
-
-## v0.9 native module
-
-`native-runtime/` builds the independent `FC4Enhanced.dll` on MSVC x64 using a local MinHook checkout. It hooks CreatePixelShader, PSSetShader, Draw and DrawIndexed for an explicitly supplied device and immediate context. It recognizes 12 known shader signatures, samples at most 32 candidate bindings per session, and sends texture descriptors and constant-buffer sizes to a caller-provided sink. No pixel or constant readback, extra GPU render pass, replacement shader or modification to the game files. No automatic bootstrap, injection, logging or DLL loading in the game. The host must initialize before shader creation, on the render thread, with all D3D work quiescent, and stop under the same conditions. Keep the module loaded and call FC4Stop if FC4Start fails after partial installation. Do not unload if stopping fails. Diagnostic coverage excludes deferred contexts, other draw variants and shader binds before initialization. The fixed table keeps at most 128 known shader objects alive until shutdown. Descriptor inspection may miss other engine passes; it is not proof of motion vector units, depth, jitter or HDR.
-
-Build (portable gate test): `cmake -S native-runtime -B build-native && cmake --build build-native && ctest --test-dir build-native --output-on-failure`. On Windows use `-A x64 -DMINHOOK_SOURCE_DIR=C:/local/minhook`, build and test with `--config Release` / `-C Release`. WARP is a software D3D11 smoke test, not a DLSS or hardware benchmark. MinHook is not bundled. API contract: https://github.com/TsudaKageyu/minhook and https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11device-createpixelshader .
-
-Verified locally: 6 inherited C++ suites and 1 new gate suite on Linux; Windows native hooks and WARP test not compiled or executed here. The SDK emits a deprecation warning for the legacy sharpness field. No FPS claim. No third-party executable run.
-
-## Next engine milestones
-
-1. Validate WARP hook forwarding, install/stop and failure rollback on Windows.
-2. Implement a game-specific bootstrap at an early, verified render initialization boundary. No changes to game binaries.
-3. Identify actual temporal pass and depth, jitter, motion units, exposure and independent internal render resolution. Keep native path as fallback.
-4. Implement the pre-tonemap HDR and original menu binding. Test RTX hardware and display before enabling features.
-
-## Earlier development
-
-# v0.8 — Temporal shader registry and Windows observation prototype
-
-See [v0.8 implementation and limitations](docs/temporal-probe-v0.8.md). Six C++ suites and three Python registry tests passed on Linux; eight actual constant-buffer layouts independently reflected. Windows probe and WARP smoke test not yet compiled. No hooks installed, no native menu modification, no HDR or DLSS activation.
-
-# v0.7 — Native pipeline audit
-
-See [new evidence and limitations](docs/native-pipeline-v0.7.md). v0.6 runtime prototype is unchanged; no DLSS/HDR activation or native menu patch is provided.
-
-# Far Cry 4 Enhanced Edition — v0.6 (development)
-
-**Not ready to install in the game.** DLSS and native HDR are inactive. The native Options menu is not modified. No third-party binaries or game archives are distributed. This is the continuation of DLSS v0.5, with the offline mod builder from Enhanced v0.3.
-
-## Implemented
-
-- Single settings schema (`settings/schema.json`, 15 options). All optional modules off by default; original texture/mip settings retained by default. DLSS K/M and HDR settings are requests only.
-- Optional in-game F8 settings window `menu/Enhanced.lua` for the documented FC4Hook Lua 5.4 interface. It loads/saves `Enhanced.cfg` inside the hook directory, does not access process memory or call game functions, and clearly reports that changes are not applied. It is NOT an original-game Options submenu. FC4Hook is not bundled, was not executed and is not approved by the static audit; this route is a prototype only. No need to install it now.
-- `settings/stage.py` validates settings, emits a new GamerProfile XML (preserves other XML attributes semantically), a matching SDR ReShade preset if requested, and a module plan. Original files untouched; no network or game write. Rejects SDR FC4Natural together with HDR. Preset not compiled in ReShade.
-- `settings/rebuild.py` uses the hash-pinned builder to reconstruct selected native archive modules and stage selected Golden Path packages. Direct path conflicts between selected Golden Path packages are rejected; indirect, cross-archive and functional conflicts are not yet resolved. It stages Blood Size Splatter as a separate package. Does not run Mod Installer. Does not install.
-- `src/hdr.*`: independently written reference mapping from pre-tonemap linear Rec.709 to linear scRGB, reference-white and peak-nits controls, smooth highlight shoulder, separate straight-alpha UI composition; CPU reference and activation guard. It is not a physical calibration or wide-gamut expansion. `shaders/FC4_HDR_scRGB.hlsl` is the corresponding reference GPU shader. It assumes reference diffuse white = 1, and must not be used on the already SDR-tonemapped backbuffer.
-- `src/hdr_dxgi.*`: Windows DXGI output/float16 flip-model swapchain/scRGB capability query. Does not resize, modify the color space or set HDR metadata. The Windows bridge and HLSL are not compiled or tested here. Actual scRGB output requires a correctly upgraded swapchain, color space negotiation, color-resource compatibility, pre-tonemap binding, a separate UI pass and runtime validation. No actual HDR signal has been produced.
-- Streamline 2.14.16 code and previous tests retained. Frame generation remains excluded. DLSS Quality K/M remains a development target, not an activated feature.
-
-## Reproduction (developer only)
-
-No actions are needed on the user's PC for this release. Python 3.11+ recommended. Use a local copy of the game and local original mods; never commit them. For Linux CPU/mock tests:
-
-```
-cmake -S . -B build -DSTREAMLINE_INCLUDE_DIR=/path/to/streamline/include -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-ctest --test-dir build --output-on-failure
-python settings/test_settings.py
-lua5.4 tests/menu_mock.lua
+## DLSS Neural Rendering
+
+Deux architectures sont préparées en parallèle, afin de conserver le rendu Dunia D3D11 et de maximiser les FPS tout en limitant la latence :
+
+```mermaid
+flowchart TD
+    A["Dunia D3D11 — couleur, profondeur, mouvement"] --> B{"Backend NR expérimental"}
+    B --> C["A — NGX D3D11 natif"]
+    B --> D["B — ressources GPU partagées"]
+    D --> E["D3D12 auxiliaire sur le même adaptateur"]
+    E --> F["Retour via SRV partagée"]
+    C --> G["Suite du pipeline D3D11"]
+    F --> G
 ```
 
-The menu generator is `python settings/generate_menu.py`. The schema is authoritative. To stage config and native resources into **new directories**:
+Le placement **Pre-SR** (NR avant super-résolution) est un candidat de performance ; le **Post-SR** reste un contrôle. L'ordre exact dépend du contrat du modèle et des preuves de qualité temporelle. Il ne s'agit pas d'une chaîne actuellement intégrée au jeu.
 
-```
-python settings/stage.py --settings settings/Enhanced.cfg --profile /local/GamerProfile.xml --output /local/staged-settings
-python settings/rebuild.py --settings settings/Enhanced.cfg --base /local/original/data_win32 --graphics /local/graphics/data_win32 --weapons /local/weapons/data_win32 --blood /local/blood.a3 --golden /local/_FC4_GoldenPath.bin --output /local/staged-native
-```
+| Composant | État |
+|---|---|
+| Contrôleur, admission exclusive et repli | Tests automatiques réussis |
+| Chemin D3D11 contrôlé | Ressources privées, copie de substitution et sélection de sortie vérifiées sous WARP |
+| Transport D3D11/D3D12 | Même adaptateur, deux fences, textures FP16 partagées, contrôle des pixels — WARP validé |
+| Producteur UAV et consommateur SRV directs | E33 validé WARP ; aucune copie inter-API supplémentaire dans le chemin synthétique optimisé |
+| Mesures CPU et submit-to-retire | Banc d'essai préparé ; pas de mesure RTX/jeu ni de timestamp GPU réel |
+| Découverte NGX D3D11/D3D12 | E35 : source de sonde privée, SR en contrôle, fonctionnalité Reserved18 |
+| Capacités après initialisation NGX | E36 : source optionnelle avec définitions NR NVIDIA locales, vérification du pilote et de la disponibilité |
+| Création / évaluation réelle NR | Non implémentée ni validée dans FC4 |
+| Menu NR et intégration en jeu | Non disponibles ; NR reste désactivé |
 
-Enable requested modules in the cfg first; unselected source paths are not used. The preexisting `native-builder/build.py` also supports building the full filtered Golden Path staging container, separately. The original game is not modified by either workflow. Do not publish rebuilt game archives or other authors' assets without permission.
+### Références et objectif de performance
 
-## Verified on this release
+Les audits de Metro 2033 Redux et Last Light Redux ont identifié le même runtime NVIDIA signé `310.9.16.0` et une architecture à modules D3D11/D3D12. Ils ne prouvent pas l'API réellement utilisée par l'évaluation NR. OptiScaler fournit une piste communautaire via NGX ; le code officiel RTX Remix confirme le preset léger B et les entrées couleur/profondeur/mouvement/masque, mais son implémentation étudiée est Vulkan. Le paquet NR NVIDIA n'a pas été inspecté directement ; le contrat D3D et la compilation privée restent à qualifier.
 
-- Five C++ suites with the actual supplied Streamline headers: pass (`audit/v0.6-cpp-tests.txt`). CPU maths and mocked calls, not GPU tests.
-- Five Python settings tests: pass. Lua 5.4 menu mock: pass; actual FC4Hook not tested.
-- Staging from the actual supplied game XML and hash-pinned game/mod archives: succeeded, 524 HD archive resources, two selected eligible Golden Path packages and blood package staged; no cross-archive or in-game test. Temporary rebuilt game files deleted and not included.
+Cibles : un seul passage NR, preset léger si pris en charge, pas de lecture CPU des pixels, pas de copie inter-API supplémentaire si les ressources réelles le permettent, pas d'image de retard volontaire, pas de coût NR dans le chemin désactivé. À qualité de sortie équivalente, Pre-SR à 1440p au lieu de 4K traite théoriquement 44,4 % des pixels (25 % à 1080p), sans garantie de gain proportionnel en FPS. Les deux voies nécessitent des preuves RTX, une gestion correcte des ressources et la coexistence avec le DLSS existant.
 
-## Native menu and HDR: remaining engine work
+Documentation : [plan NR](https://github.com/grg914/Far-Cry-4-Enhanced/blob/chatgpt/enhanced-features/docs/dlss5-neural-rendering-plan.md), [interopérabilité](https://github.com/grg914/Far-Cry-4-Enhanced/blob/chatgpt/enhanced-features/docs/dlss5-d3d11-d3d12-interop-feasibility.md), [voie communautaire et RTX Remix](https://github.com/grg914/Far-Cry-4-Enhanced/blob/chatgpt/enhanced-features/docs/dlssnr-community-core-reference.md).
 
-1. Obtain `common.dat`/`common.fat` (menu/HUD assets), `shadersobj.dat`/`shadersobj.fat` (shaders). Identify menu screen definitions, localization, callbacks and graphics setting storage. The F8 prototype is not the target architecture.
-2. Identify actual HRAA/pre-tonemap buffers, exposure/jitter and renderer's internal/output resolution split. Prior TXAA findings are evidence of candidates only.
-3. Bind verified menu events and settings to the renderer. Upgrade DXGI swapchain and resources for scRGB FP16; use CheckColorSpaceSupport and SetColorSpace1 with rollback/native path. Confirm HDR monitor/Windows HDR and correct UI composition. Distinguish the engine's internal HDR from HDR display output.
-4. Validate on Windows with RTX hardware and benchmark native 4K versus DLSS Quality, preserving Ultra and mip0. No promised FPS. Shader source is not a ready game patch.
+## Validation et limites
 
-## Private repository
+| Niveau | Preuve disponible |
+|---|---|
+| Tests publics main Pass 268 | 5/5 jobs ; 63/63 CTest Windows |
+| Tests publics E36 | 5/5 jobs ; 66/66 CTest Windows, cinq tests NR réussis (aucun ignoré) |
+| RTX autonome SR/DLAA | Campagne historique contrôlée : quatre modes, 64 évaluations ; portée limitée, voir [rapport](https://github.com/grg914/Far-Cry-4-Enhanced/blob/7919388ab6f0861e3ee9d4e9276fd9f63088d3eb/audit/rtx-hardware-validation.json) |
+| Gameplay privé | Essais historiques DLAA/DLSS, HBAO+, Valley of the Yetis, premières pages de menu |
+| Version finale | Campagne commune non terminée ; stabilité longue durée, mouvements, scènes/tirs/eau, DLC, interactions et rollback à vérifier |
+| NR et HDR en jeu | Non validés ; les tests WARP ne prouvent pas l'inférence NVIDIA ni un signal HDR |
 
-Suggested `farcry4-enhanced` (private), with this source tree, issues and releases containing our code only. `.gitignore` excludes local game files, executable binaries, packages, archives and SDK directories. Also inspect tracked files before first push. Use local `local/` or `game/` outside Git for licensed inputs; private repo does not imply redistribution permission. Do not store saves, login files, credentials, logs or proprietary premium shaders in Git. For huge legitimate external input files use local storage; no need for Git LFS unless authorized and actually necessary. No repository created or modified in this step.
+Un test vert n'est pas un résultat visuel ni une validation matérielle générale. Le registre canonique contient aussi des jalons stricts historiques non clos ; les résultats privés de la route directe ne les clôturent pas automatiquement.
 
-## Public documentation
+## Développement et installation
 
-- Far Cry 4 file layout: https://mods.farcry.info/fc4 — `common.dat/fat` for menus/HUD, `shadersobj.dat/fat` for shaders.
-- FC4Hook: https://www.nexusmods.com/farcry4/mods/185 — optional overlay only; actual script API checked against supplied `fc4hook/lua/README.txt` and `ui_demo.lua`.
-- RenoDX: https://github.com/clshortfuse/renodx — shader replacement, resource and swapchain upgrades, overlays. Far Cry Primal reference: https://www.nexusmods.com/farcryprimal/mods/28?tab=description (not compatible directly with FC4).
-- Microsoft Advanced Color: https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range — FP16 scRGB, DXGI color spaces and display support.
-- NVIDIA: https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS.md — DLSS inputs, motion, exposure and HDR color. Local 2.14.16 SDK is the compilation reference.
-- GitHub: https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github — 100 MiB ordinary Git file cap.
+Projet source pour Windows x64, Far Cry 4 (copie locale légitime, build reconnu) et GPU NVIDIA compatible pour DLSS. Les dépendances, SDK et runtimes propriétaires ne sont pas distribués dans ce dépôt. Aucun exécutable tiers ni archive de jeu ne doit être ajouté au Git.
+
+- **Essais privés :** utiliser uniquement le build exact et son protocole, avec les dépendances autorisées et la sauvegarde/rollback prévus. Les scripts [build_private_proxy.ps1](https://github.com/grg914/Far-Cry-4-Enhanced/blob/7919388ab6f0861e3ee9d4e9276fd9f63088d3eb/private-ngx/build_private_proxy.ps1) et [run_direct_dlaa.ps1](https://github.com/grg914/Far-Cry-4-Enhanced/blob/7919388ab6f0861e3ee9d4e9276fd9f63088d3eb/private-ngx/run_direct_dlaa.ps1) sont des outils de développement, pas un installateur public universel.
+- **Tests sans SDK privé :** consulter les [workflows GitHub](https://github.com/grg914/Far-Cry-4-Enhanced/actions) et les CMake de `native-runtime/` et de la racine. WARP est un rasteriseur logiciel de validation, pas un benchmark RTX.
+- **Neural Rendering :** les cibles optionnelles de `private-ngx/` nécessitent des fichiers localement autorisés. Ne pas copier de DLL modifiées, emprunter un identifiant d'application ou activer NR à partir d'un simple résultat de détection.
+
+Aucun téléchargement ou installation automatique n'est demandé par ce README. Pour un essai, suivre le point de reprise de la branche concernée plutôt que les anciennes commandes du journal.
+
+## Documentation et références
+
+| Document | Usage |
+|---|---|
+| [AGENTS.md](AGENTS.md) | Règles de développement |
+| [Passation main](https://github.com/grg914/Far-Cry-4-Enhanced/blob/7919388ab6f0861e3ee9d4e9276fd9f63088d3eb/docs/session-handoff.md) | Dernières preuves du rendu principal |
+| [Passation expérimentale](https://github.com/grg914/Far-Cry-4-Enhanced/blob/chatgpt/enhanced-features/docs/session-handoff.md) | Travaux parallèles et blocages |
+| [Registre du projet](docs/project-state.json) | Traçabilité et critères d'acceptation |
+| [Registre des références externes](docs/external-source-registry.md) | Provenance, révisions et licences |
+| [README historique du 9 décembre](https://github.com/grg914/Far-Cry-4-Enhanced/blob/71b8754bbba58dcf8646654920676503ee7f0571/README.md) | Historique complet des versions v0.x et diagnostics ; ne pas utiliser comme état actuel |
+
+Références techniques principales : [NVIDIA DLSS](https://github.com/NVIDIA/DLSS), [NVIDIA Streamline](https://github.com/NVIDIA-RTX/Streamline), [RTX Remix](https://github.com/NVIDIAGameWorks/dxvk-remix), [Luma Framework](https://github.com/Filoppi/Luma-Framework), [FC5 DLSS](https://github.com/HenDGS/fc5-dlss), [OptiScaler](https://github.com/optiscaler/OptiScaler), [fork NR Pre-SR](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass), [documentation Microsoft D3D12](https://learn.microsoft.com/en-us/windows/win32/direct3d12/direct3d-12-graphics) et références de modding Dunia. Les idées et éléments repris sont documentés par révision et licence ; aucune licence de code tiers ne confère de droit sur les modèles, SDK ou assets propriétaires.
+
+Far Cry 4, Dunia et les marques associées appartiennent à leurs titulaires respectifs. Projet communautaire indépendant, non affilié à Ubisoft ni à NVIDIA.
