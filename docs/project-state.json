@@ -870,7 +870,7 @@
     "mip_bias_toggle": "Integrated on this branch: -SansMipBias sets FC4_DIRECT_DLSS_MIPBIAS=0 only when present; unset otherwise. Sidecar SHA-256 ownership prevents overwriting or deleting pre-existing/modified files.",
     "neural_rendering": {
       "checkpoint": "E36-NR official Remix source contract and initialized capabilities",
-      "status": "e35_public_ci_passed_e36_private_source_only",
+      "status": "e36_public_ci_passed_private_source_only",
       "available": false,
       "default_enabled": false,
       "baseline_commit": "d1be8aa3780e0730edd39450f9d8a65cc7dfc890",
@@ -1088,8 +1088,27 @@
           "creates_feature": false,
           "evaluates": false,
           "private_compiled": false
+        },
+        "e36_ci": {
+          "commit": "71b8754bbba58dcf8646654920676503ee7f0571",
+          "run": 49102544594,
+          "jobs": "5/5",
+          "native_ctest": "66/66",
+          "windows_job": 151043747487,
+          "nr_tests": "5/5 passed, not skipped",
+          "private_target_compiled": false
         }
       }
+    },
+    "readme_refresh": {
+      "date": "2026-12-13",
+      "main_snapshot": "7919388ab6f0861e3ee9d4e9276fd9f63088d3eb",
+      "main_ci": 49132806992,
+      "main_native_tests": "63/63",
+      "experimental_snapshot": "71b8754bbba58dcf8646654920676503ee7f0571",
+      "experimental_ci": 49102544594,
+      "experimental_native_tests": "66/66",
+      "scope": "documentation only; no merge or game/runtime changes"
     }
   },
   "pending_ci": null
