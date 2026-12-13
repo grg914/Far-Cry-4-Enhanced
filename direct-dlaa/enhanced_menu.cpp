@@ -21,6 +21,16 @@
 //   0x06ec60   wide string copy (reference count +1).
 //   0x56d9b0   array insert (array, position, count) -> first new slot.
 //   0x023aa0   engine free (string block when its count reaches 0).
+//   0x26d0190  render config vtable (CRenderBaseConfig, the <RenderProfile> of
+//              GamerProfile.xml plus the selected quality groups). Field
+//              offsets come from its descriptors (0xd03e0: id >> 6):
+//              +0x1b8 VirtualTextureRenderingTimeThreshold (float seconds,
+//              game 0.002), read every frame by the virtual texture update
+//              (0x41db63: movss xmm6, [cfg+0x1b8]; stops painting pages once
+//              over budget and 6 pages done, at most 128 pages a frame).
+//              +0x670 embedded CRenderTextureResolutionConfig (vtable
+//              0x26cfb00): +0x10 SkipMips, +0x14 AlwaysMip0Loading.
+//              Two such objects in the dump (both written here).
 #include "enhanced_menu.hpp"
 #include "direct_dlaa_runtime.hpp"
 #include <atomic>
@@ -40,12 +50,14 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
-    int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af};
+    int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0};
     *fields[row] = value;
     return s;
 }
+
+float streamBudget(int stream) noexcept { return stream == 1 ? 0.006f : stream == 2 ? 0.012f : 0.f; }
 
 } // namespace detail
 
@@ -140,6 +152,8 @@ const Expect kExpect[] = {
     {0x1360e0d, {0x48, 0x8b, 0x05, 0x9c, 0x3e, 0xae, 0x01}, 7},
     // Graphics page builder sets the page mode 4 (mov dword [rcx+0x80], 4).
     {0x155356a, {0xc7, 0x81, 0x80, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00}, 10},
+    // Virtual texture update reads the budget: mov rax, [r12+0xc8]; movss xmm6, [rax+0x1b8].
+    {0x41db5b, {0x49, 0x8b, 0x84, 0x24, 0xc8, 0x00, 0x00, 0x00, 0xf3, 0x0f, 0x10, 0xb0, 0xb8, 0x01, 0x00, 0x00}, 16},
 };
 
 using ApplyFn = uint64_t (__fastcall*)(void*, uint32_t, uint32_t, void*);
@@ -150,6 +164,7 @@ void* gTable[kVtableSlots]{};  // the pages' new vtable (never freed)
 Settings gShown{};            // values shown in the rows and saved
 int gLaunchMode = 0;          // DLSS mode this launch runs with
 int gLaunchAf = 0;            // anisotropic filtering this launch runs with
+int gLaunchMip0 = 0;          // AlwaysMip0Loading this launch started with
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
 
@@ -177,6 +192,8 @@ const wchar_t* const kPresets[] = {L"Auto (K, L en Ultra Perf.)", L"K", L"L", L"
 const wchar_t* const kReflex[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9", L"Activ\u00e9 + Boost"};
 const wchar_t* const kCounter[] = {L"D\u00e9sactiv\u00e9", L"FPS seul", L"Latence seule", L"FPS + latence"};
 const wchar_t* const kAf[] = {L"Jeu d'origine", L"16x"};
+const wchar_t* const kStream[] = {L"Jeu d'origine", L"Rapide", L"Tr\u00e8s rapide"};
+const wchar_t* const kMip0[] = {L"Jeu d'origine", L"Toujours"};
 
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
@@ -189,6 +206,10 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Compteur en haut \u00e0 gauche. Appliqu\u00e9 tout de suite.", kCounter, 4, gShown.counter);
     addSelector(kFirstIndex + 4, L"Enhanced : filtrage anisotrope",
         L"Far Cry Enhanced. Textures nettes de loin et en biais (16x sur les textures du d\u00e9cor). Pris en compte au prochain lancement du jeu.", kAf, 2, gShown.af);
+    addSelector(kFirstIndex + 5, L"Enhanced : affichage du sol et des routes",
+        L"Far Cry Enhanced. Temps donn\u00e9 au moteur pour peindre le sol et les routes (2, 6 ou 12 ms par image) : moins d'apparitions tardives en v\u00e9hicule rapide. Appliqu\u00e9 tout de suite.", kStream, 3, gShown.stream);
+    addSelector(kFirstIndex + 6, L"Enhanced : textures pleine r\u00e9solution",
+        L"Far Cry Enhanced. Charge toujours les textures les plus d\u00e9taill\u00e9es (AlwaysMip0Loading), plus de m\u00e9moire vid\u00e9o. Pris en compte au prochain lancement du jeu.", kMip0, 2, gShown.mip0);
 }
 
 // A wrong address must end the menu, never the game.
@@ -285,8 +306,9 @@ void applyOurs(int row, uint32_t value) noexcept {
     if (next.preset != gShown.preset) { applyPresetEnvironment(next.preset); fc4direct::requestFeatureRecreate(); }
     gShown = next;
     const bool saved = save(next);
-    logLine("menu_apply mode=%d preset=%d reflex=%d counter=%d af=%d saved=%d", next.mode, next.preset, next.reflex, next.counter, next.af, saved ? 1 : 0);
-    if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf))) offerRestart();
+    logLine("menu_apply mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d saved=%d", next.mode, next.preset, next.reflex, next.counter,
+        next.af, next.stream, next.mip0, saved ? 1 : 0);
+    if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0))) offerRestart();
 }
 
 // Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
@@ -445,11 +467,68 @@ bool guardedInsertTile(uint32_t pageId, const char* name) noexcept {
 bool readable(DWORD protect) noexcept {
     return (protect & (PAGE_READWRITE | PAGE_WRITECOPY)) && !(protect & (PAGE_GUARD | PAGE_NOACCESS));
 }
+// ------------------------------------------------------------- streaming
+// Render config objects (see the facts at the top): found by the same scans,
+// identified by their vtable and the embedded texture resolution config's.
+// The rows' values are written into every one found, the game's own values
+// kept to put them back. Plain aligned 4-byte stores: the engine reads the
+// budget every frame and the mip0 flag when it loads textures.
+constexpr uint32_t kRvaConfigVtable = 0x26d0190, kRvaTexResVtable = 0x26cfb00;
+constexpr size_t kCfgTexRes = 0x670, kCfgBudget = 0x1b8, kCfgMip0 = kCfgTexRes + 0x14;
+struct StreamConfig { unsigned char* at; float gameBudget; uint32_t gameMip0; float budget; uint32_t mip0; };
+StreamConfig gConfigs[8]{};
+std::atomic<unsigned> gConfigCount{0};  // written by the scan thread only
+bool gStreamOk = false;                 // both vtables as in the dump (install)
+
+void noteConfig(uintptr_t* p) noexcept {
+    auto* at = reinterpret_cast<unsigned char*>(p);
+    const unsigned n = gConfigCount.load();
+    for (unsigned i = 0; i < n; ++i) if (gConfigs[i].at == at) return;
+    const float budget = *reinterpret_cast<const float*>(at + kCfgBudget);
+    const uint32_t mip0 = *reinterpret_cast<const uint32_t*>(at + kCfgMip0);
+    if (!(budget > 0.f && budget < 0.1f) || mip0 > 1 || n >= 8) return;
+    gConfigs[n] = {at, budget, mip0, budget, mip0};
+    gConfigCount = n + 1;
+    logLine("stream_config at=%p game_budget_ms=%.2f game_mip0=%u", static_cast<void*>(at), double(budget) * 1000.0, mip0);
+}
+void applyStream() noexcept {
+    const uintptr_t vtable = uintptr_t(gBase + kRvaConfigVtable), texRes = uintptr_t(gBase + kRvaTexResVtable);
+    const float wanted = streamBudget(gShown.stream);
+    for (unsigned i = 0, n = gConfigCount.load(); i < n; ++i) {
+        StreamConfig& c = gConfigs[i];
+        if (!c.at) continue;
+        if (*reinterpret_cast<const uintptr_t*>(c.at) != vtable || *reinterpret_cast<const uintptr_t*>(c.at + kCfgTexRes) != texRes) {
+            logLine("stream_config_gone at=%p", static_cast<void*>(c.at)); c.at = nullptr; continue;
+        }
+        auto* budget = reinterpret_cast<volatile float*>(c.at + kCfgBudget);
+        auto* mip0 = reinterpret_cast<volatile uint32_t*>(c.at + kCfgMip0);
+        // A value the game wrote since (profile reloaded) becomes the game's own.
+        if (*budget != c.budget) c.gameBudget = *budget;
+        if (*mip0 != c.mip0 && *mip0 <= 1) c.gameMip0 = *mip0;
+        const float b = wanted > 0.f ? wanted : c.gameBudget;
+        const uint32_t m = gShown.mip0 ? 1u : c.gameMip0;
+        if (*budget != b || *mip0 != m) {
+            *budget = b; *mip0 = m;
+            logLine("stream_apply at=%p budget_ms=%.2f mip0=%u", static_cast<void*>(c.at), double(b) * 1000.0, m);
+        }
+        c.budget = b; c.mip0 = m;
+    }
+}
+void guardedApplyStream() noexcept {
+#ifdef _MSC_VER
+    __try { applyStream(); } __except (EXCEPTION_EXECUTE_HANDLER) { gConfigCount = 0; logLine("stream_failed exception"); }
+#else
+    applyStream();
+#endif
+}
+
 unsigned scanRegion(uintptr_t* p, size_t n, uintptr_t vtable, uintptr_t vtable2, uintptr_t mine) noexcept {
+    const uintptr_t cfgVtable = gStreamOk ? uintptr_t(gBase + kRvaConfigVtable) : 0, texRes = uintptr_t(gBase + kRvaTexResVtable);
     unsigned hits = 0;
-    const size_t limit = n > 0x128 / 8 ? n - 0x128 / 8 : 0;
-    for (size_t i = 0; i < limit; ++i) {
-        if (p[i] != vtable || p[i + 0x128 / 8] != vtable2) continue;
+    for (size_t i = 0; i < n; ++i) {
+        const uintptr_t v = p[i];
+        if (v == cfgVtable && i + kCfgMip0 / 8 + 1 < n && p[i + kCfgTexRes / 8] == texRes) { noteConfig(p + i); continue; }
+        if (v != vtable || i + 0x128 / 8 >= n || p[i + 0x128 / 8] != vtable2) continue;
         if (InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(p + i), LONG64(mine), LONG64(vtable)) == LONG64(vtable)) {
             ++hits; logLine("menu_page at=%p region=%p size=0x%zx", static_cast<void*>(p + i), static_cast<void*>(p), n * sizeof(uintptr_t));
         }
@@ -497,6 +576,7 @@ DWORD WINAPI scanThread(void*) {
         const unsigned hits = scanOnce(!full);
         QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f);
         if (hits) gPages += hits;
+        guardedApplyStream();
         if ((hits || round < 3 || (full && round < 180)) && logged < 120) {
             ++logged;
             logLine("menu_scan round=%u full=%d new_pages=%u pages=%u mb=%zu ms=%.1f", round, full ? 1 : 0, hits, gPages.load(),
@@ -534,6 +614,8 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "reflex")) { s.reflex = clampInt(v, 0, 2, s.reflex); any = true; }
             else if (!std::strcmp(line, "counter")) { s.counter = clampInt(v, 0, 3, s.counter); any = true; }
             else if (!std::strcmp(line, "af16")) { s.af = clampInt(v, 0, 1, s.af); any = true; }
+            else if (!std::strcmp(line, "stream")) { s.stream = clampInt(v, 0, 2, s.stream); any = true; }
+            else if (!std::strcmp(line, "mip0")) { s.mip0 = clampInt(v, 0, 1, s.mip0); any = true; }
         }
         line = next;
     }
@@ -547,7 +629,9 @@ bool save(const Settings& s) noexcept {
     const int n = std::snprintf(text, sizeof(text),
         "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
         "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M; af16 0 jeu 1 16x\r\n"
-        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\n", s.mode, s.preset, s.reflex, s.counter, s.af);
+        "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours\r\n"
+        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -570,6 +654,7 @@ HRESULT install(const Settings& active) noexcept {
     gShown = active;
     gLaunchMode = active.mode;
     gLaunchAf = active.af;
+    gLaunchMip0 = active.mip0;
     HMODULE fc64 = GetModuleHandleW(L"FC64.dll");
     if (!fc64) { logLine("menu_skipped no_fc64"); return S_FALSE; }
     gBase = reinterpret_cast<unsigned char*>(fc64);
@@ -609,10 +694,17 @@ HRESULT install(const Settings& active) noexcept {
     gTable[kSlotUpdate] = reinterpret_cast<void*>(&hkUpdate);
     gTable[kSlotUser] = reinterpret_cast<void*>(&hkUser);
     gTable[kSlotApply3] = reinterpret_cast<void*>(&hkApply3);
+    {   // render config: vtable slot 0 and the texture resolution config's GetClass (0x129420)
+        const auto* cfg = reinterpret_cast<void* const*>(gBase + kRvaConfigVtable);
+        const auto* tex = reinterpret_cast<void* const*>(gBase + kRvaTexResVtable);
+        gStreamOk = cfg[0] == gBase + 0x14ac70 && tex[3] == gBase + 0x129420;
+        if (!gStreamOk) logLine("stream_skipped vtable_differs");
+    }
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d", active.mode, active.preset, active.reflex, active.counter, active.af);
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d", active.mode, active.preset, active.reflex,
+        active.counter, active.af, active.stream, active.mip0);
     return S_OK;
 }
 

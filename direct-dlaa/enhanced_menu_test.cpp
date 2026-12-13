@@ -12,8 +12,9 @@ int main() {
     int row = -1;
     check(ourRow(0x7E01, &row) && row == 0, "first row");
     check(ourRow(0x7E04, &row) && row == 3, "counter row");
-    check(ourRow(0x7E05, &row) && row == 4, "last row");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E06, &row) && !ourRow(0x48, &row), "game rows");
+    check(ourRow(0x7E05, &row) && row == 4, "af16 row");
+    check(ourRow(0x7E07, &row) && row == 6, "last row");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E08, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -24,7 +25,12 @@ int main() {
     s = withValue(s, 3, 2); check(s.counter == 2, "counter");
     s = withValue(s, 4, 1); check(s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2, "af16");
     s = withValue(s, 4, 2); check(s.af == 1, "af16 range");
-    s = withValue(s, 5, 1); check(s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2, "unknown row");
+    s = withValue(s, 5, 2); check(s.stream == 2 && s.af == 1, "stream");
+    s = withValue(s, 5, 3); check(s.stream == 2, "stream range");
+    s = withValue(s, 6, 1); check(s.mip0 == 1 && s.stream == 2, "mip0");
+    s = withValue(s, 6, 2); check(s.mip0 == 1, "mip0 range");
+    s = withValue(s, 7, 1); check(s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1, "unknown row");
+    check(streamBudget(0) == 0.f && streamBudget(1) == 0.006f && streamBudget(2) == 0.012f, "stream budget");
     s = withValue(s, 1, -1); check(s.preset == 3, "negative");
     std::printf(failures ? "enhanced_menu_test failed\n" : "enhanced_menu_test passed\n");
     return failures ? 1 : 0;
