@@ -759,6 +759,22 @@ fixed reference only: 1.0 = 75° across at 16:9, converted with the display's
 width / height (120° at 16:9 = factor 1.89). `fov_apply target_h= aspect=
 scale=`. Same trial: DOF shaders found (5) but never drawn while playing
 (`dof_off patches=0`).
+## Pass 264 — firing frames alternate with normal frames (soft shadows)
+
+Combined trial a25264f (Quality K, soft shadows, 12:29 local): Pass 261
+holds (`shrunk_live` 21-30, no cap), but firing pixelated distant scenery,
+more with soft shadows. Log: 9 fallbacks, misses shaped `motion=1 anchor=0
+anchor_bound=0`, alternating with `frame_ok` frames (miss / ok / miss).
+Pass 257 refused adoption in any frame that followed a frame with the listed
+anchor, and Pass 252 adopted an unknown reader only right after a missed
+frame: alternating misses matched neither, so every firing frame missed.
+
+Change: the Pass 257 gate is gone; its shimmer case is handled by
+contradiction instead: an adopted anchor followed in the same frame by the
+listed anchor is dropped and becomes a pre-reader (`anchor_unadopted`, one
+frame). Scene readers of a frame that drew the motion pass but no anchor are
+kept as miss candidates (`anchor_miss_candidate`) and adopted at their next
+appearance. Pre-readers are never adopted, as before.
 
 ## Owner FOV choices
 

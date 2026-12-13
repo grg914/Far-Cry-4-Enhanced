@@ -378,6 +378,17 @@ struct Render {
     // distant landscape shimmer). Adoption now needs a previous frame with no
     // hash anchor at all.
     bool hashDrawnThisFrame{}; unsigned hashResumeLogs{};
+    // Pass 264: the Pass 257 gate (no adoption in a frame that follows a frame
+    // with the listed anchor) also refused the firing frames, which alternate
+    // with normal ones (a25264f trial, soft shadows: miss / ok / miss...,
+    // motion=1 anchor=0): DLSS fell back and the image pixelated while
+    // firing. Adoption is open again; an adopted anchor followed by the listed
+    // anchor in the same frame is the Pass 257 case: it is dropped and
+    // becomes a pre-reader (one frame). Scene readers of a frame that drew the
+    // motion pass but no anchor are remembered and adopted at their next
+    // appearance (alternating misses never had lastMissed set).
+    ID3D11PixelShader* missCandidates[16]{}; UINT missCandidateCount{};
+    bool listedAfterAdopt{}; unsigned unadoptLogs{};
     bool jitteredThisFrame{}; // a shifted viewport was submitted during this frame
     ComPtr<ID3D11ShaderResourceView> depthSrv;
     // identity of the main scene depth and extent
@@ -2319,7 +2330,7 @@ HRESULT ensureSized() noexcept {
 // Forget the main depth identity and everything sized from it.
 void forgetScene() noexcept {
     forgetTwins();
-    gR->lastScene.Reset(); gR->preReaderCount = gR->adoptedCount = 0;
+    gR->lastScene.Reset(); gR->preReaderCount = gR->adoptedCount = gR->missCandidateCount = 0;
     gR->depthSrv.Reset(); gR->mainDepth.Reset(); gR->mainBound = false;
     gR->width = gR->height = 0;
     releaseSized();
@@ -2722,7 +2733,6 @@ bool sceneShaped(ID3D11Resource* res) noexcept {
         d.SampleDesc.Count == 1 && d.Usage == D3D11_USAGE_DEFAULT;
 }
 bool adoptAnchor(ID3D11PixelShader* ps) noexcept {
-    if (!gR->noHashFrames) return false; // Pass 257: the listed anchor came last frame, it will come again
     const bool structural = gR->noHashFrames >= kStructuralAfter;
     if (!gR->motionSeen || gR->anchorSeen || (!gR->lastScene && !structural) || gR->adoptChecks >= 256) return false;
     ++gR->adoptChecks;
@@ -2738,7 +2748,7 @@ bool adoptAnchor(ID3D11PixelShader* ps) noexcept {
         }
     } else if (res.Get() != gR->lastScene.Get()) return false;
     const bool known = inList(gR->adopted, gR->adoptedCount, ps);
-    if (!known && !gR->lastMissed && !structural) {
+    if (!known && !gR->lastMissed && !structural && !inList(gR->missCandidates, gR->missCandidateCount, ps)) {
         if (gR->frameReaderCount < 8 && !inList(gR->frameReaders, gR->frameReaderCount, ps)) gR->frameReaders[gR->frameReaderCount++] = ps;
         return false;
     }
@@ -2750,6 +2760,25 @@ bool adoptAnchor(ID3D11PixelShader* ps) noexcept {
         char line[96]; std::snprintf(line, sizeof(line), "anchor_adopted ps=%08x known=%d\r\n", id, int(known)); logRaw(line);
     }
     return true;
+}
+// Pass 264: an adopted anchor came before the listed anchor in one frame: it
+// is a scene reader of the normal chain, never an anchor (Pass 257 shimmer).
+void dropFrom(ID3D11PixelShader** list, UINT& n, ID3D11PixelShader* ps) noexcept {
+    UINT k = 0;
+    for (UINT i = 0; i < n; ++i) if (list[i] != ps) list[k++] = list[i];
+    for (UINT i = k; i < n; ++i) list[i] = nullptr;
+    n = k;
+}
+void unadopt(ID3D11PixelShader* ps) noexcept {
+    dropFrom(gR->adopted, gR->adoptedCount, ps);
+    dropFrom(gR->missCandidates, gR->missCandidateCount, ps);
+    if (gR->preReaderCount < 32 && !inList(gR->preReaders, gR->preReaderCount, ps)) gR->preReaders[gR->preReaderCount++] = ps;
+    if (gR->unadoptLogs < 16) {
+        ++gR->unadoptLogs;
+        uint32_t id = 0;
+        { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(ps); if (it != gPsId.end()) id = it->second; }
+        char line[64]; std::snprintf(line, sizeof(line), "anchor_unadopted ps=%08x\r\n", id); logRaw(line);
+    }
 }
 void roleDraw() noexcept {
     auto* ps = gR->currentPS;
@@ -2765,6 +2794,7 @@ void roleDraw() noexcept {
     if (motion) { if (!gR->motionSeen) captureMotion(); }
     else if (!gR->anchorSeen) { gR->anchorByHash = true; onAnchor(); }
     if (!motion) gR->hashDrawnThisFrame = true;
+    if (gR->currentRole == roleAnchor && gR->adoptedThisFrame) gR->listedAfterAdopt = true; // Pass 264
     if (!motion && !gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
 }
 // ---- DLSS Quality, before the anchor: small twins (Pass 217).
@@ -3324,8 +3354,18 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (report.published && gR->anchorByHash)
         for (UINT i = 0; i < gR->frameReaderCount && gR->preReaderCount < 32; ++i)
             if (!inList(gR->preReaders, gR->preReaderCount, gR->frameReaders[i])) gR->preReaders[gR->preReaderCount++] = gR->frameReaders[i];
-    if (report.published && gR->adoptedThisFrame && gR->adoptedCount < 16 && !inList(gR->adopted, gR->adoptedCount, gR->adoptedThisFrame))
+    if (gR->adoptedThisFrame && gR->listedAfterAdopt) unadopt(gR->adoptedThisFrame);
+    else if (report.published && gR->adoptedThisFrame && gR->adoptedCount < 16 && !inList(gR->adopted, gR->adoptedCount, gR->adoptedThisFrame))
         gR->adopted[gR->adoptedCount++] = gR->adoptedThisFrame;
+    if (report.motionSeen && !report.anchorSeen) // Pass 264: candidates of a frame without anchor
+        for (UINT i = 0; i < gR->frameReaderCount && gR->missCandidateCount < 16; ++i)
+            if (!inList(gR->missCandidates, gR->missCandidateCount, gR->frameReaders[i]) && !inList(gR->preReaders, gR->preReaderCount, gR->frameReaders[i])) {
+                gR->missCandidates[gR->missCandidateCount++] = gR->frameReaders[i];
+                uint32_t id = 0;
+                { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(gR->frameReaders[i]); if (it != gPsId.end()) id = it->second; }
+                char line[64]; std::snprintf(line, sizeof(line), "anchor_miss_candidate ps=%08x\r\n", id); logRaw(line);
+            }
+    gR->listedAfterAdopt = false;
     gR->lastMissed = before == Mode::armed && !report.published;
     if (report.motionSeen) {
         if (gR->hashDrawnThisFrame) {
