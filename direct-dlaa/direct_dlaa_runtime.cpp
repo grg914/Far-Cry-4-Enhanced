@@ -2,6 +2,7 @@
 #include "direct_dlaa_runtime.hpp"
 #include "af16_scope.hpp"
 #include "dxbc_rdef.hpp"
+#include "enhanced_menu.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include "../native-runtime/final_post.hpp"
 #include <d3d11_1.h>
@@ -396,6 +397,18 @@ struct Render {
     // (not the last anchor's) is a candidate too. Counted for frame_miss.
     bool fsDraw{}; unsigned fsAfterMotion{}, readsScene{}, readsShaped{};
     bool listedAfterAdopt{}; unsigned unadoptLogs{};
+    // Pass 267 (6f62f59 trial, soft shadows): the first firing frame still
+    // fell back once: its anchor (6aa862e8, another variant of the scene
+    // shader) was unknown, remembered, and adopted only on the next frame.
+    // The targets the hash-listed anchor draws into are remembered: a
+    // fullscreen reader of the last anchor's scene that draws into one of
+    // them, in a frame with the motion pass and no anchor yet, is the same
+    // pass in another variant and is adopted at its first draw. If a reader
+    // of the normal chain (before the listed anchor) ever matches, the route
+    // is off for the session (sigAmbiguous). Adopted anchors are also kept
+    // in anchors-learned.txt (work folder) for the next launches.
+    ComPtr<ID3D11Resource> anchorRts[4]; UINT anchorRtCount{}, anchorRtNext{};
+    bool frameReaderSig{}, sigAmbiguous{}, adoptedBySig{}, adoptedStructural{};
     bool jitteredThisFrame{}; // a shifted viewport was submitted during this frame
     ComPtr<ID3D11ShaderResourceView> depthSrv;
     // identity of the main scene depth and extent
@@ -2338,6 +2351,8 @@ HRESULT ensureSized() noexcept {
 void forgetScene() noexcept {
     forgetTwins();
     gR->lastScene.Reset(); gR->preReaderCount = gR->adoptedCount = gR->missCandidateCount = 0;
+    for (auto& rt : gR->anchorRts) rt.Reset();
+    gR->anchorRtCount = gR->anchorRtNext = 0;
     gR->depthSrv.Reset(); gR->mainDepth.Reset(); gR->mainBound = false;
     gR->width = gR->height = 0;
     releaseSized();
@@ -2739,6 +2754,69 @@ bool sceneShaped(ID3D11Resource* res) noexcept {
         d.Width == gR->width && d.Height == gR->height && d.MipLevels == 1 && d.ArraySize == 1 &&
         d.SampleDesc.Count == 1 && d.Usage == D3D11_USAGE_DEFAULT;
 }
+uint32_t psIdOf(ID3D11PixelShader* ps) noexcept {
+    std::lock_guard<std::mutex> lock(gPsIdMutex);
+    auto it = gPsId.find(ps);
+    return it != gPsId.end() ? it->second : 0u;
+}
+ComPtr<ID3D11Resource> boundTarget0() noexcept {
+    ComPtr<ID3D11RenderTargetView> rtv; gR->ctx->OMGetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+    ComPtr<ID3D11Resource> res;
+    if (rtv) rtv->GetResource(res.GetAddressOf());
+    return res;
+}
+bool drawsIntoAnchorTarget() noexcept {
+    if (!gR->anchorRtCount) return false;
+    const auto res = boundTarget0();
+    if (!res) return false;
+    for (UINT i = 0; i < gR->anchorRtCount; ++i) if (gR->anchorRts[i].Get() == res.Get()) return true;
+    return false;
+}
+void noteAnchorTarget() noexcept { // the hash-listed anchor is being drawn
+    const auto res = boundTarget0();
+    if (!res) return;
+    for (UINT i = 0; i < gR->anchorRtCount; ++i) if (gR->anchorRts[i].Get() == res.Get()) return;
+    gR->anchorRts[gR->anchorRtNext] = res;
+    gR->anchorRtNext = (gR->anchorRtNext + 1) % 4;
+    if (gR->anchorRtCount < 4) ++gR->anchorRtCount;
+}
+// Pass 267: anchors adopted in earlier launches (shader hash ids). Render thread only.
+struct LearnedAnchors { uint32_t ids[64]{}; UINT n{}; bool loaded{}; wchar_t path[320]{}; } gLearned;
+void saveLearned() noexcept {
+    if (!gLearned.path[0]) return;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, gLearned.path, L"w") || !f) return;
+    for (UINT i = 0; i < gLearned.n; ++i) std::fprintf(f, "%08x\n", gLearned.ids[i]);
+    std::fclose(f);
+}
+void loadLearned() noexcept {
+    if (gLearned.loaded) return;
+    gLearned.loaded = true;
+    if (!fc4menu::workFolderPath(gLearned.path, 280)) { gLearned.path[0] = 0; return; }
+    wcscat_s(gLearned.path, L"\\anchors-learned.txt");
+    FILE* f = nullptr;
+    if (!_wfopen_s(&f, gLearned.path, L"r") && f) {
+        unsigned id = 0;
+        while (gLearned.n < 64 && std::fscanf(f, "%x", &id) == 1) if (id) gLearned.ids[gLearned.n++] = id;
+        std::fclose(f);
+    }
+    char line[64]; std::snprintf(line, sizeof(line), "anchors_learned loaded=%u\r\n", gLearned.n); logRaw(line);
+}
+bool isLearned(uint32_t id) noexcept {
+    for (UINT i = 0; id && i < gLearned.n; ++i) if (gLearned.ids[i] == id) return true;
+    return false;
+}
+void learnAnchor(ID3D11PixelShader* ps) noexcept {
+    const uint32_t id = psIdOf(ps);
+    if (!id || isLearned(id) || gLearned.n >= 64) return;
+    gLearned.ids[gLearned.n++] = id;
+    saveLearned();
+}
+void forgetLearned(uint32_t id) noexcept {
+    UINT k = 0;
+    for (UINT i = 0; i < gLearned.n; ++i) if (gLearned.ids[i] != id) gLearned.ids[k++] = gLearned.ids[i];
+    if (k != gLearned.n) { gLearned.n = k; saveLearned(); }
+}
 bool adoptAnchor(ID3D11PixelShader* ps) noexcept {
     const bool structural = gR->noHashFrames >= kStructuralAfter;
     if (!gR->motionSeen || gR->anchorSeen || (!gR->lastScene && !structural)) return false;
@@ -2760,16 +2838,25 @@ bool adoptAnchor(ID3D11PixelShader* ps) noexcept {
         }
     } else if (!readsLast && !shaped) return false; // Pass 265: or another scene-shaped texture
     const bool known = inList(gR->adopted, gR->adoptedCount, ps);
-    if (!known && !gR->lastMissed && !structural && !inList(gR->missCandidates, gR->missCandidateCount, ps)) {
-        if (gR->frameReaderCount < 8 && !inList(gR->frameReaders, gR->frameReaderCount, ps)) gR->frameReaders[gR->frameReaderCount++] = ps;
-        return false;
+    // Pass 267: why an unknown reader is adopted at its first draw.
+    const char* why = known ? "known" : structural ? "structural" : gR->lastMissed ? "after_miss" :
+        inList(gR->missCandidates, gR->missCandidateCount, ps) ? "candidate" : nullptr;
+    if (!why) {
+        loadLearned();
+        const bool sig = gR->fsDraw && readsLast && drawsIntoAnchorTarget();
+        if (isLearned(psIdOf(ps))) why = "learned";
+        else if (sig && !gR->sigAmbiguous) { why = "anchor_target"; gR->adoptedBySig = true; }
+        else {
+            if (sig) gR->frameReaderSig = true;
+            if (gR->frameReaderCount < 8 && !inList(gR->frameReaders, gR->frameReaderCount, ps)) gR->frameReaders[gR->frameReaderCount++] = ps;
+            return false;
+        }
     }
     gR->adoptedThisFrame = ps;
+    gR->adoptedStructural = structural; // never kept across launches (1f572a8b was adopted in the main menu)
     if (!known && gR->adoptLogs < 32) { // Pass 265: new adoptions only (known ones fill the log every frame)
         ++gR->adoptLogs;
-        uint32_t id = 0;
-        { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(ps); if (it != gPsId.end()) id = it->second; }
-        char line[96]; std::snprintf(line, sizeof(line), "anchor_adopted ps=%08x known=%d\r\n", id, int(known)); logRaw(line);
+        char line[128]; std::snprintf(line, sizeof(line), "anchor_adopted ps=%08x known=0 why=%s fs=%d\r\n", psIdOf(ps), why, int(gR->fsDraw)); logRaw(line);
     }
     return true;
 }
@@ -2783,6 +2870,7 @@ void dropFrom(ID3D11PixelShader** list, UINT& n, ID3D11PixelShader* ps) noexcept
 }
 void unadopt(ID3D11PixelShader* ps) noexcept {
     dropFrom(gR->adopted, gR->adoptedCount, ps);
+    forgetLearned(psIdOf(ps)); // Pass 267
     dropFrom(gR->missCandidates, gR->missCandidateCount, ps);
     if (gR->preReaderCount < 32 && !inList(gR->preReaders, gR->preReaderCount, ps)) gR->preReaders[gR->preReaderCount++] = ps;
     if (gR->unadoptLogs < 16) {
@@ -2804,7 +2892,10 @@ void roleDraw() noexcept {
     if (bound.Get() != ps) { gR->currentPS = bound.Get(); gR->currentRole = roleOf(bound.Get()); return; }
     const bool motion = gR->currentRole == roleMotion;
     if (motion) { if (!gR->motionSeen) captureMotion(); }
-    else if (!gR->anchorSeen) { gR->anchorByHash = true; onAnchor(); }
+    else if (!gR->anchorSeen) {
+        if (gR->currentRole == roleAnchor) noteAnchorTarget(); // Pass 267: before onAnchor rebinds anything
+        gR->anchorByHash = true; onAnchor();
+    }
     if (!motion) gR->hashDrawnThisFrame = true;
     if (gR->currentRole == roleAnchor && gR->adoptedThisFrame) gR->listedAfterAdopt = true; // Pass 264
     if (!motion && !gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
@@ -3354,11 +3445,11 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         (report.published && gR->okLogs < 60 && gR->controller.stats().consecutive == 30))) {
         (report.published ? gR->okLogs : gR->missLogs)++;
         char line[640]; int n = std::snprintf(line, sizeof(line),
-            "%s draws=%u motion=%d anchor=%d motion_bound=%d anchor_bound=%d cmdlists=%u def_motion=%u def_anchor=%u def_compose=%u ms=%.1f live_shrunk=%u fs_after=%u reads_scene=%u reads_shaped=%u checks=%u cands=%u pre=%u fs_ps=",
+            "%s draws=%u motion=%d anchor=%d motion_bound=%d anchor_bound=%d cmdlists=%u def_motion=%u def_anchor=%u def_compose=%u ms=%.1f live_shrunk=%u fs_after=%u reads_scene=%u reads_shaped=%u checks=%u cands=%u pre=%u anchor_rts=%u target_ambiguous=%d learned=%u fs_ps=",
             report.published ? "frame_ok" : "frame_miss", gR->frameDraws, int(report.motionSeen), int(report.anchorSeen),
             int(gR->roleMotionBound), int(gR->roleAnchorBound), cmdLists, defRole[roleMotion], defRole[roleAnchor], defRole[roleCompose],
             double(gR->frameMs), gLiveShrunk.load(std::memory_order_relaxed), gR->fsAfterMotion, gR->readsScene, gR->readsShaped,
-            gR->adoptChecks, gR->missCandidateCount, gR->preReaderCount);
+            gR->adoptChecks, gR->missCandidateCount, gR->preReaderCount, gR->anchorRtCount, int(gR->sigAmbiguous), gLearned.n);
         { std::lock_guard<std::mutex> lock(gPsIdMutex);
           for (UINT i = 0; i < gR->framePsCount && n > 0 && n < int(sizeof(line)) - 12; ++i) {
               auto it = gPsId.find(gR->framePs[i]);
@@ -3371,9 +3462,18 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (report.published && gR->anchorByHash)
         for (UINT i = 0; i < gR->frameReaderCount && gR->preReaderCount < 32; ++i)
             if (!inList(gR->preReaders, gR->preReaderCount, gR->frameReaders[i])) gR->preReaders[gR->preReaderCount++] = gR->frameReaders[i];
-    if (gR->adoptedThisFrame && gR->listedAfterAdopt) unadopt(gR->adoptedThisFrame);
-    else if (report.published && gR->adoptedThisFrame && gR->adoptedCount < 16 && !inList(gR->adopted, gR->adoptedCount, gR->adoptedThisFrame))
+    // Pass 267: a reader of the normal chain drew into the listed anchor's target: the target alone proves nothing.
+    if (report.published && gR->anchorByHash && gR->frameReaderSig && !gR->sigAmbiguous) {
+        gR->sigAmbiguous = true; logRaw("anchor_target_ambiguous\r\n");
+    }
+    if (gR->adoptedThisFrame && gR->listedAfterAdopt) {
+        if (gR->adoptedBySig && !gR->sigAmbiguous) { gR->sigAmbiguous = true; logRaw("anchor_target_ambiguous\r\n"); }
+        unadopt(gR->adoptedThisFrame);
+    }
+    else if (report.published && gR->adoptedThisFrame && gR->adoptedCount < 16 && !inList(gR->adopted, gR->adoptedCount, gR->adoptedThisFrame)) {
         gR->adopted[gR->adoptedCount++] = gR->adoptedThisFrame;
+        if (!gR->adoptedStructural) learnAnchor(gR->adoptedThisFrame); // Pass 267: kept for the next launches
+    }
     if (report.motionSeen && !report.anchorSeen) // Pass 264: candidates of a frame without anchor
         for (UINT i = 0; i < gR->frameReaderCount && gR->missCandidateCount < 16; ++i)
             if (!inList(gR->missCandidates, gR->missCandidateCount, gR->frameReaders[i]) && !inList(gR->preReaders, gR->preReaderCount, gR->frameReaders[i])) {
@@ -3395,7 +3495,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     }
     gR->hashDrawnThisFrame = false;
     gR->frameReaderCount = 0; gR->adoptedThisFrame = nullptr; gR->anchorByHash = false; gR->adoptChecks = 0;
-    gR->fsAfterMotion = gR->readsScene = gR->readsShaped = 0;
+    gR->fsAfterMotion = gR->readsScene = gR->readsShaped = 0; gR->frameReaderSig = gR->adoptedBySig = gR->adoptedStructural = false;
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();
     gR->fillsCompute = gR->fillsPost = gR->fillsSmall = 0; gR->stencilCopies = gR->stencilSkipped = 0;

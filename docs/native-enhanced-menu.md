@@ -816,6 +816,31 @@ full-extent RGBA16 scene texture is a candidate. `anchor_adopted` logs only
 new adoptions; `frame_miss` adds `fs_after reads_scene reads_shaped checks
 cands pre`.
 
+## Pass 267 — first firing frame without fallback (2026-12-13)
+
+6f62f59 trial (Quality K, soft shadows): the only in-game miss is the very
+first firing frame (`frame_miss ... motion=1 anchor=0 fs_after=107
+reads_scene=4 cands=0`). Its anchor, `6aa862e8` (another variant of the scene
+shader), was unknown: it was remembered as a candidate and adopted on the
+next frame only, so the first shot showed one 1440p frame.
+
+- The render targets the hash-listed anchor draws into are remembered (up to
+  4). In a frame with the motion pass and no anchor yet, a fullscreen draw
+  that reads the last anchor's scene and draws into one of those targets is
+  the same pass in another variant: it is adopted at its first draw
+  (`anchor_adopted ... why=anchor_target`). Any effect, animation or setting
+  that swaps the anchor shader is covered, not only firing.
+- Safety: if a reader of the normal chain (before the listed anchor) matches
+  that test, or an adoption by target is followed by the listed anchor in the
+  same frame, the route is off for the session (`anchor_target_ambiguous`)
+  and the earlier rules apply.
+- Anchors adopted after publication (not the structural ones) are written to
+  `%LOCALAPPDATA%\FarCry4Enhanced\anchors-learned.txt` and adopted at their
+  first draw in later launches (`why=learned`, `anchors_learned loaded=N`).
+  An anchor that turns out to come before the listed one is removed from it.
+- `frame_miss` adds `anchor_rts`, `target_ambiguous`, `learned`;
+  `anchor_adopted` adds `why` and `fs`.
+
 ## Owner FOV choices
 
 2026-12-04 — Owner requests FOV choices up to 120 degrees. Policy for future native Enhanced: independent world 50..120, weapon/vehicle/mount 75..120, step 5, Original/preserve for each, ADS separate. Lower bounds and step follow existing controlled adapter/archive conventions; no engine angle-axis or limit inferred. Updated existing EnhancedFovNative.lua world maximum from 150 to 120 and validate step 5 for both world/weapon requests; release semantics unchanged (only owned override), all endpoints and step choices regression-tested in fixture code; CI pending. Existing archive vehicle/mount/viewmodel choices already 75..120 by five. Existing FOVScaleFactor percent profile schema 100..175 preserved and not interpreted as degrees. No new settings key, actual native menu binding, script host, vehicle setter or activation. Prior pinned FC4Hook source confirms candidate CAPI names and script-thread host, but not actual runtime binding or license for copying upstream implementation. No repeat of closed FOV/TXAA campaigns; retain original archives. Need actual verified script entry/receiver before calling setters in game.

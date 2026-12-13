@@ -40,6 +40,9 @@ struct Settings {
 // %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini. False: no file or no valid key.
 bool loadSaved(Settings& inOut) noexcept;
 bool save(const Settings&) noexcept;
+// Pass 267: <LocalAppData>\FarCry4Enhanced (created if missing), the same
+// folder as the settings file. False: no usable folder.
+bool workFolderPath(wchar_t* path, size_t cap) noexcept;
 // FC4_DIRECT_DLAA_PRESET for the NGX backend (Auto clears it).
 void applyPresetEnvironment(int preset) noexcept;
 
