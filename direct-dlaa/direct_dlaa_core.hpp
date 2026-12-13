@@ -33,6 +33,25 @@ struct Viewport { float x{}, y{}, w{}, h{}, minZ{}, maxZ{1}; };
 inline bool fullExtentViewport(const Viewport& v, uint32_t w, uint32_t h) noexcept {
     return w && h && v.x == 0.f && v.y == 0.f && v.w == float(w) && v.h == float(h);
 }
+// Native engine route: quarter-size post effects need aligned extents.
+// Match FarCry4-DLSS's multiple-of-four rule, not the legacy shrink rule.
+inline uint32_t engineRenderSize(uint32_t display, float scale) noexcept {
+    if (!display || display > 16384u || !std::isfinite(scale) || scale <= 0.f || scale > 1.f) return 0;
+    const auto n = uint32_t(float(display) * scale + 2.f) & ~3u;
+    return n && n <= display ? n : 0;
+}
+struct RasterRect { int32_t left{}, top{}, right{}, bottom{}; };
+inline bool fullOutputRaster(const Viewport& v, uint32_t w, uint32_t h,
+    bool scissorEnabled, const RasterRect& scissor) noexcept {
+    return fullExtentViewport(v, w, h) &&
+        (!scissorEnabled || (scissor.left <= 0 && scissor.top <= 0 &&
+            scissor.right >= int32_t(w) && scissor.bottom >= int32_t(h)));
+}
+inline bool sameSizedResources(uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh,
+    uint32_t cachedRw, uint32_t cachedRh, uint32_t cachedOw, uint32_t cachedOh) noexcept {
+    return rw && rh && ow >= rw && oh >= rh && rw == cachedRw && rh == cachedRh &&
+        ow == cachedOw && oh == cachedOh;
+}
 inline Viewport shiftedViewport(const Viewport& v, Jitter j) noexcept {
     Viewport out = v; out.x += j.x; out.y += j.y; return out;
 }

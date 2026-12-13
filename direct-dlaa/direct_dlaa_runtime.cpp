@@ -522,7 +522,7 @@ struct Render {
     // Pass 259: our sharpening / vibrance pass on the DLSS output (copy -> CS -> output).
     ComPtr<ID3D11Texture2D> postCopy; ComPtr<ID3D11ShaderResourceView> postSrv; ComPtr<ID3D11UnorderedAccessView> outputUav;
     ComPtr<ID3D11ComputeShader> postCs; ComPtr<ID3D11Buffer> postCb; bool postFailed{}; unsigned postLogs{};
-    UINT sizedW{}, sizedH{};
+    UINT sizedW{}, sizedH{}, sizedOutW{}, sizedOutH{};
     UINT prepareFailures{};
     // Pass 271: engine SubResolution route (gCfg.subres). Per frame: motion and
     // depth prepared at the motion pass, the game's last small LDR target, the
@@ -667,9 +667,11 @@ struct Inside { Inside() noexcept { ++tInside; } ~Inside() { --tInside; } };
 // NGX preserves the immediate context state itself (DLSS guide 5.2.5).
 class ComputeScope {
 public:
-    explicit ComputeScope(ID3D11DeviceContext* c) noexcept : c_(c) {
+    explicit ComputeScope(ID3D11DeviceContext* c, bool twoSrvs = false) noexcept : c_(c), srvCount_(twoSrvs ? 2u : 1u) {
         c->CSGetShader(cs_.GetAddressOf(), nullptr, nullptr);
-        c->CSGetShaderResources(0, 1, srv_.GetAddressOf());
+        ID3D11ShaderResourceView* raw[2]{};
+        c->CSGetShaderResources(0, srvCount_, raw);
+        for (UINT i = 0; i < srvCount_; ++i) srv_[i].Attach(raw[i]);
         c->CSGetConstantBuffers(0, 2, reinterpret_cast<ID3D11Buffer**>(cb_));
         c->CSGetUnorderedAccessViews(0, 2, reinterpret_cast<ID3D11UnorderedAccessView**>(uav_));
         c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, reinterpret_cast<ID3D11RenderTargetView**>(rtv_), dsv_.GetAddressOf());
@@ -677,13 +679,19 @@ public:
         // as the depth target meanwhile (the runtime would drop the SRV).
         c->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, D3D11_KEEP_UNORDERED_ACCESS_VIEWS, 0, nullptr, nullptr);
     }
-    ~ComputeScope() {
-        ID3D11ShaderResourceView* noSrv[1]{};
+    void unbindPrivateViews() noexcept {
+        if (viewsUnbound_) return;
+        ID3D11ShaderResourceView* noSrv[2]{};
         ID3D11UnorderedAccessView* noUav[2]{};
-        c_->CSSetShaderResources(0, 1, noSrv);
+        c_->CSSetShaderResources(0, srvCount_, noSrv);
         c_->CSSetUnorderedAccessViews(0, 2, noUav, nullptr);
+        viewsUnbound_ = true;
+    }
+    ~ComputeScope() {
+        unbindPrivateViews();
         c_->CSSetShader(cs_.Get(), nullptr, 0);
-        c_->CSSetShaderResources(0, 1, srv_.GetAddressOf());
+        ID3D11ShaderResourceView* saved[2]{srv_[0].Get(), srv_[1].Get()};
+        c_->CSSetShaderResources(0, srvCount_, saved);
         c_->CSSetConstantBuffers(0, 2, reinterpret_cast<ID3D11Buffer* const*>(cb_));
         const UINT keep[2]{UINT(-1), UINT(-1)};
         c_->CSSetUnorderedAccessViews(0, 2, reinterpret_cast<ID3D11UnorderedAccessView* const*>(uav_), keep);
@@ -699,7 +707,9 @@ private:
     Inside inside_; // the runtime's own calls are never observed by its hooks
     ID3D11DeviceContext* c_;
     ComPtr<ID3D11ComputeShader> cs_;
-    ComPtr<ID3D11ShaderResourceView> srv_;
+    ComPtr<ID3D11ShaderResourceView> srv_[2];
+    UINT srvCount_;
+    bool viewsUnbound_{};
     ComPtr<ID3D11Buffer> cb_[2];
     ComPtr<ID3D11UnorderedAccessView> uav_[2];
     ComPtr<ID3D11RenderTargetView> rtv_[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
@@ -2404,7 +2414,7 @@ HRESULT ensureProgram() noexcept {
 
 void releaseSized() noexcept {
     gR->motion.Reset(); gR->depth.Reset(); gR->output.Reset(); gR->colorCopy.Reset(); gR->outputSrv.Reset();
-    gR->motionUav.Reset(); gR->depthUav.Reset(); gR->sizedW = gR->sizedH = 0;
+    gR->motionUav.Reset(); gR->depthUav.Reset(); gR->sizedW = gR->sizedH = gR->sizedOutW = gR->sizedOutH = 0;
     gR->postCopy.Reset(); gR->postSrv.Reset(); gR->outputUav.Reset();
     gR->colorUav.Reset();
 }
@@ -2414,10 +2424,13 @@ UINT outputWidth() noexcept { return gCfg.quality || gCfg.subres ? gDisplayW.loa
 UINT outputHeight() noexcept { return gCfg.quality || gCfg.subres ? gDisplayH.load(std::memory_order_relaxed) : gR->height; }
 HRESULT ensureSized() noexcept {
     if (gCfg.quality && (scaledSize(outputWidth()) != gR->width || scaledSize(outputHeight()) != gR->height)) return E_INVALIDARG;
-    if (gR->sizedW == gR->width && gR->sizedH == gR->height && gR->output) return S_OK;
+    const UINT ow = outputWidth(), oh = outputHeight();
+    if (!gR->width || !gR->height || ow < gR->width || oh < gR->height) return E_INVALIDARG;
+    if (sameSizedResources(gR->width, gR->height, ow, oh, gR->sizedW, gR->sizedH,
+            gR->sizedOutW, gR->sizedOutH) && gR->output) return S_OK;
     releaseSized();
     auto make = [&](DXGI_FORMAT f, ComPtr<ID3D11Texture2D>& t, ComPtr<ID3D11UnorderedAccessView>* uav, bool display = false) -> HRESULT {
-        D3D11_TEXTURE2D_DESC d{}; d.Width = display ? outputWidth() : gR->width; d.Height = display ? outputHeight() : gR->height; d.MipLevels = d.ArraySize = 1;
+        D3D11_TEXTURE2D_DESC d{}; d.Width = display ? ow : gR->width; d.Height = display ? oh : gR->height; d.MipLevels = d.ArraySize = 1;
         d.Format = f; d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT;
         d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         HRESULT hr = gR->device->CreateTexture2D(&d, nullptr, t.GetAddressOf());
@@ -2437,7 +2450,7 @@ HRESULT ensureSized() noexcept {
     ComPtr<ID3D11UnorderedAccessView>* const colorUav = gCfg.subres ? std::addressof(gR->colorUav) : nullptr;
     if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->colorCopy, colorUav);
     if (FAILED(hr)) { releaseSized(); return hr; }
-    gR->sizedW = gR->width; gR->sizedH = gR->height;
+    gR->sizedW = gR->width; gR->sizedH = gR->height; gR->sizedOutW = ow; gR->sizedOutH = oh;
     return S_OK;
 }
 
@@ -2500,7 +2513,7 @@ void captureMotion() noexcept {
 // Motion vectors and depth for the backend, from the engine depth and the
 // reprojection constants captured at the motion pass (our own textures).
 void dispatchPrepare(ID3D11DeviceContext* c) noexcept {
-    struct alignas(16) Params { float jx, jy; UINT w, h; } p{gR->decision.offset.x, gR->decision.offset.y, gR->width, gR->height};
+    struct alignas(16) Params { float jx, jy; UINT w, h; } p{gCfg.jitter ? gR->decision.offset.x : 0.f, gCfg.jitter ? gR->decision.offset.y : 0.f, gR->width, gR->height};
     c->UpdateSubresource(gR->params.Get(), 0, nullptr, &p, 0, 0);
     ComputeScope scope(c);
     ID3D11ShaderResourceView* srvs[]{gR->depthSrv.Get()};
@@ -2674,7 +2687,8 @@ void subresApply() noexcept {
     subresFind();
     const UINT dw = gDisplayW.load(std::memory_order_relaxed), dh = gDisplayH.load(std::memory_order_relaxed);
     if (!gSubresSettings || !dw || !dh) return;
-    const int w = int(scaledSize(dw)), h = int(scaledSize(dh));
+    const int w = int(engineRenderSize(dw, gCfg.scale)), h = int(engineRenderSize(dh, gCfg.scale));
+    if (!w || !h || w >= int(dw) || h >= int(dh)) return;
     int seenW = 0, seenH = 0; bool changed = false;
     const int r = subresWrite(gSubresSettings, true, w, h, int(dw), int(dh), &seenW, &seenH, &changed);
     char line[160];
@@ -2775,7 +2789,15 @@ bool ensureSubresResult(DXGI_FORMAT f, UINT w, UINT h) noexcept {
 void subresPrepare() noexcept {
     if (gR->controller.mode() != Mode::armed || !gR->decision.jitter || !gR->depthSrv || !gR->engineCb) return;
     if (gCfg.jitter && !gR->jitteredThisFrame) { ++gR->st.unjitteredFrames; return; }
-    if (gR->width >= gDisplayW.load(std::memory_order_relaxed)) { subresSkip("full_size_scene"); return; } // the engine has not switched yet
+    const UINT dw = outputWidth(), dh = outputHeight();
+    if (gR->width >= dw || gR->height >= dh ||
+        gR->width != engineRenderSize(dw, gCfg.scale) || gR->height != engineRenderSize(dh, gCfg.scale)) {
+        subresSkip("engine_extent"); return;
+    }
+    if (gR->output && !sameSizedResources(gR->width, gR->height, dw, dh,
+        gR->sizedW, gR->sizedH, gR->sizedOutW, gR->sizedOutH)) {
+        subresSkip("stale_geometry"); return;
+    }
     if (FAILED(ensureProgram()) || FAILED(ensureSized()) || !gR->colorCopy || !gR->colorUav || !gR->outputSrv) { subresSkip("resources"); return; }
     Inside inside;
     SegScope seg(segDlss);
@@ -2789,7 +2811,7 @@ void subresRun(const char* why) noexcept {
     ComPtr<ID3D11Texture2D> smallTex = gR->subresSmall, largeTex = gR->subresLarge;
     const UINT draws = gR->subresLargeDraws;
     gR->subresLarge.Reset();
-    if (!gR->subresPrepared) return; // learning / fallback: the game's own enlarged picture stays
+    if (!gR->subresPrepared || !draws || !gR->subresEnlarged) return; // preserve native output
     if (!smallTex || !largeTex || !ensureSubres()) return;
     D3D11_TEXTURE2D_DESC sd{}, ld{}; realDesc(smallTex.Get(), &sd); realDesc(largeTex.Get(), &ld);
     if (sd.Width != gR->width || sd.Height != gR->height || ld.Width != outputWidth() || ld.Height != outputHeight()) { subresSkip("sizes"); return; }
@@ -2833,7 +2855,7 @@ void subresRun(const char* why) noexcept {
     {
         const P p{ld.Width, ld.Height, largeView ? 1u : 0u, encode};
         c->UpdateSubresource(gR->subresCb.Get(), 0, nullptr, &p, 0, 0);
-        ComputeScope scope(c);
+        ComputeScope scope(c, true);
         ID3D11ShaderResourceView* srvs[]{gR->outputSrv.Get(), largeView};
         ID3D11Buffer* cbs[]{gR->subresCb.Get(), nullptr};
         ID3D11UnorderedAccessView* uavs[]{gR->subresResultUav.Get(), nullptr};
@@ -2842,8 +2864,10 @@ void subresRun(const char* why) noexcept {
         c->CSSetConstantBuffers(0, 2, cbs);
         c->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
         c->Dispatch((ld.Width + 7) / 8, (ld.Height + 7) / 8, 1);
+        scope.unbindPrivateViews();
+        // Copy before restoring the original RTV, with CS reads/writes detached.
+        c->CopyResource(largeTex.Get(), gR->subresResult.Get());
     }
-    c->CopyResource(largeTex.Get(), gR->subresResult.Get());
     gR->published = true; ++gR->st.copies; ++gR->subresRuns;
     if (gR->subresRunLogs < 8) {
         ++gR->subresRunLogs;
@@ -2870,7 +2894,9 @@ void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStenci
     D3D11_TEXTURE2D_DESC d{}; realDesc(tex.Get(), &d);
     D3D11_RENDER_TARGET_VIEW_DESC vd{}; rtv[0]->GetDesc(&vd);
     const bool srgb = vd.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || vd.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-    const bool ldr = unormOf(d.Format) != DXGI_FORMAT_UNKNOWN && d.SampleDesc.Count == 1 && d.ArraySize == 1;
+    const bool ldr = unormOf(d.Format) != DXGI_FORMAT_UNKNOWN && d.SampleDesc.Count == 1 &&
+        d.ArraySize == 1 && d.MipLevels == 1 && d.Usage == D3D11_USAGE_DEFAULT &&
+        vd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D && vd.Texture2D.MipSlice == 0;
     if (gR->subresRtLogs < 40 && d.Width >= 640) {
         ++gR->subresRtLogs;
         char line[160]; std::snprintf(line, sizeof(line), "subres_rt n=%u fmt=%u view=%u size=%ux%u dsv=%d scene=%ux%u\r\n", count, unsigned(d.Format), unsigned(vd.Format),
@@ -2884,14 +2910,47 @@ void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStenci
     if (d.Width == gR->width && d.Height == gR->height) { gR->subresSmall = tex; gR->subresSmallSrgb = srgb; }
     else if (gR->subresSmall && count == 1 && d.Width == outputWidth() && d.Height == outputHeight()) {
         gR->subresLarge = tex; gR->subresLargeDraws = 0; gR->subresLargeSrgb = srgb;
-        if (!gR->subresEnlarged) { gR->subresEnlarged = true; ++gR->subresEnlargedFrames; }
     }
 }
-// A draw: the first one into the enlarged picture is the game's enlarge; the
-// next one (HUD) gets DLSS's picture under it.
+// Size alone is insufficient: require the actual small texture at PS t0,
+// a fullscreen-like draw, the expected RTV and full viewport/scissor.
+// This is a conservative admission discriminator, not shader identity proof.
+bool subresEnlargeDraw() noexcept {
+    if (!gR->fsDraw || !gR->subresSmall || !gR->subresLarge) return false;
+    auto* c = gR->ctx.Get();
+    ComPtr<ID3D11RenderTargetView> rtv;
+    ComPtr<ID3D11DepthStencilView> dsv;
+    c->OMGetRenderTargets(1, rtv.GetAddressOf(), dsv.GetAddressOf());
+    ComPtr<ID3D11Resource> target;
+    if (rtv) rtv->GetResource(target.GetAddressOf());
+    if (dsv || target.Get() != gR->subresLarge.Get()) return false;
+    ComPtr<ID3D11ShaderResourceView> srv;
+    c->PSGetShaderResources(0, 1, srv.GetAddressOf());
+    if (!srv) return false;
+    D3D11_SHADER_RESOURCE_VIEW_DESC sd{}; srv->GetDesc(&sd);
+    if (sd.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || sd.Texture2D.MostDetailedMip != 0) return false;
+    ComPtr<ID3D11Resource> source; srv->GetResource(source.GetAddressOf());
+    if (source.Get() != gR->subresSmall.Get()) return false;
+    UINT n = 1; D3D11_VIEWPORT vp{}; c->RSGetViewports(&n, &vp);
+    if (n != 1) return false;
+    ComPtr<ID3D11RasterizerState> state; c->RSGetState(state.GetAddressOf());
+    D3D11_RASTERIZER_DESC desc{}; if (state) state->GetDesc(&desc);
+    D3D11_RECT rect{};
+    if (desc.ScissorEnable) { n = 1; c->RSGetScissorRects(&n, &rect); if (n != 1) return false; }
+    return fullOutputRaster({vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, vp.MinDepth, vp.MaxDepth},
+        outputWidth(), outputHeight(), desc.ScissorEnable != FALSE,
+        {rect.left, rect.top, rect.right, rect.bottom});
+}
 void subresDraw() noexcept {
     if (!gR->subresLarge) return;
-    if (gR->subresLargeDraws++) subresRun("draw");
+    if (gR->subresLargeDraws) { subresRun("draw"); return; }
+    if (!subresEnlargeDraw()) {
+        subresSkip("enlarge_source_or_raster");
+        gR->subresLarge.Reset();
+        return;
+    }
+    gR->subresLargeDraws = 1;
+    if (!gR->subresEnlarged) { gR->subresEnlarged = true; ++gR->subresEnlargedFrames; }
 }
 
 void swapPublishedScene() noexcept;

@@ -183,6 +183,17 @@ int main() {
     rdef_variable();
     halton_sequence();
     viewport_policy();
+    CHECK(engineRenderSize(3840, 2.f/3.f) == 2560 && engineRenderSize(2160, 2.f/3.f) == 1440);
+    CHECK(engineRenderSize(1920, .58f) == 1112 && engineRenderSize(1080, .58f) == 628);
+    CHECK(engineRenderSize(0, .5f) == 0 && engineRenderSize(1920, -1.f) == 0);
+    CHECK(sameSizedResources(1280,720,1920,1080,1280,720,1920,1080));
+    CHECK(!sameSizedResources(1280,720,1924,1080,1280,720,1920,1080));
+    const Viewport out{0,0,1920,1080,0,1};
+    CHECK(fullOutputRaster(out,1920,1080,false,{}));
+    CHECK(fullOutputRaster(out,1920,1080,true,{0,0,1920,1080}));
+    CHECK(!fullOutputRaster(out,1920,1080,true,{0,0,1919,1080}));
+    CHECK(!fullOutputRaster(out,1920,1080,true,{0,0,1920,1079}));
+    CHECK(!fullOutputRaster({0.25f,0,1920,1080,0,1},1920,1080,false,{}));
     learning_requires_backend_and_streak();
     publication_clears_reset_and_counts();
     misses_reset_then_fall_back_then_relearn();
