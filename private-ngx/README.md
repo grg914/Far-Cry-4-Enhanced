@@ -184,3 +184,7 @@ The launcher now searches for the exact reviewed SR DLL in the mod or local SDK/
 ### T16 NR-only continuation
 
 After T15 real positive synthetic Latewarp execution (exit status unavailable in launcher), run `run_neural_execution.ps1 -ConfirmPrivateLicense -NrOnly` for the five NR cases only. This does not repeat Latewarp or count it as a new pass. The new process runner uses an owned .NET process handle with bounded waits and concurrent pipe drains; actual exit code and complete output are required. Report both archives for provenance. No game activation.
+
+### T17 SR-first NR diagnostic
+
+T16 confirmed real exit 13 and NR CreateFeature FAIL_NotInitialized (0xbad00007). `-NrOnly` now tests actual SR Create/Evaluate/retirement before NR Create in the same D3D11 session, with bounded general SDK logging. No unsafe retry. Review redacted ZIP before sharing.

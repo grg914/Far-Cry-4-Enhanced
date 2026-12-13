@@ -80,7 +80,7 @@ $null = New-Item -ItemType Directory -Path $build
 $results = [Collections.Generic.List[object]]::new()
 $nr=Join-Path $root 'runtime-nr'
 $warp=Join-Path $root 'runtime-latewarp'
-$privateStrings = @($guid.ToString(),$nr,$warp,$sdk,$repo,$root,$ModDir,$NeuralRuntimeDir,$NrRuntimeDir,$LatewarpRuntimeDir,$env:USERPROFILE)
+$privateStrings = @($guid.ToString(),$guid.ToString('N'),$nr,$warp,$sdk,$repo,$root,$ModDir,$NeuralRuntimeDir,$NrRuntimeDir,$LatewarpRuntimeDir,$env:USERPROFILE)
 $runtimeStaged=$false
 function Redact([string]$Text) {
     foreach ($s in $privateStrings) {

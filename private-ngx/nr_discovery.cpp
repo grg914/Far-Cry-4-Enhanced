@@ -18,6 +18,7 @@
 #include FC4_NR_DEFS_FILE
 #endif
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -34,6 +35,16 @@ namespace {
 constexpr char nrHash[]="2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f";
 constexpr char srHash[]="d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e";
 static_assert(NVSDK_NGX_Feature_Reserved18==18,"Pinned SDK reserved feature changed");
+static_assert(static_cast<unsigned>(NVSDK_NGX_Result_FAIL_NotInitialized)==0xbad00007u,"Pinned SDK result changed");
+// App callback from the general SDK. Bounded concurrent diagnostic output.
+std::atomic<unsigned> ngxLogLines{0};
+void NVSDK_CONV ngxLog(const char* message,NVSDK_NGX_Logging_Level level,NVSDK_NGX_Feature component) {
+    if(!message)return;
+    const auto line=ngxLogLines.fetch_add(1,std::memory_order_relaxed);
+    if(line<512u)std::fprintf(stderr,"ngx_log level=%u component=%u %.*s\n",
+        static_cast<unsigned>(level),static_cast<unsigned>(component),4096,message);
+    else if(line==512u)std::fputs("ngx_log_limit_reached\n",stderr);
+}
 struct PinnedFile {
     HANDLE h{INVALID_HANDLE_VALUE};
     PinnedFile()=default;
@@ -50,11 +61,11 @@ struct PinnedFile {
         if(!GetFileInformationByHandle(h,&info) ||
            (info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)) ||
            !GetFileSizeEx(h,&size)||size.QuadPart!=length)return false;
+        std::vector<UCHAR> bytes(65536); // large temporary buffer off the stack
         BCRYPT_ALG_HANDLE alg{};
         BCRYPT_HASH_HANDLE hash{};
         if(BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)return false;
         bool ok=BCryptCreateHash(alg,&hash,nullptr,0,nullptr,0,0)>=0;
-        std::array<UCHAR,65536> bytes{};
         std::array<UCHAR,32> raw{};
         DWORD n=0; LONGLONG count=0;
         while(ok) {
@@ -116,7 +127,7 @@ enum class ModuleState { notResident, pinned, unexpected };
 ModuleState module(const wchar_t* name,const fs::path& expected) {
     HMODULE h=GetModuleHandleW(name);
     if(!h)return ModuleState::notResident;
-    std::array<wchar_t,32768> path{};
+    std::vector<wchar_t> path(32768); // avoid 64 KiB stack allocation on module check
     auto n=GetModuleFileNameW(h,path.data(),static_cast<DWORD>(path.size()));
     std::error_code ec;
     if(!n||n>=path.size()||!fs::equivalent(expected,path.data(),ec)||ec)
@@ -627,11 +638,30 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
         if(chained){snapshot.resize(size_t(width)*height*8);after.resize(snapshot.size());}
     }
     std::printf("nr_d3d11_chain mode=%s nr_extent=%ux%u sr_extent=%ux%u->%ux%u\n",chainName(chain),width,height,srWidth,srHeight,nrWidth,nrHeight);
+    // T16: NR Create returned NotInitialized despite global Init/caps.
+    // Establish a real SR feature and retired evaluation first.
+    const bool srFirst=publicTrial&&coexist;
+    if(srFirst) {
+        std::puts("nr_d3d11_order=sr_create_evaluate_before_nr");
+        makeSr11(device,context,event.Get(),srControl,nullptr,nullptr,chain);
+        if(module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
+           module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)
+            creationAbort("coexist_modules_changed_after_sr_create");
+        if(!evaluateSr11(device,context,event.Get(),srControl,upload,0,chain)||
+           module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
+           module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)
+            creationAbort("coexist_sr_baseline_inconclusive");
+        std::puts("nr_d3d11_sr_baseline_retired_before_nr_create");
+    }
     NVSDK_NGX_Parameter* p=nullptr;
     const auto map=NVSDK_NGX_D3D11_GetCapabilityParameters(&p);
     std::printf("nr_d3d11_create_map result=0x%08x nonnull=%d\n",static_cast<unsigned>(map),p?1:0);
-    if(map!=NVSDK_NGX_Result_Success&&p)creationAbort("nr_d3d11_map_ownership_unconfirmed");
-    if(map!=NVSDK_NGX_Result_Success||!p)return false;
+    if((map!=NVSDK_NGX_Result_Success&&p)||(srFirst&&p&&p==srControl.params))
+        creationAbort("nr_d3d11_map_ownership_unconfirmed");
+    if(map!=NVSDK_NGX_Result_Success||!p) {
+        if(srFirst)creationAbort("nr_d3d11_map_refused_or_partial");
+        return false;
+    }
     // Hypothesis, NOT a verified D3D11 NR recipe: same NR dimensions,
     // enable and preset as E41, without D3D12-specific node masks.
     NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Enabled",1u);
@@ -648,7 +678,9 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
     NVSDK_NGX_Handle* feature=nullptr;
     const auto made=NVSDK_NGX_D3D11_CreateFeature(context,NVSDK_NGX_Feature_Reserved18,p,&feature);
     std::printf("nr_d3d11_create result=0x%08x nonnull=%d\n",static_cast<unsigned>(made),feature?1:0);
-    if(made!=NVSDK_NGX_Result_Success||!feature)
+    if(made==NVSDK_NGX_Result_FAIL_NotInitialized)
+        std::printf("nr_d3d11_create_not_initialized sr_baseline_retired=%d handle_nonnull=%d\n",srFirst?1:0,feature?1:0);
+    if(made!=NVSDK_NGX_Result_Success||!feature||(srFirst&&feature==srControl.feature))
         creationAbort("nr_d3d11_create_refused_or_partial; inconclusive recipe");
     if(module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
        module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)
@@ -658,7 +690,7 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
         return module(L"nvngx_dlss.dll",sr)==ModuleState::pinned&&
             module(L"nvngx_dlssnr.dll",nr)==ModuleState::pinned;
     };
-    if(coexist) {
+    if(coexist&&!srFirst) {
         makeSr11(device,context,event.Get(),srControl,p,feature,chain);
         if(!pinnedPair())creationAbort("coexist_modules_changed_after_sr_create");
         if(!evaluateSr11(device,context,event.Get(),srControl,upload,0,chain)||!pinnedPair())
@@ -1115,6 +1147,11 @@ int run(int argc,wchar_t** argv) {
     NVSDK_NGX_FeatureCommonInfo common{};
     common.PathListInfo.Path=paths;
     common.PathListInfo.Length=1;
+    if(publicTrial) {
+        common.LoggingInfo.LoggingCallback=&ngxLog;
+        common.LoggingInfo.MinimumLoggingLevel=NVSDK_NGX_LOGGING_LEVEL_VERBOSE;
+        common.LoggingInfo.DisableOtherLoggingSinks=false;
+    }
     NVSDK_NGX_FeatureDiscoveryInfo info{};
     info.SDKVersion=NVSDK_NGX_Version_API;
     info.Identifier.IdentifierType=NVSDK_NGX_Application_Identifier_Type_Project_Id;

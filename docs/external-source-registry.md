@@ -146,3 +146,5 @@ GPT T01–T03 (2026-12-13) — owner explicitly requests gpt-test consolidation:
 - T09: [chasmlol/reflex2-warp-lab](https://github.com/chasmlol/reflex2-warp-lab/tree/c29f1c27d216b9abbae4af7fc57222e38c81eeb3), MIT license verified, src/latewarp.cpp/h and src/main.cpp inspected for D3D12 parameters and formats, not native D3D11 proof. Original isolated D3D11 test, own Project ID, no borrowed sample AppID or binary import. NVIDIA/DLSS 9981c635 nvsdk_ngx_params.h public SetD3d11Resource and SetVoidPointer confirmed. No source transplant.
 
 - T10: s1910238061/FarCry4-DLSS MIT pinned 41debd3a869329e584679b3b53b0b9827950c0c93ff38e9b7a8922d947712647: src/upscaler.cpp 245–280 distinguishes LDR engine SR and HDR DLAA; src/shaders.h LoadPicture/Finish. Adopted color contract only, original implementation; no proof of FC4 blue-band root cause.
+
+- T17: pinned NVIDIA/DLSS 9981c635 include/nvsdk_ngx_defs.h inspected for FAIL_NotInitialized (Fail|7), SDK >=0x14 LoggingInfo, AppLogCallback calling convention and concurrency. Original bounded callback, no imported source, no undocumented keys or identity change. T16 hardware evidence is NR-first creation refusal only.
