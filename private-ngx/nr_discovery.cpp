@@ -1149,6 +1149,9 @@ int run(int argc,wchar_t** argv) {
 }
 }
 int wmain(int argc,wchar_t** argv) {
+    // Preserve the last stage/HRESULT even if an isolated NGX call terminates the process.
+    std::setvbuf(stdout,nullptr,_IONBF,0);
+    std::setvbuf(stderr,nullptr,_IONBF,0);
     try{return run(argc,argv);}
     catch(const std::exception&){std::puts("private_discovery_environment_refused");return 2;}
 }

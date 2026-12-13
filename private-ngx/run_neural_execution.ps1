@@ -124,10 +124,16 @@ function ExecuteProbe([string]$Name,[string]$Exe,[string[]]$Arguments,[string]$E
         if (Test-Path -LiteralPath $stderr) { $err = [string](Get-Content -LiteralPath $stderr -Raw) }
     }
     SaveReportText (Join-Path $report "$Name.txt") ($out + [Environment]::NewLine + '--- stderr ---' + [Environment]::NewLine + $err)
-    $positive = -not $timeout -and $code -eq 0 -and $out.Contains($Expected)
-    $stop = $timeout -or $null -eq $code -or $code -lt 0 -or $out -match 'retire(ment)?_failed|module_changed|device_removed|ownership_unconfirmed'
-    $results.Add([ordered]@{ name=$Name; exit_code=$code; timed_out=$timeout; expected_marker_observed=$out.Contains($Expected); positive=$positive; stop_remaining=$stop })
-    Write-Host "$Name exit=$code positive=$positive timeout=$timeout"
+    $combined = $out + [Environment]::NewLine + $err
+    # Exit 9 means a parameter/shutdown/ownership cleanup failure. An
+    # ordinary feature refusal with a terminated process remains inconclusive
+    # but does not suppress unrelated modes. Never continue on GPU reset,
+    # uncertain ownership, failed GPU retirement or failed release.
+    $unsafe = $combined -match 'retir(e|ement)_[^\s]*(failed|timeout|unproven)|modules?_changed|device_(removed|failure|reset|hung)|ownership_unconfirmed|refused_or_alias|refused_or_partial|release_failed|destroy(_map)?_failed|0x887a000[567]'
+    $stop = $timeout -or $null -eq $code -or $code -lt 0 -or $code -eq 9 -or $unsafe
+    $positive = -not $stop -and $code -eq 0 -and $out.Contains($Expected)
+    $results.Add([ordered]@{ name=$Name; exit_code=$code; timed_out=$timeout; expected_marker_observed=$out.Contains($Expected); positive=$positive; stop_remaining=$stop; unsafe_marker_observed=[bool]$unsafe })
+    Write-Host "$Name exit=$code positive=$positive timeout=$timeout stop_remaining=$stop"
     return [bool]$stop
 }
 $built = $false
