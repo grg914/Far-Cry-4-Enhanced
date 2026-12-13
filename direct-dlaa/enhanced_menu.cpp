@@ -51,11 +51,12 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1, 5, 5, 3, 1, 1, 1, 5, 1};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1, 5, 5, 3, 1, 1, 1, 5, 1, 3, 3, 4, 1};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
     int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
         &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world, &s.blood, &s.hdTextures,
-        &s.weaponFov, &s.adsSens, &s.adsZoom, &s.water, &s.dx12, &s.hdr, &s.hdrWhite, &s.route};
+        &s.weaponFov, &s.adsSens, &s.adsZoom, &s.water, &s.dx12, &s.hdr, &s.hdrWhite, &s.route,
+        &s.contrast, &s.saturation, &s.exposure, &s.vignette};
     *fields[row] = value;
     return s;
 }
@@ -91,6 +92,9 @@ int waterScale(int water) noexcept { return water == 1 ? 2 : 1; }
 float hdrPaperNits(int hdrWhite) noexcept { return hdrWhite >= 1 && hdrWhite <= 5 ? 50.f + 50.f * float(hdrWhite) : 0.f; }
 float sharpenAmount(int sharpen) noexcept { return sharpen == 1 ? 0.35f : sharpen == 2 ? 0.7f : 0.f; }
 float vibranceAmount(int vibrance) noexcept { return vibrance == 1 ? 0.15f : vibrance == 2 ? 0.3f : 0.f; }
+float contrastAmount(int contrast) noexcept { return contrast == 1 ? 0.1f : contrast == 2 ? 0.2f : contrast == 3 ? -0.1f : 0.f; }
+float saturationAmount(int saturation) noexcept { return saturation == 1 ? 0.15f : saturation == 2 ? 0.3f : saturation == 3 ? -0.2f : 0.f; }
+float exposureEv(int exposure) noexcept { static const float ev[] = {0.f, -0.5f, -0.25f, 0.25f, 0.5f}; return exposure >= 0 && exposure <= 4 ? ev[exposure] : 0.f; }
 float groupFactor(Group g, int value, int field) noexcept {
     if (value < 1 || value > 2) return 1.f;
     switch (g) {
@@ -149,7 +153,7 @@ void logLine(const char* fmt, ...) noexcept {
     wchar_t path[260]{};
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", path, 260);
     if (!n || n >= 260 || path[1] != L':') return;
-    char line[256];
+    char line[512]; // Pass 272: menu_installed outgrew 256
     va_list args; va_start(args, fmt);
     const int len = std::vsnprintf(line, sizeof(line) - 2, fmt, args);
     va_end(args);
@@ -263,6 +267,8 @@ const wchar_t* const kOnOff[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9"};
 const wchar_t* const kHdrWhite[] = {L"Comme Windows", L"100 nits", L"150 nits", L"200 nits", L"250 nits", L"300 nits"};
 const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
+const wchar_t* const kGrade[] = {L"Jeu d'origine", L"L\u00e9ger", L"Fort", L"R\u00e9duit"};
+const wchar_t* const kExposure[] = {L"Jeu d'origine", L"-0,5 IL", L"-0,25 IL", L"+0,25 IL", L"+0,5 IL"};
 const wchar_t* const kPostTarget[] = {L"Image du jeu (apr\u00e8s DLSS)", L"Image finale (avec l'interface)"};
 
 void addRows() noexcept {
@@ -330,6 +336,15 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Sortie HDR : lumi\u00e8res et ciel plus intenses jusqu'au maximum de l'\u00e9cran. Demande l'affichage DX12 et le HDR activ\u00e9 dans Windows. Appliqu\u00e9 tout de suite.", kOnOff, 2, gShown.hdr);
     addSelector(kFirstIndex + 28, L"Enhanced : luminosit\u00e9 HDR",
         L"Far Cry Enhanced. Luminosit\u00e9 des blancs et de l'interface en HDR. Comme Windows : r\u00e9glage \u00ab luminosit\u00e9 du contenu SDR \u00bb de Windows. Appliqu\u00e9 tout de suite.", kHdrWhite, 6, gShown.hdrWhite);
+    // Pass 272: our grade (ideas from SweetFX Ultra Realism and Golden Path; our own shader and values).
+    addSelector(kFirstIndex + 30, L"Enhanced : contraste",
+        L"Far Cry Enhanced. Contraste de l'image (voir \u00ab nettet\u00e9 et vibrance sur \u00bb). Tous les modes. Appliqu\u00e9 tout de suite.", kGrade, 4, gShown.contrast);
+    addSelector(kFirstIndex + 31, L"Enhanced : saturation",
+        L"Far Cry Enhanced. Intensit\u00e9 de toutes les couleurs, en plus de la vibrance. Tous les modes. Appliqu\u00e9 tout de suite.", kGrade, 4, gShown.saturation);
+    addSelector(kFirstIndex + 32, L"Enhanced : exposition",
+        L"Far Cry Enhanced. Image plus sombre ou plus claire, en indices de lumination (IL). Tous les modes. Appliqu\u00e9 tout de suite.", kExposure, 5, gShown.exposure);
+    addSelector(kFirstIndex + 33, L"Enhanced : vignettage",
+        L"Far Cry Enhanced. Coins de l'image assombris par le jeu. Modes DLAA et DLSS. Appliqu\u00e9 tout de suite.", kDof, 2, gShown.vignette);
 }
 
 // A wrong address must end the menu, never the game.
@@ -439,6 +454,9 @@ void applyOurs(int row, uint32_t value) noexcept {
     if (next.sharpen != gShown.sharpen || next.vibrance != gShown.vibrance)
         fc4direct::setPostEffects(sharpenAmount(next.sharpen), vibranceAmount(next.vibrance));
     if (next.hdr != gShown.hdr || next.hdrWhite != gShown.hdrWhite) fc4direct::setDisplay(gLaunchDx12 != 0, next.hdr != 0, hdrPaperNits(next.hdrWhite));
+    if (next.contrast != gShown.contrast || next.saturation != gShown.saturation || next.exposure != gShown.exposure)
+        fc4direct::setImageGrade(contrastAmount(next.contrast), saturationAmount(next.saturation), exposureEv(next.exposure));
+    if (next.vignette != gShown.vignette) fc4direct::setVignetteOff(next.vignette != 0);
     gShown = next;
     const bool saved = save(next);
     logLine("menu_apply mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d saved=%d", next.mode, next.preset, next.reflex, next.counter,
@@ -449,6 +467,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
+    else if (row >= 30) logLine("menu_apply_grade contrast=%d saturation=%d exposure=%d vignette=%d", next.contrast, next.saturation, next.exposure, next.vignette);
     else if (row == 29) logLine("menu_apply_route route=%d launch=%d", next.route, gLaunchRoute);
     else if (row >= 26) logLine("menu_apply_display dx12=%d launch=%d hdr=%d hdr_white=%d", next.dx12, gLaunchDx12, next.hdr, next.hdrWhite);
     else if (row >= 22) logLine("menu_apply_weapon weapon_fov=%d ads_sens=%d ads_zoom=%d water=%d", next.weaponFov, next.adsSens, next.adsZoom, next.water);
@@ -1189,7 +1208,7 @@ bool loadSaved(Settings& s) noexcept {
     if (!settingsPath(path, MAX_PATH)) return false;
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
-    char text[2048]{}; DWORD got = 0;
+    char text[4096]{}; DWORD got = 0; // Pass 272: the file is past 1.5 KB
     const BOOL ok = ReadFile(f, text, sizeof(text) - 1, &got, nullptr);
     CloseHandle(f);
     if (!ok || !got) return false;
@@ -1225,6 +1244,10 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "ads_zoom")) { s.adsZoom = clampInt(v, 0, 3, s.adsZoom); any = true; }
             else if (!std::strcmp(line, "water")) { s.water = clampInt(v, 0, 1, s.water); any = true; }
             else if (!std::strcmp(line, "dlss_route")) { s.route = clampInt(v, 0, 1, s.route); any = true; }
+            else if (!std::strcmp(line, "contrast")) { s.contrast = clampInt(v, 0, 3, s.contrast); any = true; }
+            else if (!std::strcmp(line, "saturation")) { s.saturation = clampInt(v, 0, 3, s.saturation); any = true; }
+            else if (!std::strcmp(line, "exposure")) { s.exposure = clampInt(v, 0, 4, s.exposure); any = true; }
+            else if (!std::strcmp(line, "vignette")) { s.vignette = clampInt(v, 0, 1, s.vignette); any = true; }
             else if (!std::strcmp(line, "dx12")) { s.dx12 = clampInt(v, 0, 1, s.dx12); any = true; }
             else if (!std::strcmp(line, "hdr")) { s.hdr = clampInt(v, 0, 1, s.hdr); any = true; }
             else if (!std::strcmp(line, "hdr_white")) { s.hdrWhite = clampInt(v, 0, 5, s.hdrWhite); any = true; }
@@ -1238,7 +1261,7 @@ bool loadSaved(Settings& s) noexcept {
 bool save(const Settings& s) noexcept {
     wchar_t path[MAX_PATH]{}, temp[MAX_PATH]{};
     if (!settingsPath(path, MAX_PATH) || swprintf_s(temp, L"%s.tmp", path) < 0) { logLine("menu_save_failed no_folder"); return false; }
-    char text[2048];  // 200 was too small for the header: save() failed silently (saved=0)
+    char text[4096];  // 200 was too small for the header: save() failed silently (saved=0)
     const int n = std::snprintf(text, sizeof(text),
         "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
         "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M; af16 0 jeu 1 16x\r\n"
@@ -1246,10 +1269,11 @@ bool save(const Settings& s) noexcept {
         "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte; fov 0 jeu 1 90 2 100 3 110 4 120 degres; a2c 0 jeu 1 niveau 2; dof 0 jeu 1 sans flou; post_final 0 image du jeu 1 image finale; density / world 0 jeu 1 x1.5 2 x2; blood 0 jeu 1 x1.5 2 x2\r\n"
         "; hd_textures 0 jeu 1 textures et arbres HD de votre zip Improved Graphics (fc4e_mods.ps1 avant le lancement)\r\n"
         "; dlss_route 0 methode Enhanced 1 methode Moteur (basse resolution du moteur)\r\n"
+        "; contrast / saturation 0 jeu 1 leger 2 fort 3 reduit; exposure 0 jeu 1..4 -0.5/-0.25/+0.25/+0.5 IL; vignette 0 jeu 1 desactive\r\n"
         "; weapon_fov 0 jeu 1..5 70/80/90/100/110 degres; ads_sens 0 jeu 1..5 x0.5/x0.75/x1.25/x1.5/x2; ads_zoom 0 jeu 1..3 x1.25/x1.5/x2; water 0 jeu 1 reflets x2; dx12 0/1; hdr 0/1; hdr_white 0 windows 1..5 100..300 nits\r\n"
         "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
-        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\nweapon_fov=%d\r\nads_sens=%d\r\nads_zoom=%d\r\nwater=%d\r\ndx12=%d\r\nhdr=%d\r\nhdr_white=%d\r\ndlss_route=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures, s.weaponFov, s.adsSens, s.adsZoom, s.water, s.dx12, s.hdr, s.hdrWhite, s.route);
+        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\nweapon_fov=%d\r\nads_sens=%d\r\nads_zoom=%d\r\nwater=%d\r\ndx12=%d\r\nhdr=%d\r\nhdr_white=%d\r\ndlss_route=%d\r\ncontrast=%d\r\nsaturation=%d\r\nexposure=%d\r\nvignette=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures, s.weaponFov, s.adsSens, s.adsZoom, s.water, s.dx12, s.hdr, s.hdrWhite, s.route, s.contrast, s.saturation, s.exposure, s.vignette);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -1303,6 +1327,8 @@ HRESULT install(const Settings& active) noexcept {
     fc4direct::setPostEffects(sharpenAmount(active.sharpen), vibranceAmount(active.vibrance));
     fc4direct::setPostTargetFinal(active.postFinal != 0);
     fc4direct::setDepthOfFieldOff(active.dof != 0);
+    fc4direct::setImageGrade(contrastAmount(active.contrast), saturationAmount(active.saturation), exposureEv(active.exposure));
+    fc4direct::setVignetteOff(active.vignette != 0);
     HMODULE fc64 = GetModuleHandleW(L"FC64.dll");
     if (!fc64) { logLine("menu_skipped no_fc64"); return S_FALSE; }
     gBase = reinterpret_cast<unsigned char*>(fc64);
@@ -1352,9 +1378,9 @@ HRESULT install(const Settings& active) noexcept {
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d hd_textures=%d weapon_fov=%d ads_sens=%d ads_zoom=%d water=%d dx12=%d hdr=%d hdr_white=%d dlss_route=%d", active.mode,
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d hd_textures=%d weapon_fov=%d ads_sens=%d ads_zoom=%d water=%d dx12=%d hdr=%d hdr_white=%d dlss_route=%d contrast=%d saturation=%d exposure=%d vignette=%d", active.mode,
         active.preset, active.reflex, active.counter, active.af, active.stream, active.mip0, active.detail, active.sharp, active.lod, active.vegetation,
-        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world, active.blood, active.hdTextures, active.weaponFov, active.adsSens, active.adsZoom, active.water, active.dx12, active.hdr, active.hdrWhite, active.route);
+        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world, active.blood, active.hdTextures, active.weaponFov, active.adsSens, active.adsZoom, active.water, active.dx12, active.hdr, active.hdrWhite, active.route, active.contrast, active.saturation, active.exposure, active.vignette);
     logMods(active);
     return S_OK;
 }

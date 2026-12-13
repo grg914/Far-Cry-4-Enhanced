@@ -76,6 +76,15 @@ us. Inspiration credited to: Improved Graphics 1.1, Blood Size Splatter 1.0
 FC4Hook 1.24, FC4 Golden Path 1.48, RTGI Realistic Visual 3.0, SweetFX Ultra
 Realism, Fixed 16x AF (Ev3rgr33n).
 
+## SweetFX Ultra Realism and FC4 Golden Path — inspiration for Pass 272 (2026-12-13)
+
+SweetFX Ultra Realism (2015) adjusts levels, contrast curves and saturation
+on top of the game; Golden Path offers lighting and colour presets. Taken
+from them: only the idea of contrast, saturation and exposure choices and of
+removing the vignetting. Our own shaders (`kPostShader` in
+`direct-dlaa/direct_dlaa_runtime.cpp`, `native-runtime/final_post.cpp`) and
+our own values; no preset, curve or file of either is used.
+
 ## Improved Graphics 1.1 — owner's own copy (Pass 267, 2026-12-13)
 
 At the owner's request, for personal use: the row "textures et arbres HD"

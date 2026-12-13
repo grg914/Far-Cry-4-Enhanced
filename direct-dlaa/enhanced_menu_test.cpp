@@ -32,8 +32,10 @@ int main() {
     check(ourRow(0x7E1A, &row) && row == 25, "water row");
     check(ourRow(0x7E1B, &row) && row == 26, "dx12 row");
     check(ourRow(0x7E1D, &row) && row == 28, "hdr white row");
-    check(ourRow(0x7E1E, &row) && row == 29, "last row (dlss route)");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E1F, &row) && !ourRow(0x48, &row), "game rows");
+    check(ourRow(0x7E1E, &row) && row == 29, "dlss route row");
+    check(ourRow(0x7E1F, &row) && row == 30, "contrast row");
+    check(ourRow(0x7E22, &row) && row == 33, "last row (vignette)");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E23, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -105,7 +107,15 @@ int main() {
     check(hdrPaperNits(0) == 0.f && hdrPaperNits(1) == 100.f && hdrPaperNits(3) == 200.f && hdrPaperNits(5) == 300.f && hdrPaperNits(6) == 0.f, "hdr paper nits");
     s = withValue(s, 29, 1); check(s.route == 1 && s.hdrWhite == 5, "dlss route");
     s = withValue(s, 29, 2); check(s.route == 1, "dlss route range");
-    s = withValue(s, 30, 0); check(s.route == 1 && s.hdrWhite == 5 && s.hdr == 1 && s.dx12 == 1 && s.water == 1 && s.adsZoom == 3 && s.adsSens == 1 && s.weaponFov == 5 && s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
+    s = withValue(s, 30, 2); check(s.contrast == 2 && s.route == 1, "contrast");
+    s = withValue(s, 31, 3); check(s.saturation == 3, "saturation");
+    s = withValue(s, 32, 4); check(s.exposure == 4, "exposure");
+    s = withValue(s, 32, 5); check(s.exposure == 4, "exposure range");
+    s = withValue(s, 33, 1); check(s.vignette == 1, "vignette");
+    check(contrastAmount(0) == 0.f && contrastAmount(1) == 0.1f && contrastAmount(2) == 0.2f && contrastAmount(3) == -0.1f && contrastAmount(4) == 0.f, "contrast amount");
+    check(saturationAmount(0) == 0.f && saturationAmount(2) == 0.3f && saturationAmount(3) == -0.2f, "saturation amount");
+    check(exposureEv(0) == 0.f && exposureEv(1) == -0.5f && exposureEv(4) == 0.5f && exposureEv(5) == 0.f, "exposure ev");
+    s = withValue(s, 34, 0); check(s.vignette == 1 && s.exposure == 4 && s.saturation == 3 && s.contrast == 2 && s.route == 1 && s.hdrWhite == 5 && s.hdr == 1 && s.dx12 == 1 && s.water == 1 && s.adsZoom == 3 && s.adsSens == 1 && s.weaponFov == 5 && s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
     check(groupFactor(Group::Lod, 0, 0) == 1.f && groupFactor(Group::Lod, 1, 0) == 0.6f && groupFactor(Group::Lod, 2, 0) == 0.35f, "lod factor");
     check(groupFactor(Group::Vegetation, 2, 0) == 0.3f && groupFactor(Group::Vegetation, 3, 0) == 1.f, "vegetation factor");
     check(groupFactor(Group::Shadows, 2, 0) == 1.f && groupFactor(Group::Shadows, 1, 1) == 2.f && groupFactor(Group::Shadows, 2, 2) == 5.f &&

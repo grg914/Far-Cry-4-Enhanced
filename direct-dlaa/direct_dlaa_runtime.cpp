@@ -115,6 +115,15 @@ std::atomic<unsigned> gAf16Samplers{0};
 // the render thread reads): bit 63 valid, cbuffer size << 32, slot << 16, offset.
 std::atomic<float> gVtBias{0.f};
 std::atomic<float> gPostSharpen{0.f}, gPostVibrance{0.f}; // Pass 259, menu rows
+// Pass 272: our image grade (menu rows, ideas from SweetFX / Golden Path, our
+// own shader and values): contrast and saturation (0 = game's, negative less),
+// exposure in EV. Same pass as the sharpening (DLSS output or final image).
+std::atomic<float> gPostContrast{0.f}, gPostSaturation{0.f}, gPostExposure{0.f};
+bool postActive() noexcept {
+    return gPostSharpen.load(std::memory_order_relaxed) > 0.f || gPostVibrance.load(std::memory_order_relaxed) > 0.f ||
+        gPostContrast.load(std::memory_order_relaxed) != 0.f || gPostSaturation.load(std::memory_order_relaxed) != 0.f ||
+        gPostExposure.load(std::memory_order_relaxed) != 0.f;
+}
 std::atomic<bool> gPostFinal{false};                     // Pass 262: on the final image (at Present) instead of the DLSS output
 std::atomic<bool> gLite{false};                          // Pass 262: mode "Desactive": only the final-image pass is hooked
 fc4native::FinalPost* gFinalPost = nullptr;              // Pass 262, created at the first use, never freed
@@ -138,6 +147,17 @@ struct HdrCapture {
 // and the game's value is replaced by 0 when the row is on.
 std::atomic<bool> gDofOff{false};
 constexpr uint64_t kVtKindDof = 1ull << 61;
+// Pass 272: the variable's size in float4 lanes (1..4) sits in bits 56-58. It was
+// the byte size << 56 before, which ran into the kind bits: every DOF write was
+// refused ("bytes" read 0x24 and more), so the DOF row never changed anything.
+constexpr unsigned kVtLaneShift = 56;
+constexpr uint64_t kVtLaneMask = 7ull << kVtLaneShift;
+// Pass 272: vignetting off. The compose pass (130fccec, CPostFxHDRBloomEffectsParameterProvider)
+// darkens the corners by pow(1 - r^2, _VignetteNoiseParams.x): x = 0 removes it.
+constexpr uint64_t kVtKindVignette = 1ull << 55;
+std::atomic<bool> gVignetteOff{false};
+std::atomic<unsigned> gVignetteShaders{0};
+std::atomic<uint64_t> gVignettePatches{0};
 std::atomic<unsigned> gDofShaders{0};
 std::atomic<uint64_t> gDofPatches{0};
 // Pass 262: the camera angle the game sends to the GPU (_CameraDirection_FOVDeg.w,
@@ -861,9 +881,20 @@ bool hexToBytes(const char* hex, unsigned char (&out)[32]) noexcept {
 // Pass 255: records (or forgets, for a reused address) the shader's _VTextureMipBias location.
 void noteVtShader(const void* sh, const void* code, size_t size, bool vertex) noexcept {
     fc4direct::CbVariable v{};
+    if (!vertex && fc4direct::findCbVariable(code, size, "_VignetteNoiseParams", &v, "CPostFxHDRBloomEffectsParameterProvider") && v.size == 16 &&
+        v.offset % 16 == 0 && v.offset + 16 <= v.cbSize) { // Pass 272
+        vtStore(sh, (1ull << 63) | kVtKindVignette | (uint64_t(v.cbSize & 0x7fffff) << 32) | (uint64_t(v.slot) << 16) | v.offset);
+        const unsigned n = gVignetteShaders.fetch_add(1, std::memory_order_relaxed) + 1;
+        gVtShaders.fetch_add(1, std::memory_order_relaxed);
+        if (n <= 4 || (n & (n - 1)) == 0) {
+            char line[128]; std::snprintf(line, sizeof(line), "vignette_shader n=%u slot=%u off=%u cb_size=%u\r\n", n, v.slot, v.offset, v.cbSize); logRaw(line);
+        }
+        return;
+    }
+    v = {};
     if (!vertex && fc4direct::findCbVariable(code, size, "_BlurScale", &v, "CPostFxDepthOfFieldParameterProvider") && v.size >= 4 && v.size <= 16 &&
         v.offset % 4 == 0 && v.offset + v.size <= v.cbSize) {
-        vtStore(sh, (1ull << 63) | kVtKindDof | (uint64_t(v.size) << 56) | (uint64_t(v.cbSize & 0xffffff) << 32) | (uint64_t(v.slot) << 16) | v.offset);
+        vtStore(sh, (1ull << 63) | kVtKindDof | (uint64_t((v.size + 3) / 4) << kVtLaneShift) | (uint64_t(v.cbSize & 0x7fffff) << 32) | (uint64_t(v.slot) << 16) | v.offset);
         const unsigned n = gDofShaders.fetch_add(1, std::memory_order_relaxed) + 1;
         gVtShaders.fetch_add(1, std::memory_order_relaxed); // turns the table lookups on
         if (n <= 4 || (n & (n - 1)) == 0) {
@@ -882,7 +913,7 @@ void noteVtShader(const void* sh, const void* code, size_t size, bool vertex) no
     if (kReadCameraFov && !has && gFovShaders.load(std::memory_order_relaxed) < 64) {
         fc4direct::CbVariable f{};
         if (fc4direct::findCbVariable(code, size, "_CameraDirection_FOVDeg", &f) && f.size == 16 && f.offset % 16 == 0 && f.offset + 16 <= f.cbSize) {
-            vtStore(sh, (1ull << 63) | kVtKindFov | (16ull << 56) | (uint64_t(f.cbSize & 0xffffff) << 32) | (uint64_t(f.slot) << 16) | f.offset);
+            vtStore(sh, (1ull << 63) | kVtKindFov | (4ull << kVtLaneShift) | (uint64_t(f.cbSize & 0x7fffff) << 32) | (uint64_t(f.slot) << 16) | f.offset);
             const unsigned n = gFovShaders.fetch_add(1, std::memory_order_relaxed) + 1;
             gVtShaders.fetch_add(1, std::memory_order_relaxed);
             if (n <= 2) { char line[128]; std::snprintf(line, sizeof(line), "fov_shader n=%u slot=%u off=%u cb_size=%u\r\n", n, f.slot, f.offset, f.cbSize); logRaw(line); }
@@ -2028,7 +2059,7 @@ void vtDraw(ID3D11DeviceContext* c) noexcept {
     if (!b) return;
     UINT w = 0;
     if (constantBuffer(b, &w) && w >= offset + 4 && w < 65536) {
-        const uint64_t want = kVtValid | (info & (kVtKindDof | kVtKindFov)) | (info & (0xffull << 56)) | (uint64_t(w) << 16) | offset;
+        const uint64_t want = kVtValid | (info & (kVtKindDof | kVtKindFov | kVtKindVignette | kVtLaneMask)) | (uint64_t(w) << 16) | offset;
         VtEntry* e = vtBufSlot(b, false);
         if (!e) {
             e = vtBufSlot(b, true);
@@ -2054,14 +2085,14 @@ void vtDraw(ID3D11DeviceContext* c) noexcept {
 // Offset of the bias in this buffer, or -1: unknown, mixed, bias off, or another buffer at a reused address.
 int vtOffset(ID3D11Resource* r, uint64_t* kind = nullptr) noexcept {
     const bool bias = gVtBias.load(std::memory_order_relaxed) != 0.f, dof = gDofOff.load(std::memory_order_relaxed);
-    const bool fov = gFovTracking.load(std::memory_order_relaxed);
-    if (!gVtBuffers.load(std::memory_order_relaxed) || (!bias && !dof && !fov)) return -1;
+    const bool fov = gFovTracking.load(std::memory_order_relaxed), vignette = gVignetteOff.load(std::memory_order_relaxed);
+    if (!gVtBuffers.load(std::memory_order_relaxed) || (!bias && !dof && !fov && !vignette)) return -1;
     VtEntry* e = vtBufSlot(r, false);
     if (!e) return -1;
     const uint64_t info = e->info.load(std::memory_order_acquire);
     if (!(info & kVtValid) || (info & kVtMixed)) return -1;
-    if ((info & kVtKindDof) ? !dof : (info & kVtKindFov) ? !fov : !bias) return -1;
-    if (kind) *kind = info & (kVtKindDof | kVtKindFov | (0xffull << 56));
+    if ((info & kVtKindVignette) ? !vignette : (info & kVtKindDof) ? !dof : (info & kVtKindFov) ? !fov : !bias) return -1;
+    if (kind) *kind = info & (kVtKindDof | kVtKindFov | kVtKindVignette | kVtLaneMask);
     UINT w = 0;
     if (!constantBuffer(r, &w) || w != (UINT(info >> 16) & 0xffff)) { e->info.fetch_or(kVtMixed); return -1; }
     return int(info & 0xffff);
@@ -2077,8 +2108,18 @@ void vtPatch(void* data, UINT offset, UINT width, uint64_t kind = 0) noexcept {
         }
         return;
     }
+    if (kind & kVtKindVignette) { // Pass 272: _VignetteNoiseParams.x -> 0 (no vignetting); y, z, w kept
+        if (offset + 16 > width) return;
+        float g[4]{}; std::memcpy(g, at, 16);
+        if (!(g[0] >= 0.f && g[0] < 64.f)) return; // not an exponent (NaN fails too)
+        if (gVignettePatches.fetch_add(1, std::memory_order_relaxed) < 4) {
+            char line[160]; std::snprintf(line, sizeof(line), "vignette_patch game=%.3f,%.3f,%.3f,%.3f\r\n", double(g[0]), double(g[1]), double(g[2]), double(g[3])); vtLog(line);
+        }
+        const float zero = 0.f; std::memcpy(at, &zero, 4);
+        return;
+    }
     if (kind & kVtKindDof) { // Pass 262: _BlurScale -> 0 (no blur); only plain finite game values
-        const UINT bytes = UINT(kind >> 56) & 0xff;
+        const UINT bytes = 4 * (UINT(kind >> kVtLaneShift) & 7);
         if (bytes < 4 || bytes > 16 || offset + bytes > width) return;
         float g[4]{}; std::memcpy(g, at, bytes);
         for (UINT i = 0; i < bytes / 4; ++i) if (!(std::fabs(g[i]) < 1.0e4f)) return;
@@ -2255,10 +2296,13 @@ RWTexture2D<float> DepthOut : register(u1);
 // get no halo. Sharpening: the centre is pushed away from its 4 neighbours,
 // less where the local contrast is already high, and kept inside the
 // neighbours' min/max. Vibrance: saturation raised most on dull colours.
+// Pass 272: then our grade, on the linear scene before the game's tone
+// mapping: exposure (x 2^EV), contrast around mid grey (0.18) in log space on
+// the luminance (hues kept), saturation around the luminance.
 constexpr char kPostShader[] = R"(
 Texture2D<float4> Src : register(t0);
 RWTexture2D<float4> Dst : register(u0);
-cbuffer Post : register(b0) { float Sharpen, Vibrance; uint W, H; };
+cbuffer Post : register(b0) { float Sharpen, Vibrance; uint W, H; float Contrast, Saturation, Gain, Pad; };
 float3 squash(float3 x) { x = max(x, 0); return x / (1 + x); }
 float3 expand(float3 r) { r = min(r, 0.9995); return r / (1 - r); }
 [numthreads(8, 8, 1)]
@@ -2275,10 +2319,20 @@ void main(uint3 id : SV_DispatchThreadID) {
         float3 amount = Sharpen * sqrt(room);
         c = clamp(c + (4 * c - n - s - w - e) * 0.25 * amount, lo, hi);
     }
+    if (Gain != 1 || Contrast != 0) {
+        float3 x = expand(c) * Gain;
+        float l = dot(x, float3(0.2126, 0.7152, 0.0722));
+        if (Contrast != 0 && l > 1e-5) x *= 0.18 * pow(l / 0.18, 1 + Contrast) / l;
+        c = squash(x);
+    }
     if (Vibrance > 0) {
         float l = dot(c, float3(0.2126, 0.7152, 0.0722));
         float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
         c = saturate(l + (c - l) * (1 + Vibrance * (1 - sat)));
+    }
+    if (Saturation != 0) {
+        float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+        c = saturate(l + (c - l) * (1 + Saturation));
     }
     Dst[p] = float4(expand(c), c4.a);
 }
@@ -2287,7 +2341,7 @@ bool ensurePost() noexcept {
     if (gR->postFailed) return false;
     if (!gR->postCs) {
         ComPtr<ID3DBlob> blob;
-        D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 16; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 32; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         if (FAILED(D3DCompile(kPostShader, sizeof(kPostShader) - 1, "fc4_direct_post", nullptr, nullptr, "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
                 blob.GetAddressOf(), nullptr)) ||
             FAILED(gR->device->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, gR->postCs.ReleaseAndGetAddressOf())) ||
@@ -2308,9 +2362,12 @@ bool ensurePost() noexcept {
 // Runs on the output NGX just wrote, before it is published.
 void applyPost(ID3D11DeviceContext* c) noexcept {
     const float sharpen = gPostSharpen.load(std::memory_order_relaxed), vibrance = gPostVibrance.load(std::memory_order_relaxed);
-    if ((sharpen <= 0.f && vibrance <= 0.f) || gPostFinal.load(std::memory_order_relaxed) || !gR->output || !ensurePost()) return;
+    const float contrast = gPostContrast.load(std::memory_order_relaxed), saturation = gPostSaturation.load(std::memory_order_relaxed);
+    const float exposure = gPostExposure.load(std::memory_order_relaxed);
+    if (!postActive() || gPostFinal.load(std::memory_order_relaxed) || !gR->output || !ensurePost()) return;
     D3D11_TEXTURE2D_DESC d{}; gR->output->GetDesc(&d);
-    struct alignas(16) Params { float sharpen, vibrance; UINT w, h; } p{sharpen, vibrance, d.Width, d.Height};
+    struct alignas(16) Params { float sharpen, vibrance; UINT w, h; float contrast, saturation, gain, pad; } p{sharpen, vibrance, d.Width, d.Height,
+        contrast, saturation, std::exp2(exposure), 0.f};
     c->UpdateSubresource(gR->postCb.Get(), 0, nullptr, &p, 0, 0);
     c->CopyResource(gR->postCopy.Get(), gR->output.Get());
     {
@@ -2327,7 +2384,8 @@ void applyPost(ID3D11DeviceContext* c) noexcept {
     ++gR->st.postPasses;
     if (gR->postLogs < 4) {
         ++gR->postLogs;
-        char line[128]; std::snprintf(line, sizeof(line), "post_apply sharpen=%.2f vibrance=%.2f size=%ux%u\r\n", double(sharpen), double(vibrance), d.Width, d.Height);
+        char line[192]; std::snprintf(line, sizeof(line), "post_apply sharpen=%.2f vibrance=%.2f contrast=%.2f saturation=%.2f exposure=%.2f size=%ux%u\r\n",
+            double(sharpen), double(vibrance), double(contrast), double(saturation), double(exposure), d.Width, d.Height);
         logRaw(line);
     }
 }
@@ -3954,6 +4012,10 @@ void onPresent(IDXGISwapChain* chain) noexcept {
                 gR->width, gR->height, gDisplayW.load(), gDisplayH.load(), gR->subresFailed ? 1 : 0);
             logRaw(line);
         }
+        if (gVignetteShaders.load()) { // Pass 272
+            std::snprintf(line, sizeof(line), "vignette_off on=%d shaders=%u patches=%llu\r\n", gVignetteOff.load() ? 1 : 0, gVignetteShaders.load(), (unsigned long long)gVignettePatches.load());
+            logRaw(line);
+        }
         if (gDofShaders.load()) {
             std::snprintf(line, sizeof(line), "dof_off on=%d shaders=%u patches=%llu\r\n", gDofOff.load() ? 1 : 0, gDofShaders.load(), (unsigned long long)gDofPatches.load());
             logRaw(line);
@@ -4078,11 +4140,12 @@ void sampleLatency() noexcept {
 // "Desactive", where no DLSS/DLAA output exists).
 void finalPost(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c) noexcept {
     const float sharpen = gPostSharpen.load(std::memory_order_relaxed), vibrance = gPostVibrance.load(std::memory_order_relaxed);
-    if (sharpen <= 0.f && vibrance <= 0.f) return;
+    if (!postActive()) return;
     if (!gFinalPost) gFinalPost = new (std::nothrow) fc4native::FinalPost();
     if (!gFinalPost) return;
     Inside inside;
-    const HRESULT hr = gFinalPost->apply(d, c, chain, sharpen, vibrance);
+    const HRESULT hr = gFinalPost->apply(d, c, chain, sharpen, vibrance, gPostContrast.load(std::memory_order_relaxed),
+        gPostSaturation.load(std::memory_order_relaxed), gPostExposure.load(std::memory_order_relaxed));
     if (gFinalLogs < 4 && (hr != S_FALSE || !gFinalLogs)) {
         ++gFinalLogs;
         char line[160]; std::snprintf(line, sizeof(line), "post_final hr=0x%08lx sharpen=%.2f vibrance=%.2f display=%ux%u lite=%d\r\n", (unsigned long)hr, double(sharpen),
@@ -4393,6 +4456,13 @@ void setPostEffects(float sharpen, float vibrance) noexcept {
     gPostSharpen = sharpen < 0.f ? 0.f : sharpen > 1.f ? 1.f : sharpen;
     gPostVibrance = vibrance < 0.f ? 0.f : vibrance > 1.f ? 1.f : vibrance;
 }
+void setImageGrade(float contrast, float saturation, float exposureEv) noexcept {
+    auto clampTo = [](float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; };
+    gPostContrast = clampTo(contrast, -0.5f, 0.5f);
+    gPostSaturation = clampTo(saturation, -0.5f, 0.5f);
+    gPostExposure = clampTo(exposureEv, -2.f, 2.f);
+}
+void setVignetteOff(bool off) noexcept { gVignetteOff = off; }
 void setTerrainMipBias(float levels) noexcept { gVtBias = levels < -4.f ? -4.f : levels > 0.f ? 0.f : levels; }
 
 RuntimeStats stats() noexcept {

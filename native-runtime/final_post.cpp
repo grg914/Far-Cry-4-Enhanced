@@ -10,9 +10,11 @@ float4 main(uint i : SV_VertexID) : SV_Position { float2 uv = float2((i << 1) & 
 // its 4 neighbours, less where the contrast is already high, kept inside their
 // min/max; saturation raised most on dull colours), on display values here.
 // Float back buffers (HDR / scRGB) are squashed first so highlights get no halo.
+// Pass 272: then exposure, contrast around mid grey (0.5 of display values) and
+// saturation around the luminance.
 constexpr char pixel[] = R"(
 Texture2D<float4> Src : register(t0);
-cbuffer Post : register(b0) { float Sharpen, Vibrance; uint W, H; uint Hdr; uint3 pad; };
+cbuffer Post : register(b0) { float Sharpen, Vibrance; uint W, H; uint Hdr; float Contrast, Saturation, Exposure; };
 float3 squash(float3 x) { x = max(x, 0); return Hdr ? x / (1 + x) : saturate(x); }
 float3 expand(float3 r) { if (!Hdr) return r; r = min(r, 0.9995); return r / (1 - r); }
 float4 main(float4 pos : SV_Position) : SV_Target {
@@ -26,10 +28,16 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         float3 room = saturate(min(lo, 1 - hi) / max(hi, 1e-4));
         c = clamp(c + (4 * c - n - s - w - e) * 0.25 * Sharpen * sqrt(room), lo, hi);
     }
+    if (Exposure != 0) c = Hdr ? squash(expand(c) * exp2(Exposure)) : saturate(c * exp2(Exposure / 2.2));
+    if (Contrast != 0) c = saturate(0.5 + (c - 0.5) * (1 + Contrast));
     if (Vibrance > 0) {
         float l = dot(c, float3(0.2126, 0.7152, 0.0722));
         float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
         c = saturate(l + (c - l) * (1 + Vibrance * (1 - sat)));
+    }
+    if (Saturation != 0) {
+        float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+        c = saturate(l + (c - l) * (1 + Saturation));
     }
     return float4(expand(c), c4.a);
 }
@@ -68,8 +76,9 @@ HRESULT FinalPost::initialize(ID3D11Device* d) noexcept {
     if (FAILED(hr = d->CreateRasterizerState(&rd, raster_.GetAddressOf()))) return hr;
     device_ = d; failed_ = false; return S_OK;
 }
-HRESULT FinalPost::apply(ID3D11Device* d, ID3D11DeviceContext* c, IDXGISwapChain* chain, float sharpen, float vibrance) noexcept {
-    if (sharpen <= 0.f && vibrance <= 0.f) return S_FALSE;
+HRESULT FinalPost::apply(ID3D11Device* d, ID3D11DeviceContext* c, IDXGISwapChain* chain, float sharpen, float vibrance,
+    float contrast, float saturation, float exposureEv) noexcept {
+    if (sharpen <= 0.f && vibrance <= 0.f && contrast == 0.f && saturation == 0.f && exposureEv == 0.f) return S_FALSE;
     if (!d || !c || !chain || c->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) return E_INVALIDARG;
     if (device_ && device_.Get() != d) return E_INVALIDARG;
     if (failed_) return S_FALSE;
@@ -89,8 +98,8 @@ HRESULT FinalPost::apply(ID3D11Device* d, ID3D11DeviceContext* c, IDXGISwapChain
     }
     ComPtr<ID3D11RenderTargetView> target;
     if (FAILED(hr = d->CreateRenderTargetView(back.Get(), nullptr, target.GetAddressOf()))) return hr;
-    struct alignas(16) Params { float sharpen, vibrance; UINT w, h, hdr, pad[3]; } p{sharpen, vibrance, td.Width, td.Height,
-        td.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 1u : 0u, {}};
+    struct alignas(16) Params { float sharpen, vibrance; UINT w, h, hdr; float contrast, saturation, exposure; } p{sharpen, vibrance, td.Width, td.Height,
+        td.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 1u : 0u, contrast, saturation, exposureEv};
     Restore restore(ctx.Get(), scratch_.Get()); ctx->ClearState();
     ctx->CopyResource(copy_.Get(), back.Get());
     ctx->UpdateSubresource(params_.Get(), 0, nullptr, &p, 0, 0);

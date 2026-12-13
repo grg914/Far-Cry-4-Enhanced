@@ -39,11 +39,15 @@ struct Settings {
     int adsSens{0};  // Pass 268: mouse sensitivity while aiming: 0 game, 1..5 = x0.5/x0.75/x1.25/x1.5/x2 (live)
     int adsZoom{0};  // Pass 268: zoom while aiming (sights and scopes): 0 game, 1..3 = x1.25/x1.5/x2 (live)
     int water{0};    // Pass 268: water reflection resolution: 0 game, 1 x2 (when the game recreates its reflection target)
-    int route{0};      // Pass 269: DLSS method: 0 Enhanced (render-scale textures, effects at display size), 1 Moteur: the engine's own SubResolution (next launch)
+    int route{0};      // Pass 271: DLSS method: 0 Enhanced (render-scale textures, effects at display size), 1 Moteur: the engine's own SubResolution (next launch)
     int hdTextures{0}; // Pass 267: HD textures and tree models from the owner's Improved Graphics zip: 0 game, 1 on (next launch, fc4e_mods.ps1)
     int dx12{0};     // Pass 269: our Direct3D 12 presentation (needed by HDR): 0 off, 1 on (next launch)
     int hdr{0};      // Pass 269: HDR output on the Direct3D 12 presentation (Windows HDR on): 0 off, 1 on (live)
     int hdrWhite{0}; // Pass 269: HDR paper white: 0 Windows "SDR content brightness", 1..5 = 100/150/200/250/300 nits (live)
+    int contrast{0};   // Pass 272: our contrast: 0 game, 1 light, 2 strong, 3 reduced (live)
+    int saturation{0}; // Pass 272: our saturation: 0 game, 1 light, 2 strong, 3 reduced (live)
+    int exposure{0};   // Pass 272: our exposure: 0 game, 1..4 = -0.5/-0.25/+0.25/+0.5 EV (live)
+    int vignette{0};   // Pass 272: darker corners of the game's picture: 0 game, 1 off (live, DLAA/DLSS)
 };
 
 // %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini. False: no file or no valid key.
@@ -62,7 +66,7 @@ HRESULT install(const Settings& active) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 30;
+constexpr int kRows = 34;
 // Row 0..15 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
@@ -88,6 +92,10 @@ float worldFactor(int world) noexcept;
 float bloodSize(int blood) noexcept;
 float bloodLife(int blood) noexcept;
 float vibranceAmount(int vibrance) noexcept;
+// Pass 272: grade rows: contrast / saturation amount (0 = game's) and exposure in EV.
+float contrastAmount(int contrast) noexcept;
+float saturationAmount(int saturation) noexcept;
+float exposureEv(int exposure) noexcept;
 // Pass 268: weapon rows. Weapon near FOV in degrees (0: the game's), factor on the
 // aiming mouse sensitivity, magnification on the aiming FOV, and the aiming FOV
 // (degrees) giving that magnification over the game's.
