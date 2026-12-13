@@ -709,6 +709,45 @@ deferred contexts), `ms` and `live_shrunk`. ExecuteCommandList is hooked
 for that count; without RestoreContextState it resets the tracked state
 like ClearState (D3D11: the immediate context is left in its default state).
 
+## Pass 262 — no depth of field, FOV in degrees, sharpening on the final image (2026-12-13)
+
+Row 0x7E11 "Enhanced : flou de profondeur" (ini `dof`, Jeu / Désactivé).
+FC4's depth of field shaders keep their RDEF reflection: cbuffer
+`CPostFxDepthOfFieldParameterProvider` with `_BlurScale`. The Pass 255/256
+constant-buffer patch (found at CreatePixelShader, buffers learned at draw
+time, patched on Map WRITE_DISCARD/Unmap or full UpdateSubresource, any
+context) now carries a kind: terrain mip bias, DOF (writes 0 to
+`_BlurScale`), or FOV reading. `dxbc_rdef.hpp` `findCbVariable` takes an
+optional cbuffer name. Logs: `dof_shader`, `dof_patch`, and `dof_off on=
+shaders= patches=` in the 20 s summary. DLAA/DLSS modes only (the runtime is
+not installed in mode Désactivé).
+
+Row 0x7E0F "Enhanced : champ de vision" is now in degrees across the screen:
+Jeu / 90° / 100° / 110° / 120° (ini `fov` 0..4). The runtime reads the camera
+angle the game sends to the GPU (`_CameraDirection_FOVDeg`, w = degrees, in
+the first non-terrain pixel shaders that have it) while the row is on. The
+menu divides it by the FOVScaleFactor in use; the most frequent ratio
+among those within 15 % of the widest one is kept (aiming down sights,
+narrower, never moves it). A ratio under 62 means a vertical angle,
+converted with the display's width / height. Until 30 samples (or in mode
+Désactivé) the game's 1.0 is taken as 75° across at 16:9. Factor clamped to
+0.5..3. The DLSS jitter and motion vectors come from the game's own
+projection, so DLSS keeps working at any angle. Logs: `fov_shader`,
+`fov_read`, `fov_apply target_h= measured= per_unit= samples= aspect= scale=`
+and `fov_camera deg= reads=` in the summary.
+
+Row 0x7E12 "Enhanced : netteté et vibrance sur" (ini `post_final`): Image du
+jeu (Pass 259 pass on the DLSS/DLAA output, interface untouched) or Image
+finale (new `native-runtime/final_post.cpp`: pixel shader on the swap
+chain's back buffer right before Present, before the counter, in a private
+device context state so the game's state is kept; 8-bit, 10-bit and FP16
+back buffers). In mode Désactivé the proxy calls
+`fc4direct::installFinalOnly` (Present and ResizeBuffers hooks only), so the
+sharpening / vibrance rows also work there, always on the final image. Log:
+`post_final hr= ... lite=`, `final_only_installed`, `proxy_final_only`.
+WARP test `warp_final_post_test`; runtime test 6e checks the DLSS output is
+left alone when the final image is chosen.
+
 ## Owner FOV choices
 
 2026-12-04 — Owner requests FOV choices up to 120 degrees. Policy for future native Enhanced: independent world 50..120, weapon/vehicle/mount 75..120, step 5, Original/preserve for each, ADS separate. Lower bounds and step follow existing controlled adapter/archive conventions; no engine angle-axis or limit inferred. Updated existing EnhancedFovNative.lua world maximum from 150 to 120 and validate step 5 for both world/weapon requests; release semantics unchanged (only owned override), all endpoints and step choices regression-tested in fixture code; CI pending. Existing archive vehicle/mount/viewmodel choices already 75..120 by five. Existing FOVScaleFactor percent profile schema 100..175 preserved and not interpreted as degrees. No new settings key, actual native menu binding, script host, vehicle setter or activation. Prior pinned FC4Hook source confirms candidate CAPI names and script-thread host, but not actual runtime binding or license for copying upstream implementation. No repeat of closed FOV/TXAA campaigns; retain original archives. Need actual verified script entry/receiver before calling setters in game.

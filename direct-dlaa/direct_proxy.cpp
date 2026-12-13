@@ -208,7 +208,9 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
         if (menu.mode == 5 && !cfg.diag && !cfg.keepMask) {
             // "Desactive": the game renders as shipped (no DLAA/DLSS, counter or Reflex);
             // only the menu stays, so the player can turn the mod back on.
-            proxyNote("proxy_menu_off preset=%d reflex=%d counter=%d", menu.preset, menu.reflex, menu.counter);
+            proxyNote("proxy_menu_off preset=%d reflex=%d counter=%d sharpen=%d vibrance=%d", menu.preset, menu.reflex, menu.counter, menu.sharpen, menu.vibrance);
+            // Pass 262: our sharpening / vibrance stay available, on the final image (Present only).
+            proxyNote("proxy_final_only hr=0x%08lx", (unsigned long)fc4direct::installFinalOnly(device.Get(), chain ? *chain : nullptr));
             proxyNote("proxy_menu hr=0x%08lx", (unsigned long)fc4menu::install(menu));
             return;
         }
@@ -220,9 +222,9 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
         cfg.reflex = menu.reflex; cfg.fpsOverlay = menu.counter != 0; cfg.counter = menu.counter ? menu.counter : 3;
         cfg.af16 = menu.af == 1;
         fc4menu::applyPresetEnvironment(menu.preset);
-        proxyNote("proxy_menu_settings mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d",
+        proxyNote("proxy_menu_settings mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d",
             menu.mode, menu.preset, menu.reflex, menu.counter, menu.af, menu.stream, menu.mip0, menu.detail, menu.sharp, menu.lod, menu.vegetation,
-            menu.shadows, menu.sharpen, menu.vibrance, menu.fov, menu.a2c);
+            menu.shadows, menu.sharpen, menu.vibrance, menu.fov, menu.a2c, menu.dof, menu.postFinal);
     }
     if (cfg.af16) proxyNote("proxy_af16");
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", cfg.logPath, 260);

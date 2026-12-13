@@ -3,6 +3,7 @@
 #include "af16_scope.hpp"
 #include "dxbc_rdef.hpp"
 #include "../native-runtime/fps_overlay.hpp"
+#include "../native-runtime/final_post.hpp"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <bcrypt.h>
@@ -111,6 +112,27 @@ std::atomic<unsigned> gAf16Samplers{0};
 // the render thread reads): bit 63 valid, cbuffer size << 32, slot << 16, offset.
 std::atomic<float> gVtBias{0.f};
 std::atomic<float> gPostSharpen{0.f}, gPostVibrance{0.f}; // Pass 259, menu rows
+std::atomic<bool> gPostFinal{false};                     // Pass 262: on the final image (at Present) instead of the DLSS output
+std::atomic<bool> gLite{false};                          // Pass 262: mode "Desactive": only the final-image pass is hooked
+fc4native::FinalPost* gFinalPost = nullptr;              // Pass 262, created at the first use, never freed
+ComPtr<ID3D11Device> gLiteDevice;                        // Pass 262: device of the light install
+unsigned gFinalLogs = 0;
+// Pass 262: depth of field off. The DOF pixel shaders keep cbuffer
+// CPostFxDepthOfFieldParameterProvider with _BlurScale; the same table and
+// buffer patch as the terrain bias carry it, tagged with kVtKindDof (bit 61),
+// and the game's value is replaced by 0 when the row is on.
+std::atomic<bool> gDofOff{false};
+constexpr uint64_t kVtKindDof = 1ull << 61;
+std::atomic<unsigned> gDofShaders{0};
+std::atomic<uint64_t> gDofPatches{0};
+// Pass 262: the camera angle the game sends to the GPU (_CameraDirection_FOVDeg.w,
+// cbuffer CViewportShaderParameterProvider), read when the game writes it; a few
+// shaders are enough to learn the shared buffer. Never changed here.
+constexpr uint64_t kVtKindFov = 1ull << 60;
+std::atomic<unsigned> gFovShaders{0};
+std::atomic<float> gCameraFovDeg{0.f};
+std::atomic<bool> gFovTracking{false}; // reads only while the menu's FOV row asks
+std::atomic<uint64_t> gFovReads{0};
 constexpr unsigned kVtTable = 4096;
 struct VtEntry { std::atomic<const void*> key{}; std::atomic<uint64_t> info{}; };
 VtEntry gVtTable[kVtTable];
@@ -644,7 +666,11 @@ void logLine(const char* reason) noexcept {
 
 // One free-form line (scene-pass probe), same file as the ticks.
 void logRaw(const char* text) noexcept {
-    if (!gCfg.logPath[0] || !gR || gLogFailed || gLog == INVALID_HANDLE_VALUE) { logPending(text); return; }
+    if (gLite.load(std::memory_order_relaxed) && gCfg.logPath[0] && !gLogFailed && gLog == INVALID_HANDLE_VALUE) { // Pass 262: no gR there
+        gLog = CreateFileW(gCfg.logPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (gLog == INVALID_HANDLE_VALUE) { gLogFailed = true; return; }
+    }
+    if (!gCfg.logPath[0] || (!gR && !gLite.load(std::memory_order_relaxed)) || gLogFailed || gLog == INVALID_HANDLE_VALUE) { logPending(text); return; }
     DWORD written = 0; WriteFile(gLog, text, DWORD(std::strlen(text)), &written, nullptr);
 }
 
@@ -773,12 +799,33 @@ bool hexToBytes(const char* hex, unsigned char (&out)[32]) noexcept {
 // Pass 255: records (or forgets, for a reused address) the shader's _VTextureMipBias location.
 void noteVtShader(const void* sh, const void* code, size_t size, bool vertex) noexcept {
     fc4direct::CbVariable v{};
+    if (!vertex && fc4direct::findCbVariable(code, size, "_BlurScale", &v, "CPostFxDepthOfFieldParameterProvider") && v.size >= 4 && v.size <= 16 &&
+        v.offset % 4 == 0 && v.offset + v.size <= v.cbSize) {
+        vtStore(sh, (1ull << 63) | kVtKindDof | (uint64_t(v.size) << 56) | (uint64_t(v.cbSize & 0xffffff) << 32) | (uint64_t(v.slot) << 16) | v.offset);
+        const unsigned n = gDofShaders.fetch_add(1, std::memory_order_relaxed) + 1;
+        gVtShaders.fetch_add(1, std::memory_order_relaxed); // turns the table lookups on
+        if (n <= 4 || (n & (n - 1)) == 0) {
+            char line[128]; std::snprintf(line, sizeof(line), "dof_shader n=%u slot=%u off=%u size=%u cb_size=%u\r\n", n, v.slot, v.offset, v.size, v.cbSize); logRaw(line);
+        }
+        return;
+    }
+    v = {};
     const bool has = fc4direct::findCbVariable(code, size, "VTextureMipBias", &v) && v.size >= 4 && v.offset % 4 == 0 && v.offset + 4 <= v.cbSize;
     if (vertex) {
         if (has && gVtVsShaders.fetch_add(1, std::memory_order_relaxed) < 2) {
             char line[128]; std::snprintf(line, sizeof(line), "vt_shader stage=vs slot=%u off=%u cb_size=%u\r\n", v.slot, v.offset, v.cbSize); logRaw(line);
         }
         return;
+    }
+    if (!has && gFovShaders.load(std::memory_order_relaxed) < 64) {
+        fc4direct::CbVariable f{};
+        if (fc4direct::findCbVariable(code, size, "_CameraDirection_FOVDeg", &f) && f.size == 16 && f.offset % 16 == 0 && f.offset + 16 <= f.cbSize) {
+            vtStore(sh, (1ull << 63) | kVtKindFov | (16ull << 56) | (uint64_t(f.cbSize & 0xffffff) << 32) | (uint64_t(f.slot) << 16) | f.offset);
+            const unsigned n = gFovShaders.fetch_add(1, std::memory_order_relaxed) + 1;
+            gVtShaders.fetch_add(1, std::memory_order_relaxed);
+            if (n <= 2) { char line[128]; std::snprintf(line, sizeof(line), "fov_shader n=%u slot=%u off=%u cb_size=%u\r\n", n, f.slot, f.offset, f.cbSize); logRaw(line); }
+            return;
+        }
     }
     if (!has) { if (gVtShaders.load(std::memory_order_relaxed)) vtStore(sh, 0); return; }
     vtStore(sh, (1ull << 63) | (uint64_t(v.cbSize) << 32) | (uint64_t(v.slot) << 16) | v.offset);
@@ -1915,7 +1962,7 @@ void vtDraw(ID3D11DeviceContext* c) noexcept {
     if (!b) return;
     UINT w = 0;
     if (constantBuffer(b, &w) && w >= offset + 4 && w < 65536) {
-        const uint64_t want = kVtValid | (uint64_t(w) << 16) | offset;
+        const uint64_t want = kVtValid | (info & (kVtKindDof | kVtKindFov)) | (info & (0xffull << 56)) | (uint64_t(w) << 16) | offset;
         VtEntry* e = vtBufSlot(b, false);
         if (!e) {
             e = vtBufSlot(b, true);
@@ -1939,18 +1986,42 @@ void vtDraw(ID3D11DeviceContext* c) noexcept {
     b->Release();
 }
 // Offset of the bias in this buffer, or -1: unknown, mixed, bias off, or another buffer at a reused address.
-int vtOffset(ID3D11Resource* r) noexcept {
-    if (!gVtBuffers.load(std::memory_order_relaxed) || gVtBias.load(std::memory_order_relaxed) == 0.f) return -1;
+int vtOffset(ID3D11Resource* r, uint64_t* kind = nullptr) noexcept {
+    const bool bias = gVtBias.load(std::memory_order_relaxed) != 0.f, dof = gDofOff.load(std::memory_order_relaxed);
+    const bool fov = gFovTracking.load(std::memory_order_relaxed);
+    if (!gVtBuffers.load(std::memory_order_relaxed) || (!bias && !dof && !fov)) return -1;
     VtEntry* e = vtBufSlot(r, false);
     if (!e) return -1;
     const uint64_t info = e->info.load(std::memory_order_acquire);
     if (!(info & kVtValid) || (info & kVtMixed)) return -1;
+    if ((info & kVtKindDof) ? !dof : (info & kVtKindFov) ? !fov : !bias) return -1;
+    if (kind) *kind = info & (kVtKindDof | kVtKindFov | (0xffull << 56));
     UINT w = 0;
     if (!constantBuffer(r, &w) || w != (UINT(info >> 16) & 0xffff)) { e->info.fetch_or(kVtMixed); return -1; }
     return int(info & 0xffff);
 }
-void vtPatch(void* data, UINT offset, UINT width) noexcept {
+void vtPatch(void* data, UINT offset, UINT width, uint64_t kind = 0) noexcept {
     auto* at = static_cast<unsigned char*>(data) + offset;
+    if (kind & kVtKindFov) { // Pass 262: read only
+        if (offset + 16 > width) return;
+        float fov; std::memcpy(&fov, at + 12, 4);
+        if (fov > 5.f && fov < 175.f) {
+            gCameraFovDeg.store(fov, std::memory_order_relaxed);
+            if (gFovReads.fetch_add(1, std::memory_order_relaxed) < 2) { char line[96]; std::snprintf(line, sizeof(line), "fov_read deg=%.2f\r\n", double(fov)); vtLog(line); }
+        }
+        return;
+    }
+    if (kind & kVtKindDof) { // Pass 262: _BlurScale -> 0 (no blur); only plain finite game values
+        const UINT bytes = UINT(kind >> 56) & 0xff;
+        if (bytes < 4 || bytes > 16 || offset + bytes > width) return;
+        float g[4]{}; std::memcpy(g, at, bytes);
+        for (UINT i = 0; i < bytes / 4; ++i) if (!(std::fabs(g[i]) < 1.0e4f)) return;
+        if (gDofPatches.fetch_add(1, std::memory_order_relaxed) < 4) {
+            char line[160]; std::snprintf(line, sizeof(line), "dof_patch game=%.3f,%.3f,%.3f,%.3f bytes=%u\r\n", double(g[0]), double(g[1]), double(g[2]), double(g[3]), bytes); vtLog(line);
+        }
+        std::memset(at, 0, bytes);
+        return;
+    }
     float game; std::memcpy(&game, at, 4);
     if (!(std::fabs(game) <= 8.f)) return; // not a mip bias (NaN fails too)
     const float v = game + gVtBias.load(std::memory_order_relaxed);
@@ -1961,32 +2032,34 @@ void vtPatch(void* data, UINT offset, UINT width) noexcept {
     std::memcpy(at, &v, 4);
 }
 // Maps in flight on this thread (a deferred context and the immediate one never share a thread here).
-struct VtMapped { ID3D11Resource* r; void* data; UINT offset, width; };
+struct VtMapped { ID3D11Resource* r; void* data; UINT offset, width; uint64_t kind; };
 thread_local VtMapped tVtMapped[8]{};
 thread_local unsigned tVtMappedCount = 0;
 void vtAfterMap(ID3D11Resource* r, UINT sub, D3D11_MAP type, const D3D11_MAPPED_SUBRESOURCE* m, HRESULT hr) noexcept {
     if (FAILED(hr) || !m || !m->pData || type != D3D11_MAP_WRITE_DISCARD || sub || tInside || tVtMappedCount >= 8) return;
-    const int off = vtOffset(r);
+    uint64_t kind = 0;
+    const int off = vtOffset(r, &kind);
     UINT w = 0;
-    if (off >= 0 && constantBuffer(r, &w)) tVtMapped[tVtMappedCount++] = VtMapped{r, m->pData, UINT(off), w}; // what the game writes: the driver's mapping or the Pass 238 copy
+    if (off >= 0 && constantBuffer(r, &w)) tVtMapped[tVtMappedCount++] = VtMapped{r, m->pData, UINT(off), w, kind}; // what the game writes: the driver's mapping or the Pass 238 copy
 }
 void vtBeforeUnmap(ID3D11Resource* r, UINT sub) noexcept {
     for (unsigned i = 0; i < tVtMappedCount; ++i) {
         if (tVtMapped[i].r != r) continue;
-        if (!sub) vtPatch(tVtMapped[i].data, tVtMapped[i].offset, tVtMapped[i].width);
+        if (!sub) vtPatch(tVtMapped[i].data, tVtMapped[i].offset, tVtMapped[i].width, tVtMapped[i].kind);
         tVtMapped[i] = tVtMapped[--tVtMappedCount];
         break;
     }
 }
 const void* vtUpdateData(ID3D11Resource* r, UINT sub, const D3D11_BOX* box, const void* data) noexcept {
     if (box || sub || !data || tInside) return data;
-    const int off = vtOffset(r);
+    uint64_t kind = 0;
+    const int off = vtOffset(r, &kind);
     UINT w = 0;
     if (off < 0 || !constantBuffer(r, &w)) return data;
     thread_local std::vector<unsigned char> scratch;
     try {
         scratch.assign(static_cast<const unsigned char*>(data), static_cast<const unsigned char*>(data) + w);
-        vtPatch(scratch.data(), UINT(off), w);
+        vtPatch(scratch.data(), UINT(off), w, kind);
         return scratch.data();
     } catch (...) { return data; }
 }
@@ -2169,7 +2242,7 @@ bool ensurePost() noexcept {
 // Runs on the output NGX just wrote, before it is published.
 void applyPost(ID3D11DeviceContext* c) noexcept {
     const float sharpen = gPostSharpen.load(std::memory_order_relaxed), vibrance = gPostVibrance.load(std::memory_order_relaxed);
-    if ((sharpen <= 0.f && vibrance <= 0.f) || !gR->output || !ensurePost()) return;
+    if ((sharpen <= 0.f && vibrance <= 0.f) || gPostFinal.load(std::memory_order_relaxed) || !gR->output || !ensurePost()) return;
     D3D11_TEXTURE2D_DESC d{}; gR->output->GetDesc(&d);
     struct alignas(16) Params { float sharpen, vibrance; UINT w, h; } p{sharpen, vibrance, d.Width, d.Height};
     c->UpdateSubresource(gR->postCb.Get(), 0, nullptr, &p, 0, 0);
@@ -3188,6 +3261,7 @@ void gpuOnPresent() noexcept {
         gCpu = CpuStats{}; QueryPerformanceCounter(&gCpu.start);
     }
 }
+void finalPost(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c) noexcept;
 void onPresent(IDXGISwapChain* chain) noexcept {
     if (!gR) {
         if (!bind(chain)) return;
@@ -3298,6 +3372,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (gProbeOpen.load(std::memory_order_relaxed) && gR->controller.mode() == Mode::armed &&
         (++gProbeFrames >= kProbeFrames || gProbeLogged >= 96)) { closeProbe(); logLine("scene_probe_closed"); }
     if (gDiagKeys) bisectKeys();
+    if (gPostFinal.load(std::memory_order_relaxed)) finalPost(chain, gR->device.Get(), gR->ctx.Get());
     if (const int counter = gCounterMode.load(std::memory_order_relaxed)) {
         // At the Present boundary, on the game's back buffer, state restored.
         // Counter: 1 FPS only, 2 latency only, 3 FPS + latency (frame time while no latency is measured).
@@ -3317,6 +3392,15 @@ void onPresent(IDXGISwapChain* chain) noexcept {
             double(gVtBias.load()), gVtShaders.load(), gVtVsShaders.load(), gVtBuffers.load(), (unsigned long long)gVtDrawsImmediate.load(),
             (unsigned long long)gVtDrawsDeferred.load(), gVtContexts.load(), (unsigned long long)gVtPatches.load(), gVtFull.load() ? 1 : 0);
         logRaw(line);
+        if (gDofShaders.load()) {
+            std::snprintf(line, sizeof(line), "dof_off on=%d shaders=%u patches=%llu\r\n", gDofOff.load() ? 1 : 0, gDofShaders.load(), (unsigned long long)gDofPatches.load());
+            logRaw(line);
+        }
+        if (gFovShaders.load()) {
+            std::snprintf(line, sizeof(line), "fov_camera deg=%.2f reads=%llu shaders=%u display=%ux%u\r\n", double(gCameraFovDeg.load()), (unsigned long long)gFovReads.load(),
+                gFovShaders.load(), gDisplayW.load(), gDisplayH.load());
+            logRaw(line);
+        }
     }
     refreshViewports();
 }
@@ -3426,7 +3510,36 @@ void sampleLatency() noexcept {
 }
 } // namespace reflex
 
+// Pass 262: our sharpening / vibrance on the back buffer (game picture and
+// interface), before the counter is drawn. Runs in the full runtime when the
+// menu asks for the final image, and always in the light install (mode
+// "Desactive", where no DLSS/DLAA output exists).
+void finalPost(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c) noexcept {
+    const float sharpen = gPostSharpen.load(std::memory_order_relaxed), vibrance = gPostVibrance.load(std::memory_order_relaxed);
+    if (sharpen <= 0.f && vibrance <= 0.f) return;
+    if (!gFinalPost) gFinalPost = new (std::nothrow) fc4native::FinalPost();
+    if (!gFinalPost) return;
+    Inside inside;
+    const HRESULT hr = gFinalPost->apply(d, c, chain, sharpen, vibrance);
+    if (gFinalLogs < 4 && (hr != S_FALSE || !gFinalLogs)) {
+        ++gFinalLogs;
+        char line[160]; std::snprintf(line, sizeof(line), "post_final hr=0x%08lx sharpen=%.2f vibrance=%.2f display=%ux%u lite=%d\r\n", (unsigned long)hr, double(sharpen),
+            double(vibrance), gDisplayW.load(), gDisplayH.load(), gLite.load() ? 1 : 0);
+        logRaw(line);
+    }
+}
+void litePresent(IDXGISwapChain* chain) noexcept {
+    ComPtr<ID3D11Device> d;
+    if (!gLiteDevice || FAILED(chain->GetDevice(IID_PPV_ARGS(d.GetAddressOf()))) || d.Get() != gLiteDevice.Get()) return;
+    ComPtr<ID3D11DeviceContext> c; d->GetImmediateContext(c.GetAddressOf());
+    if (c) finalPost(chain, d.Get(), c.Get());
+}
 HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags) {
+    if (gLite.load(std::memory_order_relaxed)) {
+        if (!tInside && !(flags & DXGI_PRESENT_TEST)) litePresent(chain);
+        Inside inside;
+        return oPresent(chain, sync, flags);
+    }
     if (!tInside && !gDead.load(std::memory_order_relaxed) && !(flags & DXGI_PRESENT_TEST)) onPresent(chain);
     // Reflex markers are also sent with Reflex off, to measure PC latency for comparison.
     const bool lowLatency = !tInside && !(flags & DXGI_PRESENT_TEST) && owner() && !gDead.load(std::memory_order_relaxed);
@@ -3450,6 +3563,13 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
 
 void noteDisplay(IDXGISwapChain* chain) noexcept;
 HRESULT STDMETHODCALLTYPE hkResizeBuffers(IDXGISwapChain* chain, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT flags) {
+    if (gFinalPost) gFinalPost->release();
+    if (gLite.load()) {
+        Inside inside;
+        const HRESULT hr = oResizeBuffers(chain, n, w, h, f, flags);
+        if (SUCCEEDED(hr)) noteDisplay(chain);
+        return hr;
+    }
     if (!tInside && !gDead.load() && owner() && chain == gR->lastChain && gR->lastChainOurs) {
         gR->decision = {};
         refreshViewports();
@@ -3575,9 +3695,37 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
 
 bool installed() noexcept { return gInstalled.load() && !gDead.load(); }
 
+HRESULT installFinalOnly(ID3D11Device* device, IDXGISwapChain* chain) noexcept {
+    bool expected = false;
+    if (!device || !gInstalled.compare_exchange_strong(expected, true)) return E_INVALIDARG;
+    gLite = true; gLiteDevice = device;
+    const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", gCfg.logPath, 260);
+    if (!n || n >= 260 || gCfg.logPath[1] != L':') gCfg.logPath[0] = 0;
+    if (chain) noteDisplay(chain);
+    ComPtr<IDXGIDevice> dx; ComPtr<IDXGIAdapter> adapter; ComPtr<IDXGIFactory> factory;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(dx.GetAddressOf()))) || FAILED(dx->GetAdapter(adapter.GetAddressOf())) ||
+        FAILED(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf())))) { gDead = true; return E_FAIL; }
+    const MH_STATUS init = MH_Initialize();
+    if (init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED) { gDead = true; return E_FAIL; }
+    void** fv = *reinterpret_cast<void***>(factory.Get());
+    if (MH_CreateHook(fv[10], reinterpret_cast<void*>(&hkCreateSwapChain), reinterpret_cast<void**>(&oCreateSwapChain)) != MH_OK ||
+        MH_EnableHook(fv[10]) != MH_OK) { gDead = true; return E_FAIL; }
+    if (chain && !hookChainOnce(chain)) return E_FAIL;
+    logRaw("final_only_installed\r\n");
+    return S_OK;
+}
+
 void setReflexLevel(int level) noexcept { gReflexLevel = level < 0 ? 0 : level > 2 ? 2 : level; }
 void setCounterMode(int mode) noexcept { gCounterMode = mode < 0 ? 0 : mode > 3 ? 3 : mode; }
 void requestFeatureRecreate() noexcept { gRecreateFeature = true; }
+void setDepthOfFieldOff(bool off) noexcept { gDofOff = off; }
+float cameraFovDegrees() noexcept { gFovTracking.store(true, std::memory_order_relaxed); return gCameraFovDeg.load(std::memory_order_relaxed); }
+void stopFovTracking() noexcept { gFovTracking.store(false, std::memory_order_relaxed); }
+float displayAspect() noexcept {
+    const UINT w = gDisplayW.load(std::memory_order_relaxed), h = gDisplayH.load(std::memory_order_relaxed);
+    return w && h ? float(w) / float(h) : 0.f;
+}
+void setPostTargetFinal(bool final) noexcept { gPostFinal = final; }
 void setPostEffects(float sharpen, float vibrance) noexcept {
     gPostSharpen = sharpen < 0.f ? 0.f : sharpen > 1.f ? 1.f : sharpen;
     gPostVibrance = vibrance < 0.f ? 0.f : vibrance > 1.f ? 1.f : vibrance;

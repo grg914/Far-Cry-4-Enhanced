@@ -96,6 +96,9 @@ struct RuntimeStats {
 // The backend must outlive the process (it is never deleted).
 HRESULT install(ID3D11Device* anyDevice, IDXGISwapChain* initialChain, Backend*, const RuntimeConfig&) noexcept;
 bool installed() noexcept;
+// Pass 262: mode "Desactive": hooks only Present, for the final-image
+// sharpening / vibrance (setPostEffects). Instead of install(), never both.
+HRESULT installFinalOnly(ID3D11Device* device, IDXGISwapChain* initialChain) noexcept;
 // Far Cry Enhanced menu, any thread; applied at the next Present.
 void setReflexLevel(int level) noexcept;     // 0 off, 1 on, 2 on + boost
 void setCounterMode(int mode) noexcept;      // 0 off, 1 FPS, 2 latency, 3 FPS + latency
@@ -104,6 +107,14 @@ void requestFeatureRecreate() noexcept;      // re-create the NGX feature (new p
 void setTerrainMipBias(float levels) noexcept;
 // Pass 259: our sharpening and vibrance on the DLSS/DLAA output (0..1, 0 = off).
 void setPostEffects(float sharpen, float vibrance) noexcept;
+// Pass 262: true: on the final image (with the interface, at Present) instead of the DLSS/DLAA output.
+void setPostTargetFinal(bool final) noexcept;
+// Pass 262: depth of field blur off (_BlurScale of the DOF shaders' cbuffer set to 0).
+void setDepthOfFieldOff(bool off) noexcept;
+// Pass 262: last camera angle the game sent to the GPU (degrees, 0 = unknown) and display width / height (0 = unknown).
+float cameraFovDegrees() noexcept;   // also starts the reading
+void stopFovTracking() noexcept;
+float displayAspect() noexcept;
 // Snapshot for tests and logs. Render thread only (or after rendering stopped).
 RuntimeStats stats() noexcept;
 
