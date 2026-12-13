@@ -263,6 +263,14 @@ struct Render {
     ID3D11PixelShader* adoptedThisFrame{};
     bool anchorByHash{}, lastMissed{};
     UINT adoptChecks{}; unsigned adoptLogs{};
+    // Pass 254: frames with the motion pass but no hash-listed anchor in a
+    // row. Other game settings (LightingQuality ultrahigh, 667d934 trial)
+    // draw other shader variants: the listed anchor never comes, so the route
+    // never armed. Past kStructuralAfter such frames the anchor is found by
+    // its structure alone: first draw after the motion pass reading a
+    // full-extent RGBA16 scene texture at t0 (what e93204fe is).
+    unsigned noHashFrames{};
+    bool structuralLogged{};
     bool jitteredThisFrame{}; // a shifted viewport was submitted during this frame
     ComPtr<ID3D11ShaderResourceView> depthSrv;
     // identity of the main scene depth and extent
@@ -2229,15 +2237,33 @@ bool inList(ID3D11PixelShader* const* list, UINT n, ID3D11PixelShader* ps) noexc
 // last anchor's HDR scene texture at t0. Adopted as the anchor if it was
 // adopted before (and published), or if the previous armed frame missed;
 // shaders seen reading the scene before the listed anchor are never adopted.
+constexpr unsigned kStructuralAfter = 120;
+// Full-extent single-mip RGBA16 texture other than the main depth: the HDR scene.
+bool sceneShaped(ID3D11Resource* res) noexcept {
+    ComPtr<ID3D11Texture2D> tex;
+    if (!res || res == gR->mainDepth.Get() || FAILED(res->QueryInterface(IID_PPV_ARGS(tex.GetAddressOf())))) return false;
+    D3D11_TEXTURE2D_DESC d{}; realDesc(tex.Get(), &d);
+    return (d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT || d.Format == DXGI_FORMAT_R16G16B16A16_TYPELESS) &&
+        d.Width == gR->width && d.Height == gR->height && d.MipLevels == 1 && d.ArraySize == 1 &&
+        d.SampleDesc.Count == 1 && d.Usage == D3D11_USAGE_DEFAULT;
+}
 bool adoptAnchor(ID3D11PixelShader* ps) noexcept {
-    if (!gR->motionSeen || gR->anchorSeen || !gR->lastScene || gR->adoptChecks >= 256) return false;
+    const bool structural = gR->noHashFrames >= kStructuralAfter;
+    if (!gR->motionSeen || gR->anchorSeen || (!gR->lastScene && !structural) || gR->adoptChecks >= 256) return false;
     ++gR->adoptChecks;
     ComPtr<ID3D11ShaderResourceView> srv; gR->ctx->PSGetShaderResources(0, 1, srv.GetAddressOf());
     if (!srv) return false;
     ComPtr<ID3D11Resource> res; srv->GetResource(res.GetAddressOf());
-    if (res.Get() != gR->lastScene.Get() || inList(gR->preReaders, gR->preReaderCount, ps)) return false;
+    if (inList(gR->preReaders, gR->preReaderCount, ps)) return false;
+    if (structural) {
+        if (res.Get() != gR->lastScene.Get() && !sceneShaped(res.Get())) return false;
+        if (!gR->structuralLogged) {
+            gR->structuralLogged = true;
+            char line[64]; std::snprintf(line, sizeof(line), "anchor_structural frames=%u\r\n", gR->noHashFrames); logRaw(line);
+        }
+    } else if (res.Get() != gR->lastScene.Get()) return false;
     const bool known = inList(gR->adopted, gR->adoptedCount, ps);
-    if (!known && !gR->lastMissed) {
+    if (!known && !gR->lastMissed && !structural) {
         if (gR->frameReaderCount < 8 && !inList(gR->frameReaders, gR->frameReaderCount, ps)) gR->frameReaders[gR->frameReaderCount++] = ps;
         return false;
     }
@@ -2811,6 +2837,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (report.published && gR->adoptedThisFrame && gR->adoptedCount < 16 && !inList(gR->adopted, gR->adoptedCount, gR->adoptedThisFrame))
         gR->adopted[gR->adoptedCount++] = gR->adoptedThisFrame;
     gR->lastMissed = before == Mode::armed && !report.published;
+    if (report.motionSeen) gR->noHashFrames = gR->anchorByHash ? 0 : gR->noHashFrames < 100000 ? gR->noHashFrames + 1 : gR->noHashFrames;
     gR->frameReaderCount = 0; gR->adoptedThisFrame = nullptr; gR->anchorByHash = false; gR->adoptChecks = 0;
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();

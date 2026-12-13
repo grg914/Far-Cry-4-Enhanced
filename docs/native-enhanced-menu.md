@@ -111,6 +111,20 @@ values are kept and put back on "Jeu d'origine". Works in every DLSS mode,
   `--detail-mip0` choice without rebuilding patch.dat. Read when textures
   load, so the restart prompt is offered.
 Field offsets come from the engine's own descriptors (0xd03e0, id >> 6).
+667d934 trial: the GamerProfile attribute was in fact read (game budget 6 ms
+at start), and neither 6 nor 12 ms changed the road: the budget is not the
+cause. Pass 254 adds 0x7E08 "Enhanced : détails du sol au loin" (ini
+`detail`, live): the terrain config embedded at +0x7b0 (vtable 0x26d0070,
+class 0x2d194a0) holds TerrainDetailViewDistance +0x24 and
+TerrainDetailBlendViewDistance +0x28 (game 200 m) and VistaTransitionStart
++0x7c (165 m, terrain -> distant "vista" look); the row multiplies the three
+by 2 or 3 (ChatGPT's terrain-detail choice was 200 -> 400).
+
+Pass 254 also arms DLAA/DLSS with any game setting: after 120 frames with
+the motion pass but no hash-listed anchor (LightingQuality ultrahigh draws
+other shader variants: 667d934 trial never armed), the anchor is the first
+draw after the motion pass reading a full-extent RGBA16 scene texture at t0
+(log `anchor_structural`, then `anchor_adopted`).
 Logs: `stream_config at= game_budget_ms= game_mip0=`, `stream_apply`,
 `stream_skipped`, `stream_config_gone`.
 
