@@ -776,6 +776,20 @@ frame). Scene readers of a frame that drew the motion pass but no anchor are
 kept as miss candidates (`anchor_miss_candidate`) and adopted at their next
 appearance. Pre-readers are never adopted, as before.
 
+## Pass 265 — anchor search in heavy firing frames
+
+3119b0f trial (Quality K, soft shadows then Ultra, firing, 16:36 local):
+owner sees the first shot pixelate, later shots barely. Log: in-game
+fallbacks with 8 misses in a row shaped `motion=1 anchor=0`, and no
+`anchor_miss_candidate` for most of them. The adoption search spent its
+256-check budget on the hundreds of particle draws that firing adds after
+the motion pass, and only readers of the last anchor's scene texture
+qualified. Now fullscreen draws (<= 6 vertices or indices, one instance)
+are always checked, the budget only limits other draws, and a reader of any
+full-extent RGBA16 scene texture is a candidate. `anchor_adopted` logs only
+new adoptions; `frame_miss` adds `fs_after reads_scene reads_shaped checks
+cands pre`.
+
 ## Owner FOV choices
 
 2026-12-04 — Owner requests FOV choices up to 120 degrees. Policy for future native Enhanced: independent world 50..120, weapon/vehicle/mount 75..120, step 5, Original/preserve for each, ADS separate. Lower bounds and step follow existing controlled adapter/archive conventions; no engine angle-axis or limit inferred. Updated existing EnhancedFovNative.lua world maximum from 150 to 120 and validate step 5 for both world/weapon requests; release semantics unchanged (only owned override), all endpoints and step choices regression-tested in fixture code; CI pending. Existing archive vehicle/mount/viewmodel choices already 75..120 by five. Existing FOVScaleFactor percent profile schema 100..175 preserved and not interpreted as degrees. No new settings key, actual native menu binding, script host, vehicle setter or activation. Prior pinned FC4Hook source confirms candidate CAPI names and script-thread host, but not actual runtime binding or license for copying upstream implementation. No repeat of closed FOV/TXAA campaigns; retain original archives. Need actual verified script entry/receiver before calling setters in game.
