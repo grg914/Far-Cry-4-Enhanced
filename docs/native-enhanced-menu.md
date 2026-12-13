@@ -598,6 +598,32 @@ no real archive output or Dunia loading is claimed. Do not install the preview.
 Stock rebuild user 1a53c6b PASS 406 resources, 166 unchanged (153 LZO/13 raw), 240 targets/480 fields, 3 fixed, cleanup, exact FAT/DAT SHA in audit. User prioritizes playable FOV/DLSS in original Options > Enhanced; stop secondary work. Experimental 95-degree stock archive trial with exact pinned output, closed game, backup receipt, per-file atomic replacement and recovery, no DLL/no DLSS/no menu, fixture added not executed. Actual menu receiver, camera safe live context, primary chain/temporal contract remain blockers. FC4Hook trusted native dump if available separate session as name lead, no F8 substitute or co-loaded diagnostics. No hosted CI.
 
 
+## Pass 258 — detail, vegetation and shadow distance rows (2026-12-13)
+
+Our own implementation of an idea seen in the owner's mods (graphics mods
+lower the engine's LOD scales and lengthen sun shadow cascades): nothing is
+copied from their files, values are ours. Three live rows, written into the
+render config objects the streaming rows already find (CRenderBaseConfig):
+
+| Row | ini | Fields (offset in the config) | Jeu / 1 / 2 |
+| --- | --- | --- | --- |
+| 0x7E0A "Enhanced : distance des détails" | `lod` | geometry +0x868: LodScale +0x74, KillLodScale +0x78 | x1 / x0.75 / x0.5 |
+| 0x7E0B "Enhanced : distance de la végétation" | `vegetation` | geometry: RealTreesLodScale +0x54, ClustersLodScale +0x6c, RealTreeLeafMinSize +0x9c, RealTreeHLeafMinSize +0xa0 | x1 / x0.75 / x0.5 |
+| 0x7E0C "Enhanced : distance des ombres" | `shadows` | both sun shadow configs +0xa98 and +0xb68: SunShadowRange0 +0x30 (kept), Range1 +0x34, Range2 +0x38, NightRange +0x3c | x1 / x1.5, x2 far / x2, x3 far |
+
+Lower LOD scales keep detailed models farther (the game's low quality uses
+the highest scale). Offsets are descriptor id >> 6 of the float field
+registrations (calls to 0xd0960 near 0x12a8d7 and 0x12b7f4); the renderer
+reads them from the config each frame (0x322b2f LodScale x
+RealTreesLodScale, 0x360309 SunShadowRange2). Game values in the owner's
+dump: LodScale 0.5, KillLodScale 0.5, trees and clusters 1, leaf min sizes
+0.02/0.015, shadows 3/20/80 m, night 20 m. Sub-object vtables are checked
+(geometry 0x26d0128, shadow 0x26d0020) before any write; a value the game
+writes later (quality changed in its menu) becomes the game's own. Logs:
+`distance_config`, `distance_apply`, `distance_skipped`,
+`menu_apply_distances`. Shadow map size is unchanged, so the far shadows
+are softer; changing it needs the shadow textures recreated (not done).
+
 ## Owner FOV choices
 
 2026-12-04 — Owner requests FOV choices up to 120 degrees. Policy for future native Enhanced: independent world 50..120, weapon/vehicle/mount 75..120, step 5, Original/preserve for each, ADS separate. Lower bounds and step follow existing controlled adapter/archive conventions; no engine angle-axis or limit inferred. Updated existing EnhancedFovNative.lua world maximum from 150 to 120 and validate step 5 for both world/weapon requests; release semantics unchanged (only owned override), all endpoints and step choices regression-tested in fixture code; CI pending. Existing archive vehicle/mount/viewmodel choices already 75..120 by five. Existing FOVScaleFactor percent profile schema 100..175 preserved and not interpreted as degrees. No new settings key, actual native menu binding, script host, vehicle setter or activation. Prior pinned FC4Hook source confirms candidate CAPI names and script-thread host, but not actual runtime binding or license for copying upstream implementation. No repeat of closed FOV/TXAA campaigns; retain original archives. Need actual verified script entry/receiver before calling setters in game.

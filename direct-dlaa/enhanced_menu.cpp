@@ -50,9 +50,10 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
-    int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp};
+    int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
+        &s.lod, &s.vegetation, &s.shadows};
     *fields[row] = value;
     return s;
 }
@@ -60,6 +61,22 @@ Settings withValue(Settings s, int row, int value) noexcept {
 float streamBudget(int stream) noexcept { return stream == 1 ? 0.006f : stream == 2 ? 0.012f : 0.f; }
 int detailScale(int detail) noexcept { return detail == 1 ? 2 : detail == 2 ? 3 : 1; }
 float sharpBias(int sharp) noexcept { return sharp == 1 ? -1.f : sharp == 2 ? -2.f : 0.f; }
+// Our own values. LOD and vegetation fields are scales of the engine's
+// detail thresholds (lower keeps detail farther); shadow fields are cascade
+// distances in metres (field 0 = nearest cascade, kept sharp; 1 middle,
+// 2 farthest, 3 night range).
+float groupFactor(Group g, int value, int field) noexcept {
+    if (value < 1 || value > 2) return 1.f;
+    switch (g) {
+    case Group::Lod: return value == 1 ? 0.75f : 0.5f;
+    case Group::Vegetation: return value == 1 ? 0.75f : 0.5f;
+    case Group::Shadows:
+        if (field == 0) return 1.f;
+        if (field == 2) return value == 1 ? 2.f : 3.f;
+        return value == 1 ? 1.5f : 2.f;
+    }
+    return 1.f;
+}
 
 } // namespace detail
 
@@ -198,6 +215,9 @@ const wchar_t* const kStream[] = {L"Jeu d'origine", L"Rapide", L"Tr\u00e8s rapid
 const wchar_t* const kMip0[] = {L"Jeu d'origine", L"Toujours"};
 const wchar_t* const kDetail[] = {L"Jeu d'origine (200 m)", L"400 m", L"600 m"};
 const wchar_t* const kSharp[] = {L"Jeu d'origine", L"Nette", L"Tr\u00e8s nette"};
+const wchar_t* const kLod[] = {L"Jeu d'origine", L"\u00c9lev\u00e9e", L"\u00c9tendue"};
+const wchar_t* const kVegetation[] = {L"Jeu d'origine", L"\u00c9lev\u00e9e", L"Ultra"};
+const wchar_t* const kShadows[] = {L"Jeu d'origine", L"\u00c9lev\u00e9e", L"\u00c9tendue"};
 
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
@@ -218,6 +238,12 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Distance jusqu'\u00e0 laquelle le sol et les routes gardent leur texture d\u00e9taill\u00e9e (gravier, terre) au lieu de la version lointaine lisse. Appliqu\u00e9 tout de suite.", kDetail, 3, gShown.detail);
     addSelector(kFirstIndex + 8, L"Enhanced : nettet\u00e9 du sol et des routes",
         L"Far Cry Enhanced. Le moteur peint le sol et les routes plus finement au loin (texture virtuelle 2x ou 4x plus d\u00e9taill\u00e9e). Plus de travail pour le moteur. Appliqu\u00e9 tout de suite.", kSharp, 3, gShown.sharp);
+    addSelector(kFirstIndex + 9, L"Enhanced : distance des d\u00e9tails",
+        L"Far Cry Enhanced. Les objets et b\u00e2timents gardent leur version d\u00e9taill\u00e9e plus loin (moins de changements visibles en approchant). Co\u00fbte des FPS. Appliqu\u00e9 tout de suite.", kLod, 3, gShown.lod);
+    addSelector(kFirstIndex + 10, L"Enhanced : distance de la v\u00e9g\u00e9tation",
+        L"Far Cry Enhanced. Les arbres, buissons et feuillages gardent leur version d\u00e9taill\u00e9e plus loin. Co\u00fbte des FPS. Appliqu\u00e9 tout de suite.", kVegetation, 3, gShown.vegetation);
+    addSelector(kFirstIndex + 11, L"Enhanced : distance des ombres",
+        L"Far Cry Enhanced. Les ombres du soleil s'affichent deux ou trois fois plus loin. Les ombres lointaines sont un peu moins fines. Appliqu\u00e9 tout de suite.", kShadows, 3, gShown.shadows);
 }
 
 // A wrong address must end the menu, never the game.
@@ -319,6 +345,7 @@ void applyOurs(int row, uint32_t value) noexcept {
         next.af, next.stream, next.mip0, saved ? 1 : 0);
     if (row == 7) logLine("menu_apply_detail detail=%d", next.detail);
     if (row == 8) logLine("menu_apply_sharp sharp=%d bias=%.0f", next.sharp, double(sharpBias(next.sharp)));
+    if (row >= 9) logLine("menu_apply_distances lod=%d vegetation=%d shadows=%d", next.lod, next.vegetation, next.shadows);
     if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0))) offerRestart();
 }
 
@@ -489,18 +516,65 @@ constexpr size_t kCfgTexRes = 0x670, kCfgBudget = 0x1b8, kCfgMip0 = kCfgTexRes +
 // Terrain config (embedded at +0x7b0): detail texture distance, detail blend
 // distance, terrain-to-vista transition start (metres; game 200, 200, 165).
 constexpr size_t kTerrainFields[3] = {kCfgTerrain + 0x24, kCfgTerrain + 0x28, kCfgTerrain + 0x7c};
+// Pass 258: geometry config (embedded at +0x868) and the two sun shadow
+// configs (+0xa98, +0xb68, same class). Offsets = descriptor id >> 6 in the
+// field registrations (0x12a8d7.., 0x12b7f4..); the renderer reads them from
+// the config each frame (0x322b2f LodScale x RealTreesLodScale, 0x360309
+// SunShadowRange2). Game values in the 2026-12-13 dump: LodScale 0.5,
+// KillLodScale 0.5, RealTreesLodScale 1, ClustersLodScale 1, leaf min sizes
+// 0.02/0.015, sun shadow ranges 3/20/80 m, night 20 m.
+constexpr uint32_t kRvaGeometryVtable = 0x26d0128, kRvaShadowVtable = 0x26d0020;
+constexpr size_t kCfgGeometry = 0x868, kCfgShadow[2] = {0xa98, 0xb68};
+struct Tweak { size_t offset; Group group; int field; };
+constexpr Tweak kTweaks[] = {
+    {kCfgGeometry + 0x74, Group::Lod, 0},          // LodScale
+    {kCfgGeometry + 0x78, Group::Lod, 0},          // KillLodScale
+    {kCfgGeometry + 0x54, Group::Vegetation, 0},   // RealTreesLodScale
+    {kCfgGeometry + 0x6c, Group::Vegetation, 0},   // ClustersLodScale
+    {kCfgGeometry + 0x9c, Group::Vegetation, 0},   // RealTreeLeafMinSize
+    {kCfgGeometry + 0xa0, Group::Vegetation, 0},   // RealTreeHLeafMinSize
+    {kCfgShadow[0] + 0x30, Group::Shadows, 0}, {kCfgShadow[0] + 0x34, Group::Shadows, 1},
+    {kCfgShadow[0] + 0x38, Group::Shadows, 2}, {kCfgShadow[0] + 0x3c, Group::Shadows, 3},
+    {kCfgShadow[1] + 0x30, Group::Shadows, 0}, {kCfgShadow[1] + 0x34, Group::Shadows, 1},
+    {kCfgShadow[1] + 0x38, Group::Shadows, 2}, {kCfgShadow[1] + 0x3c, Group::Shadows, 3},
+};
+constexpr int kTweakCount = int(sizeof(kTweaks) / sizeof(kTweaks[0]));
+constexpr size_t kCfgEnd = kCfgShadow[1] + 0x40;  // last field read, past kCfgMip0 and the terrain fields
 struct StreamConfig {
     unsigned char* at;
     float gameBudget; uint32_t gameMip0; float gameTerrain[3];
     float budget; uint32_t mip0; float terrain[3];  // last written
+    bool tweaksOk; float gameTweak[kTweakCount]; float tweak[kTweakCount];
 };
 StreamConfig gConfigs[8]{};
 std::atomic<unsigned> gConfigCount{0};  // written by the scan thread only
 bool gStreamOk = false;                 // the three vtables as in the dump (install)
-unsigned gStreamLogs = 0;
+unsigned gStreamLogs = 0, gDistanceLogs = 0;
 
 float* field(unsigned char* at, size_t offset) noexcept { return reinterpret_cast<float*>(at + offset); }
 bool plausibleDistance(float v) noexcept { return v > 1.f && v < 100000.f; }
+bool tweakVtables(const unsigned char* at) noexcept {
+    const uintptr_t geometry = uintptr_t(gBase + kRvaGeometryVtable), shadow = uintptr_t(gBase + kRvaShadowVtable);
+    return *reinterpret_cast<const uintptr_t*>(at + kCfgGeometry) == geometry && *reinterpret_cast<const uintptr_t*>(at + kCfgShadow[0]) == shadow &&
+        *reinterpret_cast<const uintptr_t*>(at + kCfgShadow[1]) == shadow;
+}
+int groupValue(Group g) noexcept { return g == Group::Lod ? gShown.lod : g == Group::Vegetation ? gShown.vegetation : gShown.shadows; }
+// Our distances for one config: the game's own values times our factors.
+bool applyTweaks(StreamConfig& c) noexcept {
+    if (!c.tweaksOk) return false;
+    if (!tweakVtables(c.at)) { c.tweaksOk = false; logLine("distance_config_gone at=%p", static_cast<void*>(c.at)); return false; }
+    bool changed = false;
+    for (int k = 0; k < kTweakCount; ++k) {
+        auto* v = reinterpret_cast<volatile float*>(c.at + kTweaks[k].offset);
+        const float now = *v;
+        // A value the game wrote since (quality changed in its menu) becomes the game's own.
+        if (now != c.tweak[k] && now > 0.f && now < 100000.f) c.gameTweak[k] = now;
+        const float t = c.gameTweak[k] * groupFactor(kTweaks[k].group, groupValue(kTweaks[k].group), kTweaks[k].field);
+        if (now != t) { *v = t; changed = true; }
+        c.tweak[k] = t;
+    }
+    return changed;
+}
 
 void noteConfig(uintptr_t* p) noexcept {
     auto* at = reinterpret_cast<unsigned char*>(p);
@@ -512,8 +586,19 @@ void noteConfig(uintptr_t* p) noexcept {
     for (int k = 0; k < 3; ++k) terrain[k] = *field(at, kTerrainFields[k]);
     if (!(budget > 0.f && budget < 0.1f) || mip0 > 1 || n >= 8) return;
     for (float v : terrain) if (!plausibleDistance(v)) return;
-    gConfigs[n] = {at, budget, mip0, {terrain[0], terrain[1], terrain[2]}, budget, mip0, {terrain[0], terrain[1], terrain[2]}};
+    StreamConfig c{at, budget, mip0, {terrain[0], terrain[1], terrain[2]}, budget, mip0, {terrain[0], terrain[1], terrain[2]}, false, {}, {}};
+    c.tweaksOk = tweakVtables(at);
+    for (int k = 0; c.tweaksOk && k < kTweakCount; ++k) {
+        c.gameTweak[k] = c.tweak[k] = *field(at, kTweaks[k].offset);
+        if (!(c.gameTweak[k] > 0.f && c.gameTweak[k] < 100000.f)) c.tweaksOk = false;
+    }
+    gConfigs[n] = c;
     gConfigCount = n + 1;
+    if (c.tweaksOk)
+        logLine("distance_config at=%p lod=%.3f kill=%.3f trees=%.3f clusters=%.3f leaf=%.3f shadow_m=%.0f/%.0f/%.0f night_m=%.0f", static_cast<void*>(at),
+            double(c.gameTweak[0]), double(c.gameTweak[1]), double(c.gameTweak[2]), double(c.gameTweak[3]), double(c.gameTweak[4]),
+            double(c.gameTweak[6]), double(c.gameTweak[7]), double(c.gameTweak[8]), double(c.gameTweak[9]));
+    else logLine("distance_skipped at=%p", static_cast<void*>(at));
     logLine("stream_config at=%p game_budget_ms=%.2f game_mip0=%u detail_m=%.0f blend_m=%.0f vista_m=%.0f", static_cast<void*>(at),
         double(budget) * 1000.0, mip0, double(terrain[0]), double(terrain[1]), double(terrain[2]));
 }
@@ -547,6 +632,11 @@ void applyStream() noexcept {
             if (now != t) { *v = t; changed = true; }
             c.terrain[k] = t;
         }
+        if (applyTweaks(c) && gDistanceLogs < 12) {
+            ++gDistanceLogs;
+            logLine("distance_apply at=%p lod=%.3f trees=%.3f leaf=%.3f shadow_m=%.0f/%.0f/%.0f", static_cast<void*>(c.at), double(c.tweak[0]),
+                double(c.tweak[2]), double(c.tweak[4]), double(c.tweak[6]), double(c.tweak[7]), double(c.tweak[8]));
+        }
         if (changed && gStreamLogs < 12) {
             ++gStreamLogs;
             logLine("stream_apply at=%p budget_ms=%.2f mip0=%u detail_m=%.0f vista_m=%.0f", static_cast<void*>(c.at), double(b) * 1000.0, m,
@@ -567,7 +657,7 @@ unsigned scanRegion(uintptr_t* p, size_t n, uintptr_t vtable, uintptr_t vtable2,
     unsigned hits = 0;
     for (size_t i = 0; i < n; ++i) {
         const uintptr_t v = p[i];
-        if (v == cfgVtable && i + kCfgMip0 / 8 + 1 < n && p[i + kCfgTexRes / 8] == texRes) { noteConfig(p + i); continue; }
+        if (v == cfgVtable && i + kCfgEnd / 8 < n && p[i + kCfgTexRes / 8] == texRes) { noteConfig(p + i); continue; }
         if (v != vtable || i + 0x128 / 8 >= n || p[i + 0x128 / 8] != vtable2) continue;
         if (InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(p + i), LONG64(mine), LONG64(vtable)) == LONG64(vtable)) {
             ++hits; logLine("menu_page at=%p region=%p size=0x%zx", static_cast<void*>(p + i), static_cast<void*>(p), n * sizeof(uintptr_t));
@@ -639,7 +729,7 @@ bool loadSaved(Settings& s) noexcept {
     if (!settingsPath(path, MAX_PATH)) return false;
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
-    char text[1024]{}; DWORD got = 0;
+    char text[2048]{}; DWORD got = 0;
     const BOOL ok = ReadFile(f, text, sizeof(text) - 1, &got, nullptr);
     CloseHandle(f);
     if (!ok || !got) return false;
@@ -658,6 +748,9 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "mip0")) { s.mip0 = clampInt(v, 0, 1, s.mip0); any = true; }
             else if (!std::strcmp(line, "detail")) { s.detail = clampInt(v, 0, 2, s.detail); any = true; }
             else if (!std::strcmp(line, "sharp")) { s.sharp = clampInt(v, 0, 2, s.sharp); any = true; }
+            else if (!std::strcmp(line, "lod")) { s.lod = clampInt(v, 0, 2, s.lod); any = true; }
+            else if (!std::strcmp(line, "vegetation")) { s.vegetation = clampInt(v, 0, 2, s.vegetation); any = true; }
+            else if (!std::strcmp(line, "shadows")) { s.shadows = clampInt(v, 0, 2, s.shadows); any = true; }
         }
         line = next;
     }
@@ -667,13 +760,15 @@ bool loadSaved(Settings& s) noexcept {
 bool save(const Settings& s) noexcept {
     wchar_t path[MAX_PATH]{}, temp[MAX_PATH]{};
     if (!settingsPath(path, MAX_PATH) || swprintf_s(temp, L"%s.tmp", path) < 0) { logLine("menu_save_failed no_folder"); return false; }
-    char text[768];  // 200 was too small for the header: save() failed silently (saved=0)
+    char text[1024];  // 200 was too small for the header: save() failed silently (saved=0)
     const int n = std::snprintf(text, sizeof(text),
         "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
         "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M; af16 0 jeu 1 16x\r\n"
         "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3; sharp 0 jeu 1 -1 2 -2\r\n"
-        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp);
+        "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra)\r\n"
+        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
+        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -747,8 +842,9 @@ HRESULT install(const Settings& active) noexcept {
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d", active.mode, active.preset, active.reflex,
-        active.counter, active.af, active.stream, active.mip0, active.detail, active.sharp);
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d", active.mode,
+        active.preset, active.reflex, active.counter, active.af, active.stream, active.mip0, active.detail, active.sharp, active.lod, active.vegetation,
+        active.shadows);
     return S_OK;
 }
 
