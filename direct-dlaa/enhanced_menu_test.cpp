@@ -23,8 +23,10 @@ int main() {
     check(ourRow(0x7E0F, &row) && row == 14, "fov row");
     check(ourRow(0x7E10, &row) && row == 15, "a2c row");
     check(ourRow(0x7E11, &row) && row == 16, "dof row");
-    check(ourRow(0x7E12, &row) && row == 17, "last row");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E13, &row) && !ourRow(0x48, &row), "game rows");
+    check(ourRow(0x7E12, &row) && row == 17, "post target row");
+    check(ourRow(0x7E14, &row) && row == 19, "world row");
+    check(ourRow(0x7E15, &row) && row == 20, "last row");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E16, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -64,7 +66,15 @@ int main() {
     s = withValue(s, 16, 2); check(s.dof == 1, "dof range");
     s = withValue(s, 17, 1); check(s.postFinal == 1 && s.dof == 1, "post target");
     s = withValue(s, 17, 2); check(s.postFinal == 1, "post target range");
-    s = withValue(s, 18, 1); check(s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
+    s = withValue(s, 18, 2); check(s.density == 2 && s.postFinal == 1, "density");
+    s = withValue(s, 18, 3); check(s.density == 2, "density range");
+    s = withValue(s, 19, 1); check(s.world == 1 && s.density == 2, "world");
+    s = withValue(s, 19, 3); check(s.world == 1, "world range");
+    check(densityFactor(0) == 1.f && densityFactor(1) == 1.5f && densityFactor(2) == 2.f && worldFactor(0) == 1.f && worldFactor(2) == 2.f, "density / world factors");
+    s = withValue(s, 20, 2); check(s.blood == 2 && s.world == 1, "blood");
+    s = withValue(s, 20, 3); check(s.blood == 2, "blood range");
+    check(bloodSize(0) == 1.f && bloodSize(1) == 1.5f && bloodSize(2) == 2.f && bloodLife(0) == 1.f && bloodLife(2) == 3.f, "blood factors");
+    s = withValue(s, 21, 1); check(s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
     check(groupFactor(Group::Lod, 0, 0) == 1.f && groupFactor(Group::Lod, 1, 0) == 0.6f && groupFactor(Group::Lod, 2, 0) == 0.35f, "lod factor");
     check(groupFactor(Group::Vegetation, 2, 0) == 0.3f && groupFactor(Group::Vegetation, 3, 0) == 1.f, "vegetation factor");
     check(groupFactor(Group::Shadows, 2, 0) == 1.f && groupFactor(Group::Shadows, 1, 1) == 2.f && groupFactor(Group::Shadows, 2, 2) == 5.f &&
