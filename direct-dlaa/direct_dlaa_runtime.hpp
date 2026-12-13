@@ -109,6 +109,9 @@ void setTerrainMipBias(float levels) noexcept;
 void setPostEffects(float sharpen, float vibrance) noexcept;
 // Pass 262: true: on the final image (with the interface, at Present) instead of the DLSS/DLAA output.
 void setPostTargetFinal(bool final) noexcept;
+// Pass 269: our Direct3D 12 presentation ("affichage DX12", read at the first
+// Present: decided once per launch) and HDR on it (live). paperNits 0 = Windows SDR white.
+void setDisplay(bool dx12, bool hdr, float paperNits) noexcept;
 // Pass 262: depth of field blur off (_BlurScale of the DOF shaders' cbuffer set to 0).
 void setDepthOfFieldOff(bool off) noexcept;
 // Pass 262: last camera angle the game sent to the GPU (degrees, 0 = unknown) and display width / height (0 = unknown).

@@ -910,3 +910,35 @@ See [FC6 Dunia note](https://github.com/rehan-remade/universal-modder/blob/a34ea
 ## CryHook5 — script-system reference, not a native menu implementation
 
 Pass 110 — CryHook5 native scripting reference and CI reconciliation: Owner reference Force67/CryHook5 archived repository, revision 31b83c90faf02f1d3e9bb549abd3614b9a451466, reviewed README, LICENSE, D3DHook, ScriptSystem, Menu, Init, Game, ContentDumps, CustomText and InputHook. License: code/cryhook5 GPLv3; shared hooking code separately permissive (MIT-style), bundled vendor licenses not fully audited. No imports. ScriptSystem uses signature-resolved engine Lua state, ExecuteString/ExecuteFile and closure/field registration; ContentDumps entire implementation disabled by #if 0, CustomText initializer returns immediately. These are source-level leads only, not operational exports or evidence of FC4 ABI. D3DHook shows FC5 factory/Present call-site differences between builds, but uses raw global swapchain pointer, unchecked COM initialization, direct vtable patching without demonstrated protection restoration, and legacy Present drops flags; no validated resize/teardown or NGX temporal route. Init runs substantial work in DllMain; Menu executes Lua from ImGui drawing path without established game script-thread ownership; arbitrary local script loading and F8 overlay are not accepted Enhanced design. No copying offsets, signatures, hooks, loading third-party DLLs, authentication checks, or changing game assets. Future FC4 work after DLAA: require exact build identity and unique validated script entry/registration context, script-thread and VM epoch ownership, typed limited callbacks, explicit lifetime and rollback; distinguish Lua/C++ bridge from Scaleform/AVM1 host receiver. Existing FC4 FOV adapter and original menu evidence remain unchanged; no repeated receiver/FEU scans. No new evidence for current FP16 raster refusal or first NGX evaluation. Prototype CI827 5/5 verified on 2c3f25baa129f3334e582f4c62afab47ee582a42, private build and five targeted checks/receipt still required before short reversible offline main campaign AA Off trial. CI829 run 48485460769: 5/5 successful, verified; CI830 run 48485732538: 3/5 successful, not fully verified. No runtime change or game validation.
+
+## Pass 269 — "affichage DX12" and HDR (2026-12-13)
+
+Owner's request: HDR for the Odyssey G70B (HDR400), DX12 display as an option
+(off by default), later frame generation on it. Idea of the DX12 presentation
+from the FarCry4-DLSS mod (MIT, see external-source-registry.md); our code.
+
+- Rows 0x7E1B "affichage DX12" (ini `dx12`, next launch, restart offered),
+  0x7E1C "HDR" (ini `hdr`, live), 0x7E1D "luminosité HDR" (ini `hdr_white`:
+  0 = Windows "SDR content brightness", 1..5 = 100/150/200/250/300 nits).
+- native-runtime/dx12_present.cpp: at the game's Present, the back buffer is
+  copied (SDR) or converted (HDR pass) into a D3D11 texture shared with a D3D12
+  device on the same adapter; D3D11 waits on the GPU for the previous copy,
+  D3D12 waits for this frame, copies into its FLIP_DISCARD chain (3 buffers,
+  tearing when the game's sync interval is 0) and presents. At most two frames
+  queued. Not used in exclusive fullscreen, with a flip or MSAA game chain
+  (log `dx12_not_used why=`).
+- HDR: our chain becomes FP16 scRGB only when Windows HDR is on for the
+  display (ColorSpace G2084). Paper white = row or Windows SDR white level
+  (DisplayConfig), peak = DXGI MaxLuminance (400 assumed when unknown). The
+  picture is the game's picture made linear at paper white. In DLAA/DLSS modes
+  the compose pass 130fccec is copied (t0 scene, t2 bloom before the draw, RT0
+  after): where the back buffer equals RT0 (no interface), scene pixels above
+  1.0 get H(y)/T(y), T = the game's curve, H = T up to the knee then an
+  exponential shoulder with T's slope towards peak/paper. Interface and mode
+  "Désactivé" stay at paper white. Final-image sharpening is skipped while HDR
+  runs (it would hide the scene from the interface test).
+- Logs: `dx12 frames= size= format= tearing= display_hdr= hdr= paper= peak=
+  max_lum= hdr_frames= expanded= sources= present_ms=` every 1200 frames,
+  `hdr_capture slot=`, `dx12_present_failed`, `menu_apply_display`.
+- Test: warp_dx12_present_test (curve, SDR and forced-HDR frames, resize;
+  skipped where WARP cannot share between D3D11 and D3D12).

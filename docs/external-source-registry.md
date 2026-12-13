@@ -94,3 +94,13 @@ More Scope Zoom (LowPolyOWG) and Better Reflections (kronos): which engine
 values to change. Fields were found in FC64.dll by us; values are ours; no
 file of the pack is used.
 
+
+## FarCry4-DLSS 0.2.1 (Nexus Mods 192, MIT) — Pass 269 (2026-12-13)
+
+github.com/s1910238061/FarCry4-DLSS, MIT licence. Idea taken for the row
+"affichage DX12": the D3D11 picture goes through a texture and two fences
+shared with a D3D12 device, which presents it in its own flip-model chain on
+the game's window (only borderless/windowed, game chain not flip, started once
+per launch). Our own implementation (native-runtime/dx12_present.cpp); no file
+of the mod is used. Its frame generation and native render scale
+(SubResolution) are studied for the next passes.

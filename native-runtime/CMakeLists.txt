@@ -69,7 +69,7 @@ if(WIN32 AND MSVC)
   target_link_libraries(FC4Enhanced PRIVATE minhook d3d11 bcrypt d3dcompiler dxgi)
   # Direct DLAA route (independent of FC4Enhanced): runtime, WARP test with a
   # mock backend, and an SDK-free proxy build that can never arm.
-  add_library(FC4DirectRuntime STATIC ../direct-dlaa/direct_dlaa_runtime.cpp ../direct-dlaa/enhanced_menu.cpp fps_overlay.cpp final_post.cpp)
+  add_library(FC4DirectRuntime STATIC ../direct-dlaa/direct_dlaa_runtime.cpp ../direct-dlaa/enhanced_menu.cpp fps_overlay.cpp final_post.cpp dx12_present.cpp)
   target_include_directories(FC4DirectRuntime PUBLIC ../direct-dlaa)
   # PUBLIC: consumers outside this directory (private-ngx) need C++17 too.
   target_compile_features(FC4DirectRuntime PUBLIC cxx_std_17)
@@ -100,6 +100,9 @@ if(WIN32 AND MSVC)
   add_executable(warp_final_post_test warp_final_post_test.cpp final_post.cpp)
   target_link_libraries(warp_final_post_test PRIVATE d3d11 dxgi d3dcompiler user32)
   add_test(NAME native_warp_final_post COMMAND warp_final_post_test)
+  add_executable(warp_dx12_present_test warp_dx12_present_test.cpp dx12_present.cpp)
+  target_link_libraries(warp_dx12_present_test PRIVATE d3d11 dxgi d3dcompiler user32)
+  add_test(NAME native_warp_dx12_present COMMAND warp_dx12_present_test)
   add_executable(warp_fps_runtime_test warp_fps_runtime_test.cpp)
   target_link_libraries(warp_fps_runtime_test PRIVATE FC4Enhanced d3d11 dxgi user32 d3dcompiler)
   add_test(NAME native_warp_fps_runtime COMMAND warp_fps_runtime_test)

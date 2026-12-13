@@ -29,8 +29,10 @@ int main() {
     check(ourRow(0x7E15, &row) && row == 20, "blood row");
     check(ourRow(0x7E16, &row) && row == 21, "hd textures row");
     check(ourRow(0x7E17, &row) && row == 22, "weapon fov row");
-    check(ourRow(0x7E1A, &row) && row == 25, "last row");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E1B, &row) && !ourRow(0x48, &row), "game rows");
+    check(ourRow(0x7E1A, &row) && row == 25, "water row");
+    check(ourRow(0x7E1B, &row) && row == 26, "dx12 row");
+    check(ourRow(0x7E1D, &row) && row == 28, "last row");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E1E, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -95,7 +97,12 @@ int main() {
         check(std::fabs(std::tan(z * 0.5f * 3.14159265f / 180.f) - 0.5f * std::tan(30.f * 3.14159265f / 180.f)) < 1e-4f && z < 60.f, "zoomed fov");
     }
     check(waterScale(0) == 1 && waterScale(1) == 2, "water scale");
-    s = withValue(s, 26, 0); check(s.water == 1 && s.adsZoom == 3 && s.adsSens == 1 && s.weaponFov == 5 && s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
+    s = withValue(s, 26, 1); check(s.dx12 == 1 && s.water == 1, "dx12");
+    s = withValue(s, 27, 1); check(s.hdr == 1, "hdr");
+    s = withValue(s, 28, 5); check(s.hdrWhite == 5, "hdr white");
+    s = withValue(s, 28, 6); check(s.hdrWhite == 5, "hdr white range");
+    check(hdrPaperNits(0) == 0.f && hdrPaperNits(1) == 100.f && hdrPaperNits(3) == 200.f && hdrPaperNits(5) == 300.f && hdrPaperNits(6) == 0.f, "hdr paper nits");
+    s = withValue(s, 29, 0); check(s.hdrWhite == 5 && s.hdr == 1 && s.dx12 == 1 && s.water == 1 && s.adsZoom == 3 && s.adsSens == 1 && s.weaponFov == 5 && s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
     check(groupFactor(Group::Lod, 0, 0) == 1.f && groupFactor(Group::Lod, 1, 0) == 0.6f && groupFactor(Group::Lod, 2, 0) == 0.35f, "lod factor");
     check(groupFactor(Group::Vegetation, 2, 0) == 0.3f && groupFactor(Group::Vegetation, 3, 0) == 1.f, "vegetation factor");
     check(groupFactor(Group::Shadows, 2, 0) == 1.f && groupFactor(Group::Shadows, 1, 1) == 2.f && groupFactor(Group::Shadows, 2, 2) == 5.f &&

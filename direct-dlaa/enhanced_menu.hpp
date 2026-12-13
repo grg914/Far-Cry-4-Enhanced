@@ -40,6 +40,9 @@ struct Settings {
     int adsZoom{0};  // Pass 268: zoom while aiming (sights and scopes): 0 game, 1..3 = x1.25/x1.5/x2 (live)
     int water{0};    // Pass 268: water reflection resolution: 0 game, 1 x2 (when the game recreates its reflection target)
     int hdTextures{0}; // Pass 267: HD textures and tree models from the owner's Improved Graphics zip: 0 game, 1 on (next launch, fc4e_mods.ps1)
+    int dx12{0};     // Pass 269: our Direct3D 12 presentation (needed by HDR): 0 off, 1 on (next launch)
+    int hdr{0};      // Pass 269: HDR output on the Direct3D 12 presentation (Windows HDR on): 0 off, 1 on (live)
+    int hdrWhite{0}; // Pass 269: HDR paper white: 0 Windows "SDR content brightness", 1..5 = 100/150/200/250/300 nits (live)
 };
 
 // %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini. False: no file or no valid key.
@@ -58,7 +61,7 @@ HRESULT install(const Settings& active) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 26;
+constexpr int kRows = 29;
 // Row 0..15 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
@@ -92,6 +95,8 @@ float adsSensFactor(int adsSens) noexcept;
 float adsZoomFactor(int adsZoom) noexcept;
 float zoomedFov(float gameDegrees, float zoom) noexcept;
 int waterScale(int water) noexcept;
+// Pass 269: paper white of the HDR row in nits (0: Windows SDR white).
+float hdrPaperNits(int hdrWhite) noexcept;
 } // namespace detail
 
 } // namespace fc4menu
