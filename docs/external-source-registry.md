@@ -75,3 +75,13 @@ us. Inspiration credited to: Improved Graphics 1.1, Blood Size Splatter 1.0
 (op1344), FC4E Weapons and Attachments 014, Competent Weapons, FC4 FOV Mod,
 FC4Hook 1.24, FC4 Golden Path 1.48, RTGI Realistic Visual 3.0, SweetFX Ultra
 Realism, Fixed 16x AF (Ev3rgr33n).
+
+## Improved Graphics 1.1 — owner's own copy (Pass 267, 2026-12-13)
+
+At the owner's request, for personal use: the row "textures et arbres HD"
+merges the textures and tree / vegetation models of Improved Graphics 1.1
+(Nexus Mods, mod 115) from the owner's own downloaded zip on their PC.
+Nothing of the mod is stored in this repository or in any build output:
+`private-ngx/mod-sources.json` holds only file sizes and SHA-256 pins. The
+mod's configuration files (XML) are never installed. Credit: the authors of
+Improved Graphics.

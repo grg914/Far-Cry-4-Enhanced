@@ -51,10 +51,10 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
     int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
-        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world, &s.blood};
+        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world, &s.blood, &s.hdTextures};
     *fields[row] = value;
     return s;
 }
@@ -197,6 +197,7 @@ Settings gShown{};            // values shown in the rows and saved
 int gLaunchMode = 0;          // DLSS mode this launch runs with
 int gLaunchAf = 0;            // anisotropic filtering this launch runs with
 int gLaunchMip0 = 0;          // AlwaysMip0Loading this launch started with
+int gLaunchHd = 0;            // HD textures (patch_hd) this launch started with
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
 
@@ -237,6 +238,7 @@ const wchar_t* const kPostLevels[] = {L"D\u00e9sactiv\u00e9e", L"L\u00e9g\u00e8r
 const wchar_t* const kDensity[] = {L"Jeu d'origine", L"Dense (x1,5)", L"Tr\u00e8s dense (x2)"};
 const wchar_t* const kWorld[] = {L"Jeu d'origine", L"\u00c9tendue (x1,5)", L"Tr\u00e8s \u00e9tendue (x2)"};
 const wchar_t* const kBlood[] = {L"Jeu d'origine", L"Plus grandes (x1,5)", L"Tr\u00e8s grandes (x2)"};
+const wchar_t* const kHd[] = {L"Jeu d'origine", L"Activ\u00e9"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
 const wchar_t* const kPostTarget[] = {L"Image du jeu (apr\u00e8s DLSS)", L"Image finale (avec l'interface)"};
 
@@ -283,6 +285,9 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Personnages, rep\u00e8res lointains et terrain charg\u00e9s plus loin autour du joueur. Plus de m\u00e9moire et de travail pour le moteur. Appliqu\u00e9 tout de suite.", kWorld, 3, gShown.world);
     addSelector(kFirstIndex + 20, L"Enhanced : taches de sang",
         L"Far Cry Enhanced. Taches de sang plus grandes sur le d\u00e9cor quand un ennemi est touch\u00e9, et qui restent plus longtemps (x2 ou x3). Pour les prochaines taches.", kBlood, 3, gShown.blood);
+    // Pass 267: files of the owner's own Improved Graphics download (Nexus Mods 115), never in this repository.
+    addSelector(kFirstIndex + 21, L"Enhanced : textures et arbres HD",
+        L"Far Cry Enhanced. Textures HD et mod\u00e8les d'arbres du mod Improved Graphics (Nexus Mods 115), pris dans votre propre zip du mod. Sans ses fichiers de r\u00e9glages. Pris en compte au prochain lancement du jeu.", kHd, 2, gShown.hdTextures);
 }
 
 // A wrong address must end the menu, never the game.
@@ -342,9 +347,18 @@ DWORD WINAPI restartThread(void*) {
     wchar_t log[MAX_PATH]{};
     const DWORD logLen = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", log, MAX_PATH);
     if (!logLen || logLen >= MAX_PATH || std::wcschr(log, L'\'')) wcscpy_s(log, L"NUL");
+    // Pass 267: the HD textures row is merged into data_win32\patch_hd by
+    // <work>\mods\fc4e_mods.ps1 (copied there by run_direct_dlaa.ps1) once
+    // the game has ended, before it starts again.
+    wchar_t mods[MAX_PATH]{};
+    const char* from = "none";
+    if (!workFolder(mods, MAX_PATH, &from) || std::wcslen(mods) + 24 >= MAX_PATH || std::wcschr(mods, L'\'')) mods[0] = 0;
+    else wcscat_s(mods, L"\\mods\\fc4e_mods.ps1");
     swprintf_s(waiter, L"$l = '%s'; Add-Content -Path $l -Value 'menu_restart_helper waiting'; Wait-Process -Id %lu -ErrorAction SilentlyContinue; "
-        L"Start-Sleep -Seconds 3; try { Start-Process -FilePath '%s' -WorkingDirectory '%s'; Add-Content -Path $l -Value 'menu_restart_helper launched' } "
-        L"catch { Add-Content -Path $l -Value ('menu_restart_helper failed ' + $_.Exception.Message) }", log, GetCurrentProcessId(), exe, dir);
+        L"Start-Sleep -Seconds 3; $s = '%s'; if ($s -and (Test-Path -LiteralPath $s)) { & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass "
+        L"-File $s -Apply -GameBin '%s' -Log $l; Add-Content -Path $l -Value ('menu_restart_helper mods exit=' + $LASTEXITCODE) } "
+        L"try { Start-Process -FilePath '%s' -WorkingDirectory '%s'; Add-Content -Path $l -Value 'menu_restart_helper launched' } "
+        L"catch { Add-Content -Path $l -Value ('menu_restart_helper failed ' + $_.Exception.Message) }", log, GetCurrentProcessId(), mods, dir, exe, dir);
     base64Utf16(waiter, waiter64, 6000);
     swprintf_s(starter, L"$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='powershell.exe -NoProfile "
         L"-NonInteractive -WindowStyle Hidden -EncodedCommand %s'}; exit [int]$r.ReturnValue", waiter64);
@@ -392,11 +406,13 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
+    else if (row == 21) logLine("menu_apply_hd_textures hd=%d launch=%d", next.hdTextures, gLaunchHd);
     else if (row == 20) logLine("menu_apply_blood blood=%d", next.blood);
     else if (row >= 18) logLine("menu_apply_world density=%d world=%d", next.density, next.world);
     else if (row >= 12) logLine("menu_apply_post sharpen=%d vibrance=%d", next.sharpen, next.vibrance);
     else if (row >= 9) logLine("menu_apply_distances lod=%d vegetation=%d shadows=%d", next.lod, next.vegetation, next.shadows);
-    if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0))) offerRestart();
+    if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
+                  (row == 21 && next.hdTextures != gLaunchHd))) offerRestart();
 }
 
 // Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
@@ -1009,6 +1025,7 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "density")) { s.density = clampInt(v, 0, 2, s.density); any = true; }
             else if (!std::strcmp(line, "world")) { s.world = clampInt(v, 0, 2, s.world); any = true; }
             else if (!std::strcmp(line, "blood")) { s.blood = clampInt(v, 0, 2, s.blood); any = true; }
+            else if (!std::strcmp(line, "hd_textures")) { s.hdTextures = clampInt(v, 0, 1, s.hdTextures); any = true; }
         }
         line = next;
     }
@@ -1024,9 +1041,10 @@ bool save(const Settings& s) noexcept {
         "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M; af16 0 jeu 1 16x\r\n"
         "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3; sharp 0 jeu 1 -1 2 -2\r\n"
         "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte; fov 0 jeu 1 90 2 100 3 110 4 120 degres; a2c 0 jeu 1 niveau 2; dof 0 jeu 1 sans flou; post_final 0 image du jeu 1 image finale; density / world 0 jeu 1 x1.5 2 x2; blood 0 jeu 1 x1.5 2 x2\r\n"
+        "; hd_textures 0 jeu 1 textures et arbres HD de votre zip Improved Graphics (fc4e_mods.ps1 avant le lancement)\r\n"
         "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
-        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood);
+        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -1043,6 +1061,28 @@ void applyPresetEnvironment(int preset) noexcept {
     SetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", preset >= 1 && preset <= 3 ? names[preset] : nullptr);
 }
 
+// Pass 267: the HD textures choice and what fc4e_mods.ps1 last put in
+// data_win32 (<work>\mods\applied.txt, first line).
+void logMods(const Settings& s) noexcept {
+    char applied[200] = "none";
+    wchar_t path[MAX_PATH]{};
+    const char* from = "none";
+    if (workFolder(path, MAX_PATH, &from) && std::wcslen(path) + 24 < MAX_PATH) {
+        wcscat_s(path, L"\\mods\\applied.txt");
+        HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (f != INVALID_HANDLE_VALUE) {
+            DWORD got = 0;
+            if (ReadFile(f, applied, sizeof(applied) - 1, &got, nullptr)) {
+                applied[got] = 0;
+                if (char* end = std::strpbrk(applied, "\r\n")) *end = 0;
+                if (!applied[0]) strcpy_s(applied, "empty");
+            }
+            CloseHandle(f);
+        }
+    }
+    logLine("mods_menu hd_textures=%d applied=%s", s.hdTextures, applied);
+}
+
 HRESULT install(const Settings& active) noexcept {
     static std::atomic<bool> once{false};
     if (once.exchange(true)) return S_FALSE;
@@ -1050,6 +1090,7 @@ HRESULT install(const Settings& active) noexcept {
     gLaunchMode = active.mode;
     gLaunchAf = active.af;
     gLaunchMip0 = active.mip0;
+    gLaunchHd = active.hdTextures;
     fc4direct::setTerrainMipBias(sharpBias(active.sharp));
     fc4direct::setPostEffects(sharpenAmount(active.sharpen), vibranceAmount(active.vibrance));
     fc4direct::setPostTargetFinal(active.postFinal != 0);
@@ -1103,9 +1144,10 @@ HRESULT install(const Settings& active) noexcept {
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d", active.mode,
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d hd_textures=%d", active.mode,
         active.preset, active.reflex, active.counter, active.af, active.stream, active.mip0, active.detail, active.sharp, active.lod, active.vegetation,
-        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world, active.blood);
+        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world, active.blood, active.hdTextures);
+    logMods(active);
     return S_OK;
 }
 
