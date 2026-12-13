@@ -176,3 +176,7 @@ GPT T11 — actual controlled NR -> SR and SR -> NR synthetic chains in native D
 ### Grouped T11 execution (not a game launch)
 
 From a clean gpt-test checkout, run `private-ngx/run_neural_execution.ps1 -ConfirmPrivateLicense` in Windows x64 PowerShell with process execution policy allowed. The script locates CMake and the pinned general SDK. Reuse the exact two runtime folders from the successful discovery tests, and the same authorized project GUID. Optional `-NrRuntimeDir`, `-LatewarpRuntimeDir`, `-NgxSdkRoot` avoid the folder prompts. Return only the reviewed `FC4-NeuralExecution-*.zip` from Desktop, even if compilation or execution failed. No private headers for NR/Latewarp required for these candidates; no game installation and no feature availability claim.
+
+### T15 automatic runtime staging
+
+The launcher now searches for the exact reviewed SR DLL in the mod or local SDK/work directory, and NR/Latewarp in the owner's Desktop/GAME/app/dlss/streamline-runtime new. Existing source folders may contain additional files. It copies only the three pinned DLLs into two fresh isolated pairs, preserving originals; only the GUID is requested. Override paths with `-ModDir` and `-NeuralRuntimeDir` if necessary. Return the ZIP even on staging failure. No new game activation.

@@ -2,6 +2,8 @@
 [CmdletBinding()]
 param(
     [string]$NgxSdkRoot,
+    [string]$ModDir,
+    [string]$NeuralRuntimeDir,
     [string]$NrRuntimeDir,
     [string]$LatewarpRuntimeDir,
     [switch]$ConfirmPrivateLicense
@@ -13,21 +15,13 @@ if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Wi
 if (Get-Process -Name FarCry4 -ErrorAction SilentlyContinue) { throw 'Close Far Cry 4 normally first.' }
 Get-Command git -ErrorAction Stop | Out-Null
 . (Join-Path $PSScriptRoot 'fc4_paths.ps1')
+. (Join-Path $PSScriptRoot 'neural_runtime_pairs.ps1')
 function OrdinaryDirectory([string]$Path) {
     $item = Get-Item -LiteralPath $Path
     if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.FullName.Length -le 3) {
         throw 'Expected ordinary, non-root local directory.'
     }
     return $item.FullName.TrimEnd('\')
-}
-function RuntimePair([string]$Path,[string]$Other) {
-    $dir = OrdinaryDirectory $Path
-    if (@(Get-ChildItem -LiteralPath $dir -Force).Count -ne 2) { throw "Use the existing exact two-file directory for $Other." }
-    foreach ($name in @('nvngx_dlss.dll',$Other)) {
-        $file = Get-Item -LiteralPath (Join-Path $dir $name)
-        if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unexpected runtime file: $name" }
-    }
-    return $dir
 }
 function GitText([string[]]$Arguments) {
     $out = & git -C $repo @Arguments
@@ -40,10 +34,14 @@ if (GitText @('status','--porcelain','--untracked-files=no')) { throw 'Use a cle
 $sdk = Resolve-FC4NgxSdkRoot $NgxSdkRoot
 if (-not $sdk) { throw 'Existing authorized pinned NGX SDK not found; supply -NgxSdkRoot.' }
 $sdk = OrdinaryDirectory $sdk
-if (-not $NrRuntimeDir) { $NrRuntimeDir = (Read-Host 'Existing NR directory (nvngx_dlss.dll + nvngx_dlssnr.dll)').Trim('"') }
-if (-not $LatewarpRuntimeDir) { $LatewarpRuntimeDir = (Read-Host 'Existing Latewarp directory (nvngx_dlss.dll + nvngx_latewarp.dll)').Trim('"') }
-$nr = RuntimePair $NrRuntimeDir 'nvngx_dlssnr.dll'
-$warp = RuntimePair $LatewarpRuntimeDir 'nvngx_latewarp.dll'
+# Owner's separate local Streamline runtime directory. Existing per-feature
+# directory overrides remain supported, including folders with extra files.
+if (-not $NeuralRuntimeDir) {
+    $desktop=[Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
+    if ($desktop) { $NeuralRuntimeDir=Join-Path $desktop 'GAME\app\dlss\streamline-runtime new' }
+}
+if (-not $NrRuntimeDir) { $NrRuntimeDir=$NeuralRuntimeDir }
+if (-not $LatewarpRuntimeDir) { $LatewarpRuntimeDir=$NeuralRuntimeDir }
 $guid = [Guid]::Empty
 if (-not [Guid]::TryParse((Read-Host 'Own authorized NGX project GUID, as in previous tests'),[ref]$guid) -or $guid -eq [Guid]::Empty) {
     throw 'Invalid own project GUID.'
@@ -78,7 +76,10 @@ $report = Join-Path $root 'report'
 $null = New-Item -ItemType Directory -Path $report -Force
 $null = New-Item -ItemType Directory -Path $build
 $results = [Collections.Generic.List[object]]::new()
-$privateStrings = @($guid.ToString(),$nr,$warp,$sdk,$repo,$root,$env:USERPROFILE)
+$nr=Join-Path $root 'runtime-nr'
+$warp=Join-Path $root 'runtime-latewarp'
+$privateStrings = @($guid.ToString(),$nr,$warp,$sdk,$repo,$root,$ModDir,$NeuralRuntimeDir,$NrRuntimeDir,$LatewarpRuntimeDir,$env:USERPROFILE)
+$runtimeStaged=$false
 function Redact([string]$Text) {
     foreach ($s in $privateStrings) {
         if ($s) {
@@ -139,6 +140,29 @@ function ExecuteProbe([string]$Name,[string]$Exe,[string[]]$Arguments,[string]$E
 $built = $false
 $failure = $null
 try {
+    # Match the exact previously reviewed runtime inventory. Do not substitute
+    # a different version simply because the DLL name is correct.
+    $srHash='d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e'
+    $nrHash='2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f'
+    $warpHash='4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2'
+    $srSource=$null
+    if ($ModDir) {
+        $srSource=Find-FC4PinnedRuntime @($ModDir) 'nvngx_dlss.dll' 58956912 $srHash 6
+    } else {
+        $srSource=Find-FC4PinnedRuntime @($repo,'C:\Game\Far Cry 4\bin') 'nvngx_dlss.dll' 58956912 $srHash 6
+        if (-not $srSource) {
+            $srSource=Find-FC4PinnedRuntime @((Join-Path $sdk 'lib\Windows_x86_64\rel'),(Join-Path (Get-FC4WorkRoot) 'ngx-dll-extra'),(Join-Path (Get-FC4WorkRoot) 'builds'),(Get-FC4LegacyBuildRoot)) 'nvngx_dlss.dll' 58956912 $srHash 6
+        }
+    }
+    if (-not $srSource) { throw 'Exact reviewed nvngx_dlss.dll not found in mod/SDK. Specify -ModDir containing the original reviewed SR DLL.' }
+    $nrSource=Find-FC4PinnedRuntime @($NrRuntimeDir) 'nvngx_dlssnr.dll' 266424944 $nrHash
+    $warpSource=Find-FC4PinnedRuntime @($LatewarpRuntimeDir) 'nvngx_latewarp.dll' 931952 $warpHash
+    if (-not $nrSource -or -not $warpSource) { throw 'Exact reviewed NR or Latewarp DLL not found in the Streamline folder. Specify -NeuralRuntimeDir for the correct folder.' }
+    $privateStrings+=@($srSource,$nrSource,$warpSource)
+    New-FC4RuntimePair $nr $srSource $nrSource 'nvngx_dlssnr.dll' 58956912 $srHash 266424944 $nrHash
+    New-FC4RuntimePair $warp $srSource $warpSource 'nvngx_latewarp.dll' 58956912 $srHash 931952 $warpHash
+    $runtimeStaged=$true
+    Write-Host 'Three pinned source DLLs verified; two isolated runtime pairs prepared.'
     BuildChecked 'configure' @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
         '-DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON',"-DFC4_NGX_SDK_ROOT=$sdk",
         '-DFC4_NGX_NR_DISCOVERY=ON','-DFC4_NGX_NR_NATIVE11_ONLY=ON','-DFC4_NGX_NR_PUBLIC_EXECUTION=ON',
@@ -171,7 +195,7 @@ try {
     $failure = Redact $_.Exception.Message
     Write-Warning $failure
 } finally {
-    $summary = [ordered]@{ schema=1; source_commit=$commit; compiled=$built; game_verified=$false;
+    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; compiled=$built; game_verified=$false;
         scope='isolated synthetic native D3D11 execution only'; failure=$failure; tests=@($results.ToArray()) }
     $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $report 'neural-execution-report.json') -Encoding UTF8
     # Only text and report files; raw driver data, DLLs, executables, game

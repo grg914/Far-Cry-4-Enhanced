@@ -145,6 +145,8 @@ jobs:
         run: |
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File audit/test_fc4e_mods.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File audit/test_neural_runtime_pairs.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $tokens=$null
           $errors=$null
           foreach ($script in @('private-ngx/run_direct_dlaa.ps1','private-ngx/run_neural_execution.ps1')) {
@@ -157,6 +159,8 @@ jobs:
         shell: pwsh
         run: |
           pwsh -NoProfile -File audit/test_fc4e_mods.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File audit/test_neural_runtime_pairs.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $tokens=$null
           $errors=$null
