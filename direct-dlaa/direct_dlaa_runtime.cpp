@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <cwchar>
 #include <mutex>
 #include <new>
@@ -2372,7 +2373,11 @@ HRESULT ensureSized() noexcept {
     // NGX only ever sees resources owned here: it caches views of the
     // resources it is given, and engine textures are released and reallocated
     // at world transitions (stale view -> GPU fault -> device removed).
-    if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->colorCopy, gCfg.subres ? &gR->colorUav : nullptr);
+    // Pass 271: never `cond ? &comPtr : nullptr`: WRL's ComPtr::operator& makes a
+    // ComPtrRef, nullptr becomes ComPtrRef(nullptr), and its conversion to
+    // ComPtr* writes through that null pointer (the WARP test's segfault).
+    ComPtr<ID3D11UnorderedAccessView>* const colorUav = gCfg.subres ? std::addressof(gR->colorUav) : nullptr;
+    if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->colorCopy, colorUav);
     if (FAILED(hr)) { releaseSized(); return hr; }
     gR->sizedW = gR->width; gR->sizedH = gR->height;
     return S_OK;
