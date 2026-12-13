@@ -912,7 +912,8 @@
         "owner_authenticode": "both Valid NVIDIA",
         "d3d11_exports_observed": 10,
         "streamline_matched_files": 0,
-        "loaded_modules_status": "not_requested"
+        "loaded_modules_status": "not_requested",
+        "script_fix": "Schema 2 parser correction: reconstructed from schema 1, literal line edits; Windows parser validation pending"
       },
       "e23_commit": "2aeb6387f6f718a85916374086517f2dc5c1b4c0",
       "e23_ci_run": 49092753177

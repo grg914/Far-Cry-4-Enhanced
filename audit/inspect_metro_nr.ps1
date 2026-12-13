@@ -74,7 +74,7 @@ if ($dumpbin) {
     $dumpStatus = 'attempted'
     foreach ($row in $rows) {
         $path = Join-Path $root.FullName $row.file
-        if ($row.file -match '(?i)(metro[^\\]*\.exe|nvngx[^\\]*\.dll|sl\.[^\\]*\.dll)
+        if ($row.file -match '(?i)(metro[^\\]*\.exe|nvngx[^\\]*\.dll|sl\.[^\\]*\.dll)$') {
             $lines = @(& $dumpbin.Source /nologo /imports $path 2>$null)
             $imports += [ordered]@{ file = $row.file; exit_code = $LASTEXITCODE;
                 modules = @($lines | Where-Object { $_ -match '(?i)^\s+[A-Za-z0-9_.-]+\.dll\s*$' } | ForEach-Object { $_.Trim() } | Sort-Object -Unique);
@@ -89,27 +89,6 @@ if ($dumpbin) {
 }
 $report = [ordered]@{
     schema = 2; purpose = 'Metro Redux NR reference, read-only'
-    files = $rows; directory_errors = $errors
-    loaded_modules_status = $moduleStatus; loaded_modules = $modules
-    static_pe_status = $dumpStatus; static_imports = $imports; static_exports = $exports
-    limitation = 'Files, imports and loaded modules do not establish which API evaluates NR or its ABI. Dynamically resolved symbols may be absent.'
-}
-$report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $Output -Encoding UTF8
-Write-Host "Inventory written: $Output"
-) {
-            $lines = @(& $dumpbin.Source /nologo /imports $path 2>$null)
-            $imports += [ordered]@{ file = $row.file; exit_code = $LASTEXITCODE;
-                matches = @($lines | Where-Object { $_ -match '(?i)(D3D11|D3D12|DXGI|NVSDK_NGX|nvngx|slInit|slEvaluateFeature|slSetTag|GetProcAddress|LoadLibrary)' } | ForEach-Object { $_.Trim() } | Select-Object -First 200) }
-        }
-        if ($row.file -match '(?i)nvngx[^\\]*\.dll$') {
-            $lines = @(& $dumpbin.Source /nologo /exports $path 2>$null)
-            $exports += [ordered]@{ file = $row.file; exit_code = $LASTEXITCODE;
-                matches = @($lines | Where-Object { $_ -match '(?i)(D3D11|D3D12|NVSDK_NGX|Neural|Uplift)' } | ForEach-Object { $_.Trim() } | Select-Object -First 200) }
-        }
-    }
-}
-$report = [ordered]@{
-    schema = 1; purpose = 'Metro Redux NR reference, read-only'
     files = $rows; directory_errors = $errors
     loaded_modules_status = $moduleStatus; loaded_modules = $modules
     static_pe_status = $dumpStatus; static_imports = $imports; static_exports = $exports
