@@ -1,5 +1,8 @@
 # Point de reprise inter-conversations — Far Cry 4 Enhanced
 
+2026-12-13 — Owner scope refinement: first functional qualification and performance/quality/latency optimization must be strictly without frame generation (FG OFF). Defer FG implementation, integration and comparative testing until the native rendered pipeline is qualified; no FG-based presenter or swap-chain replacement in this initial scope. All earlier FG comparison proposals are superseded for phase one. Preserve existing unrelated code and prior evidence; no removal requested. Compare real rendered FPS, 1% lows, frame pacing, visual quality and input-to-photon latency (or explicitly labeled proxy), with Reflex off/on/Boost independently where validated. Native D3D11 NR first, D3D12 reserved only on concrete native blocker. No new benchmark, code, SDK build or game trial; last public CI E40 49151869140 5/5 66/66, E43 private uncompiled/unrun. Docs-only [skip ci], no main change.
+
+
 ## E43 — Owner objective: visual quality, real FPS and minimum latency (2026-12-13)
 
 Owner explicitly wants maximum visual quality and real FPS with minimum latency. Treat these as joint objectives, with stability, correctness, exact rollback, licenses and existing qualification gates as hard constraints. Proposed engineering decision rule (not owner-specified weights or thresholds): compare Pareto-efficient configurations at equal output resolution, scene, route, camera path, settings, driver, runtime and hardware. Do not trade away visual quality silently or promote a route on FPS alone.
