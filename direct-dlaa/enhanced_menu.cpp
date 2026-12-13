@@ -50,15 +50,16 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
-    int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail};
+    int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp};
     *fields[row] = value;
     return s;
 }
 
 float streamBudget(int stream) noexcept { return stream == 1 ? 0.006f : stream == 2 ? 0.012f : 0.f; }
 int detailScale(int detail) noexcept { return detail == 1 ? 2 : detail == 2 ? 3 : 1; }
+float sharpBias(int sharp) noexcept { return sharp == 1 ? -1.f : sharp == 2 ? -2.f : 0.f; }
 
 } // namespace detail
 
@@ -196,6 +197,7 @@ const wchar_t* const kAf[] = {L"Jeu d'origine", L"16x"};
 const wchar_t* const kStream[] = {L"Jeu d'origine", L"Rapide", L"Tr\u00e8s rapide"};
 const wchar_t* const kMip0[] = {L"Jeu d'origine", L"Toujours"};
 const wchar_t* const kDetail[] = {L"Jeu d'origine (200 m)", L"400 m", L"600 m"};
+const wchar_t* const kSharp[] = {L"Jeu d'origine", L"Nette", L"Tr\u00e8s nette"};
 
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
@@ -214,6 +216,8 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Charge toujours les textures les plus d\u00e9taill\u00e9es (AlwaysMip0Loading), plus de m\u00e9moire vid\u00e9o. Pris en compte au prochain lancement du jeu.", kMip0, 2, gShown.mip0);
     addSelector(kFirstIndex + 7, L"Enhanced : d\u00e9tails du sol au loin",
         L"Far Cry Enhanced. Distance jusqu'\u00e0 laquelle le sol et les routes gardent leur texture d\u00e9taill\u00e9e (gravier, terre) au lieu de la version lointaine lisse. Appliqu\u00e9 tout de suite.", kDetail, 3, gShown.detail);
+    addSelector(kFirstIndex + 8, L"Enhanced : nettet\u00e9 du sol et des routes",
+        L"Far Cry Enhanced. Le moteur peint le sol et les routes plus finement au loin (texture virtuelle 2x ou 4x plus d\u00e9taill\u00e9e). Plus de travail pour le moteur. Appliqu\u00e9 tout de suite.", kSharp, 3, gShown.sharp);
 }
 
 // A wrong address must end the menu, never the game.
@@ -308,11 +312,13 @@ void applyOurs(int row, uint32_t value) noexcept {
     if (next.reflex != gShown.reflex) fc4direct::setReflexLevel(next.reflex);
     if (next.counter != gShown.counter) fc4direct::setCounterMode(next.counter);
     if (next.preset != gShown.preset) { applyPresetEnvironment(next.preset); fc4direct::requestFeatureRecreate(); }
+    if (next.sharp != gShown.sharp) fc4direct::setTerrainMipBias(sharpBias(next.sharp));
     gShown = next;
     const bool saved = save(next);
     logLine("menu_apply mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d saved=%d", next.mode, next.preset, next.reflex, next.counter,
         next.af, next.stream, next.mip0, saved ? 1 : 0);
     if (row == 7) logLine("menu_apply_detail detail=%d", next.detail);
+    if (row == 8) logLine("menu_apply_sharp sharp=%d bias=%.0f", next.sharp, double(sharpBias(next.sharp)));
     if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0))) offerRestart();
 }
 
@@ -651,6 +657,7 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "stream")) { s.stream = clampInt(v, 0, 2, s.stream); any = true; }
             else if (!std::strcmp(line, "mip0")) { s.mip0 = clampInt(v, 0, 1, s.mip0); any = true; }
             else if (!std::strcmp(line, "detail")) { s.detail = clampInt(v, 0, 2, s.detail); any = true; }
+            else if (!std::strcmp(line, "sharp")) { s.sharp = clampInt(v, 0, 2, s.sharp); any = true; }
         }
         line = next;
     }
@@ -660,13 +667,13 @@ bool loadSaved(Settings& s) noexcept {
 bool save(const Settings& s) noexcept {
     wchar_t path[MAX_PATH]{}, temp[MAX_PATH]{};
     if (!settingsPath(path, MAX_PATH) || swprintf_s(temp, L"%s.tmp", path) < 0) { logLine("menu_save_failed no_folder"); return false; }
-    char text[512];  // 200 was too small for the header: save() failed silently (saved=0)
+    char text[768];  // 200 was too small for the header: save() failed silently (saved=0)
     const int n = std::snprintf(text, sizeof(text),
         "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
         "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M; af16 0 jeu 1 16x\r\n"
-        "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3\r\n"
-        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail);
+        "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3; sharp 0 jeu 1 -1 2 -2\r\n"
+        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -690,6 +697,7 @@ HRESULT install(const Settings& active) noexcept {
     gLaunchMode = active.mode;
     gLaunchAf = active.af;
     gLaunchMip0 = active.mip0;
+    fc4direct::setTerrainMipBias(sharpBias(active.sharp));
     HMODULE fc64 = GetModuleHandleW(L"FC64.dll");
     if (!fc64) { logLine("menu_skipped no_fc64"); return S_FALSE; }
     gBase = reinterpret_cast<unsigned char*>(fc64);
@@ -739,8 +747,8 @@ HRESULT install(const Settings& active) noexcept {
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d", active.mode, active.preset, active.reflex,
-        active.counter, active.af, active.stream, active.mip0, active.detail);
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d", active.mode, active.preset, active.reflex,
+        active.counter, active.af, active.stream, active.mip0, active.detail, active.sharp);
     return S_OK;
 }
 

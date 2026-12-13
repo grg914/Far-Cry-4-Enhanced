@@ -128,6 +128,21 @@ draw after the motion pass reading a full-extent RGBA16 scene texture at t0
 Logs: `stream_config at= game_budget_ms= game_mip0=`, `stream_apply`,
 `stream_skipped`, `stream_config_gone`.
 
+d585f98 trial: 600 m detail distance, 12 ms budget and mip0 all applied, road
+unchanged (owner keeps the three rows). Pass 255 adds 0x7E09 "Enhanced :
+netteté du sol et des routes" (ini `sharp`, live: 0 game, 1 = -1 mip level,
+2 = -2). Terrain pixel shaders read `_VTextureMipBias`
+(CTerrainSectorVTextureParameterProvider, with PageTableTexture and
+PageIDOutputTexture), the level picked in the virtual texture where roads are
+painted as decals. FC4 shaders keep their RDEF reflection chunk
+(direct-dlaa/dxbc_rdef.hpp reads slot/offset/size at CreatePixelShader; checked
+on 711 shaders of the dump). The runtime remembers the buffers bound at that
+slot during terrain draws and adds the bias when the game fills them (Map
+WRITE_DISCARD/Unmap or full UpdateSubresource); a buffer seen with two offsets
+or a value outside +-8 is left alone. Logs: `vt_shader`, `vt_buffer`,
+`vt_buffer_mixed`, `vt_bias_patch game= new= next=`, `vt_bias` summary every
+~20 s.
+
 # Required final UI: native Options > Enhanced
 The user explicitly requires the original game settings screen (both main menu and pause menu), not an F8 overlay, external launcher, config-only controls or a mockup. Original FEU front-end assets and AVM1 callback structure have been recovered in prior sessions; see the evidence sections below. The actual native host receiver and registration ABI remain unverified. Do not repeat the original FEU handoffs or the complete on-disk anchor scan. Do not guess a GFx address, ActionScript class, menu identifier or callable engine setter. Public Dunia modding documentation identifies unpacked gfx assets and unpacking FAT archives, but not a verified FC4 Options injection path. FC4Hook F8 remains separate and is not acceptance of this requirement.
 ## Backend status
