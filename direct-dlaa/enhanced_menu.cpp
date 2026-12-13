@@ -51,12 +51,12 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1, 5, 5, 3, 1, 1, 1, 5, 1, 3, 3, 4, 1};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1, 5, 5, 3, 1, 1, 1, 5, 1, 3, 3, 4, 1, 1, 1};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
     int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
         &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world, &s.blood, &s.hdTextures,
         &s.weaponFov, &s.adsSens, &s.adsZoom, &s.water, &s.dx12, &s.hdr, &s.hdrWhite, &s.route,
-        &s.contrast, &s.saturation, &s.exposure, &s.vignette};
+        &s.contrast, &s.saturation, &s.exposure, &s.vignette, &s.lighting, &s.waterColor};
     *fields[row] = value;
     return s;
 }
@@ -153,7 +153,7 @@ void logLine(const char* fmt, ...) noexcept {
     wchar_t path[260]{};
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", path, 260);
     if (!n || n >= 260 || path[1] != L':') return;
-    char line[512]; // Pass 272: menu_installed outgrew 256
+    char line[768]; // Pass 272: menu_installed outgrew 256 (Pass 273: 512 too, near the limit)
     va_list args; va_start(args, fmt);
     const int len = std::vsnprintf(line, sizeof(line) - 2, fmt, args);
     va_end(args);
@@ -217,6 +217,8 @@ int gLaunchAf = 0;            // anisotropic filtering this launch runs with
 int gLaunchMip0 = 0;          // AlwaysMip0Loading this launch started with
 int gLaunchHd = 0;            // HD textures (patch_hd) this launch started with
 int gLaunchDx12 = 0;          // Pass 269: Direct3D 12 presentation this launch started with
+int gLaunchLighting = 0;      // Pass 273: Golden Path lighting / water packages (patch_hd) this launch started with
+int gLaunchWaterColor = 0;
 int gLaunchRoute = 0;         // Pass 271: DLSS method this launch runs with
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
@@ -345,6 +347,11 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Image plus sombre ou plus claire, en indices de lumination (IL). Tous les modes. Appliqu\u00e9 tout de suite.", kExposure, 5, gShown.exposure);
     addSelector(kFirstIndex + 33, L"Enhanced : vignettage",
         L"Far Cry Enhanced. Coins de l'image assombris par le jeu. Modes DLAA et DLSS. Appliqu\u00e9 tout de suite.", kDof, 2, gShown.vignette);
+    // Pass 273: packages of the owner's own FC4 Golden Path file (never in this repository), merged into patch_hd at launch.
+    addSelector(kFirstIndex + 34, L"Enhanced : \u00e9clairage E3 2014",
+        L"Far Cry Enhanced. \u00c9clairage, nuages, ciel, brouillard et rayons de soleil du salon E3 2014 (paquet de votre fichier Golden Path). Pris en compte au prochain lancement du jeu.", kHd, 2, gShown.lighting);
+    addSelector(kFirstIndex + 35, L"Enhanced : eau \u00e9meraude",
+        L"Far Cry Enhanced. Eau des rivi\u00e8res et des lacs plus verte et plus vive (paquet de votre fichier Golden Path). Pris en compte au prochain lancement du jeu.", kHd, 2, gShown.waterColor);
 }
 
 // A wrong address must end the menu, never the game.
@@ -467,6 +474,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
+    else if (row >= 34) logLine("menu_apply_golden lighting=%d water_color=%d launch=%d/%d", next.lighting, next.waterColor, gLaunchLighting, gLaunchWaterColor);
     else if (row >= 30) logLine("menu_apply_grade contrast=%d saturation=%d exposure=%d vignette=%d", next.contrast, next.saturation, next.exposure, next.vignette);
     else if (row == 29) logLine("menu_apply_route route=%d launch=%d", next.route, gLaunchRoute);
     else if (row >= 26) logLine("menu_apply_display dx12=%d launch=%d hdr=%d hdr_white=%d", next.dx12, gLaunchDx12, next.hdr, next.hdrWhite);
@@ -478,7 +486,8 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row >= 9) logLine("menu_apply_distances lod=%d vegetation=%d shadows=%d", next.lod, next.vegetation, next.shadows);
     if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
                   (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.dx12 != gLaunchDx12) ||
-                  (row == 29 && next.route != gLaunchRoute))) offerRestart();
+                  (row == 29 && next.route != gLaunchRoute) || (row == 34 && next.lighting != gLaunchLighting) ||
+                  (row == 35 && next.waterColor != gLaunchWaterColor))) offerRestart();
 }
 
 // Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
@@ -1248,6 +1257,8 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "saturation")) { s.saturation = clampInt(v, 0, 3, s.saturation); any = true; }
             else if (!std::strcmp(line, "exposure")) { s.exposure = clampInt(v, 0, 4, s.exposure); any = true; }
             else if (!std::strcmp(line, "vignette")) { s.vignette = clampInt(v, 0, 1, s.vignette); any = true; }
+            else if (!std::strcmp(line, "lighting")) { s.lighting = clampInt(v, 0, 1, s.lighting); any = true; }
+            else if (!std::strcmp(line, "water_color")) { s.waterColor = clampInt(v, 0, 1, s.waterColor); any = true; }
             else if (!std::strcmp(line, "dx12")) { s.dx12 = clampInt(v, 0, 1, s.dx12); any = true; }
             else if (!std::strcmp(line, "hdr")) { s.hdr = clampInt(v, 0, 1, s.hdr); any = true; }
             else if (!std::strcmp(line, "hdr_white")) { s.hdrWhite = clampInt(v, 0, 5, s.hdrWhite); any = true; }
@@ -1270,10 +1281,11 @@ bool save(const Settings& s) noexcept {
         "; hd_textures 0 jeu 1 textures et arbres HD de votre zip Improved Graphics (fc4e_mods.ps1 avant le lancement)\r\n"
         "; dlss_route 0 methode Enhanced 1 methode Moteur (basse resolution du moteur)\r\n"
         "; contrast / saturation 0 jeu 1 leger 2 fort 3 reduit; exposure 0 jeu 1..4 -0.5/-0.25/+0.25/+0.5 IL; vignette 0 jeu 1 desactive\r\n"
+        "; lighting (eclairage E3 2014) / water_color (eau emeraude) 0 jeu 1 paquet de votre Golden Path (fc4e_mods.ps1 avant le lancement)\r\n"
         "; weapon_fov 0 jeu 1..5 70/80/90/100/110 degres; ads_sens 0 jeu 1..5 x0.5/x0.75/x1.25/x1.5/x2; ads_zoom 0 jeu 1..3 x1.25/x1.5/x2; water 0 jeu 1 reflets x2; dx12 0/1; hdr 0/1; hdr_white 0 windows 1..5 100..300 nits\r\n"
         "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
-        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\nweapon_fov=%d\r\nads_sens=%d\r\nads_zoom=%d\r\nwater=%d\r\ndx12=%d\r\nhdr=%d\r\nhdr_white=%d\r\ndlss_route=%d\r\ncontrast=%d\r\nsaturation=%d\r\nexposure=%d\r\nvignette=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures, s.weaponFov, s.adsSens, s.adsZoom, s.water, s.dx12, s.hdr, s.hdrWhite, s.route, s.contrast, s.saturation, s.exposure, s.vignette);
+        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\nweapon_fov=%d\r\nads_sens=%d\r\nads_zoom=%d\r\nwater=%d\r\ndx12=%d\r\nhdr=%d\r\nhdr_white=%d\r\ndlss_route=%d\r\ncontrast=%d\r\nsaturation=%d\r\nexposure=%d\r\nvignette=%d\r\nlighting=%d\r\nwater_color=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures, s.weaponFov, s.adsSens, s.adsZoom, s.water, s.dx12, s.hdr, s.hdrWhite, s.route, s.contrast, s.saturation, s.exposure, s.vignette, s.lighting, s.waterColor);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -1309,7 +1321,7 @@ void logMods(const Settings& s) noexcept {
             CloseHandle(f);
         }
     }
-    logLine("mods_menu hd_textures=%d applied=%s", s.hdTextures, applied);
+    logLine("mods_menu hd_textures=%d lighting=%d water_color=%d applied=%s", s.hdTextures, s.lighting, s.waterColor, applied);
 }
 
 HRESULT install(const Settings& active) noexcept {
@@ -1321,6 +1333,8 @@ HRESULT install(const Settings& active) noexcept {
     gLaunchMip0 = active.mip0;
     gLaunchHd = active.hdTextures;
     gLaunchRoute = active.route;
+    gLaunchLighting = active.lighting;
+    gLaunchWaterColor = active.waterColor;
     gLaunchDx12 = active.dx12;
     fc4direct::setDisplay(active.dx12 != 0, active.hdr != 0, hdrPaperNits(active.hdrWhite));
     fc4direct::setTerrainMipBias(sharpBias(active.sharp));
@@ -1378,9 +1392,9 @@ HRESULT install(const Settings& active) noexcept {
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d hd_textures=%d weapon_fov=%d ads_sens=%d ads_zoom=%d water=%d dx12=%d hdr=%d hdr_white=%d dlss_route=%d contrast=%d saturation=%d exposure=%d vignette=%d", active.mode,
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d hd_textures=%d weapon_fov=%d ads_sens=%d ads_zoom=%d water=%d dx12=%d hdr=%d hdr_white=%d dlss_route=%d contrast=%d saturation=%d exposure=%d vignette=%d lighting=%d water_color=%d", active.mode,
         active.preset, active.reflex, active.counter, active.af, active.stream, active.mip0, active.detail, active.sharp, active.lod, active.vegetation,
-        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world, active.blood, active.hdTextures, active.weaponFov, active.adsSens, active.adsZoom, active.water, active.dx12, active.hdr, active.hdrWhite, active.route, active.contrast, active.saturation, active.exposure, active.vignette);
+        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world, active.blood, active.hdTextures, active.weaponFov, active.adsSens, active.adsZoom, active.water, active.dx12, active.hdr, active.hdrWhite, active.route, active.contrast, active.saturation, active.exposure, active.vignette, active.lighting, active.waterColor);
     logMods(active);
     return S_OK;
 }

@@ -2,6 +2,8 @@
 # file, no third-party mod): a tiny stock patch_hd and a mod zip with one new
 # entry, one changed entry and one configuration file (XML, must be left out).
 # Import, Apply, re-Apply, Status, Restore, refusals.
+# Pass 273: a synthetic Golden Path file (bytes + two zip packages, zipped)
+# for the lighting and water_color rows, and the archive key of a real path.
 # Runs under Windows PowerShell 5.1 (the owner's) in CI, and under pwsh.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -32,7 +34,15 @@ function Write-Pair([string]$Dir, $Entries) {
     [IO.File]::WriteAllBytes((Join-Path $Dir 'patch_hd.fat'), $fat.ToArray())
     [IO.File]::WriteAllBytes((Join-Path $Dir 'patch_hd.dat'), $dat.ToArray())
 }
-function Bytes([string]$Text) { [Text.Encoding]::ASCII.GetBytes($Text) }
+function Bytes([string]$Text) { , [Text.Encoding]::ASCII.GetBytes($Text) }  # a byte[] even for one byte
+# Package zip from @{ path = bytes } (forward slashes, like the .a3 files).
+function Zip-Bytes($Files) {
+    $m = New-Object IO.MemoryStream
+    $z = New-Object IO.Compression.ZipArchive($m, [IO.Compression.ZipArchiveMode]::Create, $true)
+    foreach ($k in $Files.Keys) { $s = $z.CreateEntry($k).Open(); $s.Write($Files[$k], 0, $Files[$k].Length); $s.Dispose() }
+    $z.Dispose()
+    $m.ToArray()
+}
 function Read-Keys([string]$Fat) {
     $b = [IO.File]::ReadAllBytes($Fat); $n = [BitConverter]::ToUInt32($b, 20)
     @(for ($i = 0; $i -lt $n; $i++) { '{0:x8}{1:x8}' -f [BitConverter]::ToUInt32($b, 24 + 20 * $i), [BitConverter]::ToUInt32($b, 28 + 20 * $i) })
@@ -48,6 +58,37 @@ try {
     $zip = Join-Path $search 'sub\Improved Graphics-115-test.zip'
     New-Item -ItemType Directory -Path (Split-Path -Parent $zip) -Force | Out-Null
     [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $root 'modsrc'), $zip)
+    $repo = Split-Path -Parent $PSScriptRoot
+    # The script's own FAT helper (C# between its here-string markers).
+    $source = [IO.File]::ReadAllText((Join-Path $repo 'private-ngx\fc4e_mods.ps1'))
+    $begin = $source.IndexOf("@'") + 2; $end = $source.IndexOf("'@", $begin)
+    Add-Type -TypeDefinition $source.Substring($begin, $end - $begin)
+    Check ([Fc4Fat]::KeyText([Fc4Fat]::PathKey('engine/settings/pc/defaultrenderconfig.xml')) -eq '5c8ccadf9d542a47' -and
+        [Fc4Fat]::KeyText([Fc4Fat]::PathKey('ENGINE\Settings\defaultrenderconfig.xml')) -eq '9b0bae4645efeaf5') 'archive key of a game path'
+    # Golden Path: the lighting file takes the place of a stock entry, water adds two.
+    $lightPath = 'generated/worlds/test/test.managers.fcb'
+    $lightKey = [Fc4Fat]::PathKey($lightPath)
+    $stockEntries += @{ Key = $lightKey; Data = (Bytes 'stock lighting') }
+    Write-Pair (Join-Path $game 'data_win32') $stockEntries
+    $golden = [ordered]@{
+        lighting = [ordered]@{ $lightPath = (Bytes 'E3 lighting'); 'info.xml' = (Bytes '<PackageInfo/>'); '01.jpeg' = (Bytes 'jpeg') }
+        water_color = [ordered]@{ 'graphics/_materials/a.material.bin' = (Bytes 'water a'); 'graphics/_materials/b.material.bin' = (Bytes 'water b'); 'above.jpg' = (Bytes 'jpg') }
+    }
+    $gp = New-Object IO.MemoryStream
+    $gp.Write((Bytes 'IMCF test header'), 0, 16)
+    $goldenPins = [ordered]@{}
+    foreach ($id in $golden.Keys) {
+        $gp.Write((New-Object byte[] 5000), 0, 5000)
+        $z = Zip-Bytes $golden[$id]
+        $files = @(foreach ($k in $golden[$id].Keys) { if ($k -like 'generated/*' -or $k -like 'graphics/*') {
+            [ordered]@{ path = $k; key = [Fc4Fat]::KeyText([Fc4Fat]::PathKey($k)); size = $golden[$id][$k].Length; sha256 = (Sha $golden[$id][$k]) } } })
+        $goldenPins[$id] = [ordered]@{ title = "test $id"; package = "$id.a3"; offset = $gp.Position; size = $z.Length; sha256 = (Sha $z); files = $files }
+        $gp.Write($z, 0, $z.Length)
+    }
+    $binBytes = $gp.ToArray()
+    $goldenZip = Join-Path $search 'gp\FC4GoldenPath_test.zip'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $goldenZip) -Force | Out-Null
+    [IO.File]::WriteAllBytes($goldenZip, (Zip-Bytes ([ordered]@{ '_FC4_GoldenPath.bin' = $binBytes; 'readme.txt' = (Bytes 'x') })))
     $stockMap = [ordered]@{}; foreach ($e in $stockEntries) { $stockMap['{0:x16}' -f $e.Key] = Sha $e.Data }
     $pins = [ordered]@{
         stock = [ordered]@{ fat = (ShaFile (Join-Path $game 'data_win32\patch_hd.fat')); dat = (ShaFile (Join-Path $game 'data_win32\patch_hd.dat')); entries = $stockMap }
@@ -56,10 +97,10 @@ try {
                 fat = [ordered]@{ size = (Get-Item (Join-Path $modDir 'patch_hd.fat')).Length; sha256 = (ShaFile (Join-Path $modDir 'patch_hd.fat')) }
                 dat = [ordered]@{ size = (Get-Item (Join-Path $modDir 'patch_hd.dat')).Length; sha256 = (ShaFile (Join-Path $modDir 'patch_hd.dat')) } }
         }
+        golden = [ordered]@{ title = 'test golden'; zip = 'FC4GoldenPath*.zip'; inner = '_FC4_GoldenPath.bin'; size = $binBytes.Length; sha256 = (Sha $binBytes); packages = $goldenPins }
     }
-    $repo = Split-Path -Parent $PSScriptRoot
     Copy-Item -LiteralPath (Join-Path $repo 'private-ngx\fc4e_mods.ps1') -Destination $tool
-    [IO.File]::WriteAllText((Join-Path $tool 'mod-sources.json'), ($pins | ConvertTo-Json -Depth 6))
+    [IO.File]::WriteAllText((Join-Path $tool 'mod-sources.json'), ($pins | ConvertTo-Json -Depth 8))
     $shell = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh' } else { 'powershell.exe' }
     $env:LOCALAPPDATA = $local
     $script = Join-Path $tool 'fc4e_mods.ps1'
@@ -69,13 +110,14 @@ try {
     function Run([string[]]$More) { $out = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script @More -GameBin $bin 2>&1 | Out-String; Write-Host $out; @{ Code = $LASTEXITCODE; Text = $out } }
 
     $r = Run @('-Import', '-SearchRoot', $search)
-    Check ($r.Code -eq 0 -and $r.Text -match 'import graphics extrait' -and $r.Text -match '1/1 source') 'import finds the zip'
+    Check ($r.Code -eq 0 -and $r.Text -match 'import graphics extrait' -and $r.Text -match 'import lighting extrait' -and $r.Text -match '3/3 sources') 'import finds the zips'
     $ini = Join-Path $local 'FarCry4Enhanced\fc4-enhanced-menu.ini'
     [IO.File]::WriteAllText($ini, "dlss_mode=1`r`nhd_textures=1`r`n")
     $r = Run @('-Apply')
-    Check ($r.Code -eq 0 -and $r.Text -match 'mods=graphics entrees=3' -and $r.Text -match 'xml_ignores=1') 'apply merges stock + mod, leaves the XML out'
+    Check ($r.Code -eq 0 -and $r.Text -match 'mods=graphics entrees=4' -and $r.Text -match 'xml_ignores=1') 'apply merges stock + mod, leaves the XML out'
     $keys = Read-Keys $fatPath
-    Check (($keys -join ',') -eq '0000000155555555,1111111122222222,3333333344444444') 'merged index sorted with every file'
+    $want = @('0000000155555555', '1111111122222222', '3333333344444444', [Fc4Fat]::KeyText($lightKey)) | Sort-Object
+    Check (($keys -join ',') -eq ($want -join ',')) 'merged index sorted with every file'
     $dat = [IO.File]::ReadAllBytes($datPath)
     Check ([Text.Encoding]::ASCII.GetString($dat) -match 'changed by the mod' -and [Text.Encoding]::ASCII.GetString($dat) -notmatch 'stock two' -and [Text.Encoding]::ASCII.GetString($dat) -notmatch 'Profile') 'changed entry comes from the mod, no XML'
     Check (Test-Path (Join-Path $local 'FarCry4Enhanced\mods\stock\stock.sha256')) 'stock pair kept'
@@ -88,6 +130,24 @@ try {
     [IO.File]::WriteAllText($ini, "hd_textures=0`r`n")
     $r = Run @('-Apply')
     Check ($r.Code -eq 0 -and $r.Text -match 'desactive' -and "$(ShaFile $fatPath) $(ShaFile $datPath)" -eq $stockHash) 'row off keeps the stock pair'
+    # Pass 273: Golden Path rows. Apply imports the chosen packages itself.
+    foreach ($id in 'lighting', 'water_color') { Remove-Item -LiteralPath (Join-Path $local "FarCry4Enhanced\mods\sources\$id") -Recurse -Force }
+    [IO.File]::WriteAllText($ini, "hd_textures=1`r`nlighting=1`r`nwater_color=1`r`n")
+    $r = Run @('-Apply', '-SearchRoot', $search)
+    Check ($r.Code -eq 0 -and $r.Text -match 'import lighting extrait' -and $r.Text -match 'import water_color extrait' -and
+        $r.Text -match 'mods=graphics\+lighting\+water_color entrees=6' -and $r.Text -match 'lighting \+0/~1' -and $r.Text -match 'water_color \+2/~0') 'golden packages merged with the textures'
+    $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($datPath))
+    Check ($text -match 'E3 lighting' -and $text -notmatch 'stock lighting' -and $text -match 'water b' -and $text -match 'changed by the mod' -and
+        $text -notmatch 'PackageInfo|jpeg') 'lighting replaces the stock file, previews left out'
+    Check ((Read-Keys $fatPath) -contains [Fc4Fat]::KeyText([Fc4Fat]::PathKey('graphics\_materials\a.material.bin'))) 'water file under its archive key'
+    [IO.File]::WriteAllText($ini, "hd_textures=0`r`nlighting=1`r`nwater_color=0`r`n")
+    $r = Run @('-Apply')
+    Check ($r.Code -eq 0 -and $r.Text -match 'mods=lighting entrees=3' -and $r.Text -notmatch 'extrait') 'lighting alone, sources kept'
+    $r = Run @('-Status')
+    Check ($r.Text -match 'source lighting : presente' -and $r.Text -match 'source water_color : presente') 'status shows the golden sources'
+    Set-Content -LiteralPath (Join-Path $local "FarCry4Enhanced\mods\sources\lighting\$([Fc4Fat]::KeyText($lightKey)).bin") -Value 'E3 lightinX' -NoNewline
+    $r = Run @('-Apply')
+    Check ($r.Code -eq 0 -and $r.Text -match 'sources absentes \(lighting\)' -and "$(ShaFile $fatPath) $(ShaFile $datPath)" -eq $stockHash) 'altered golden source is refused'
     Remove-Item -LiteralPath (Join-Path $local 'FarCry4Enhanced\mods\sources') -Recurse -Force
     [IO.File]::WriteAllText($ini, "hd_textures=1`r`n")
     $r = Run @('-Apply')

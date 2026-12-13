@@ -899,7 +899,35 @@ next frame only, so the first shot showed one 1440p frame.
 - `frame_miss` adds `anchor_rts`, `target_ambiguous`, `learned`;
   `anchor_adopted` adds `why` and `fs`.
 
-## Pass 272 — image grade rows and vignetting; DOF row fixed (2026-12-13)
+## Pass 273 — E3 2014 lighting and emerald water from the owner's Golden Path (2026-12-13)
+
+Owner's request ("a,b,c,d en 1"): lighting and water among the other mods,
+the lighting from the owner's own FC4 Golden Path file (as planned for the
+installer). Same route as Pass 267: nothing of the mod in this repository.
+
+- Rows 0x7E23 "éclairage E3 2014" (ini `lighting`) and 0x7E24 "eau émeraude"
+  (ini `water_color`), Jeu / Activé, next launch (restart offered).
+- `private-ngx/fc4e_mods.ps1` reads `_FC4_GoldenPath.bin` (loose, or inside
+  `FC4GoldenPath*.zip` without extracting it: the zip entry is read forward to
+  the two packages), checks each package's SHA-256, then takes only the
+  pinned files: E3 2014 Lighting = `generated\worlds\fcc_main\
+  fcc_main.managers.fcb` (its three XBT textures equal the stock patch_hd
+  ones, not taken); Vibrant Water = ten `graphics\_materials\*.material.bin`.
+  Each file is checked against its hash and its archive key (CRC-64 ISO,
+  reflected, of the lower-case backslash path; checked on
+  `engine\settings\pc\defaultrenderconfig.xml` = 5c8ccadf9d542a47).
+  Copies in `<work>\mods\sources\lighting|water_color\<key>.bin`.
+- `-Apply` imports a chosen package that is missing (so the in-game restart
+  works without a separate `-Import`), then adds the files to patch_hd with
+  the HD textures if chosen (patch_hd has the highest stock priority, 0).
+  None of these keys is in the Improved Graphics patch_hd (no conflict).
+- Logs: `mods_script import lighting extrait ...`, `mods_script apply ...
+  mods=graphics+lighting+water_color ... lighting +1/~0 water_color +10/~0`,
+  `mods_menu hd_textures= lighting= water_color= applied=`,
+  `menu_apply_golden`.
+- Test: `audit/test_fc4e_mods.ps1` (synthetic Golden Path zip: auto-import,
+  replace a stock entry, previews left out, altered copy refused).
+
 
 Owner's request: continue with the other mods. Ideas from SweetFX Ultra
 Realism and Golden Path (see `docs/external-source-registry.md`), our own
