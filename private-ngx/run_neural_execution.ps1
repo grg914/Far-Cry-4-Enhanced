@@ -9,10 +9,12 @@ param(
     [switch]$NrOnly,
     [switch]$NrD3D12,
     [switch]$NrSharedReturn,
+    [switch]$NrSharedRoundTrip,
     [switch]$ConfirmPrivateLicense
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($NrSharedRoundTrip) { $NrSharedReturn=$true }
 if ($NrSharedReturn) { $NrD3D12=$true }
 if ($NrD3D12) { $NrOnly=$true }
 if (-not $ConfirmPrivateLicense) { throw 'Review your NVIDIA licenses and confirm authorized private use.' }
@@ -192,7 +194,9 @@ try {
         $null = New-Item -ItemType Directory -Path $data
         $stop = ExecuteProbe 'latewarp' $warpExe @('--confirm-authorized-latewarp-use',$guid.ToString(),$warp,$data,'--evaluate-public-d3d11') 'latewarp_public_synthetic_camera_response_positive_only'
     } else { Write-Host 'NR-only continuation: Latewarp not repeated.' }
-    $cases = if ($NrSharedReturn) {
+    $cases = if ($NrSharedRoundTrip) {
+        @(@{ name='nr-shared-roundtrip'; mode='--nr-shared-roundtrip-d3d12'; marker='nr_d3d12_shared_roundtrip_positive_only' })
+    } elseif ($NrSharedReturn) {
         @(@{ name='nr-shared-return'; mode='--nr-shared-return-d3d12'; marker='nr_d3d12_shared_return_positive_only' })
     } elseif ($NrD3D12) {
         @(@{ name='nr-d3d12-comparison'; mode='--compare-nr-public-d3d12'; marker='nr_d3d12_public_comparison_positive_only' })
@@ -214,8 +218,8 @@ try {
     $failure = Redact $_.Exception.Message
     Write-Warning $failure
 } finally {
-    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; nr_only=[bool]$NrOnly; nr_d3d12_comparison=[bool]($NrD3D12 -and -not $NrSharedReturn); nr_shared_return=[bool]$NrSharedReturn; compiled=$built; game_verified=$false;
-        scope=$(if ($NrSharedReturn) { 'synthetic NR D3D12 direct shared output readback under D3D11; no SR or game' } elseif ($NrD3D12) { 'isolated synthetic D3D12 comparison only; no interop' } else { 'isolated synthetic native D3D11 execution only' }); failure=$failure; tests=@($results.ToArray()) }
+    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; nr_only=[bool]$NrOnly; nr_d3d12_comparison=[bool]($NrD3D12 -and -not $NrSharedReturn); nr_shared_return=[bool]($NrSharedReturn -and -not $NrSharedRoundTrip); nr_shared_roundtrip=[bool]$NrSharedRoundTrip; compiled=$built; game_verified=$false;
+        scope=$(if ($NrSharedRoundTrip) { 'synthetic D3D11 inputs -> D3D12 NR -> D3D11 shared readback; no SR or game' } elseif ($NrSharedReturn) { 'synthetic NR D3D12 direct shared output readback under D3D11; no SR or game' } elseif ($NrD3D12) { 'isolated synthetic D3D12 comparison only; no interop' } else { 'isolated synthetic native D3D11 execution only' }); failure=$failure; tests=@($results.ToArray()) }
     $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $report 'neural-execution-report.json') -Encoding UTF8
     # Only text and report files; raw driver data, DLLs, executables, game
     # resources and settings remain local. Review the ZIP before sharing.

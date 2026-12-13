@@ -309,7 +309,6 @@ bool probeSurface(ID3D12Device* dev,DXGI_FORMAT fmt,UINT pixelBytes,bool output,
     d.Format=fmt; d.SampleDesc.Count=1; d.Layout=D3D12_TEXTURE_LAYOUT_UNKNOWN;
     d.Flags=output?D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS:D3D12_RESOURCE_FLAG_NONE;
     if(shared) {
-        if(!output)return false;
         d.Flags|=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET|D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
         s.state=D3D12_RESOURCE_STATE_COMMON;
     }
@@ -342,7 +341,7 @@ void probeCopy(ID3D12GraphicsCommandList* list,ProbeSurface& s,bool toTexture) {
 // FP16 values exactly representable, normalized synthetic RGB, alpha 1.
 // Distinct frames and distinct NaN poison; not a verified HDR encoding.
 #endif
-void probePixel(ProbeImage kind,UINT x,UINT y,unsigned frame,unsigned char* out,UINT width=nrWidth,bool hdr=false) {
+void probePixel(ProbeImage kind,UINT x,UINT y,unsigned frame,unsigned char* out,UINT width=nrWidth,bool hdr=false,bool bridgeGuides=false) {
     if(kind==ProbeImage::color||kind==ProbeImage::output) {
         const std::uint16_t levels[]{0x3000,0x3400,0x3800,static_cast<std::uint16_t>(hdr?0x4000:0x3a00)};
         std::uint16_t v[4]{levels[((x/48)+(y/48)+frame)%4],
@@ -350,10 +349,10 @@ void probePixel(ProbeImage kind,UINT x,UINT y,unsigned frame,unsigned char* out,
         if(kind==ProbeImage::output)for(auto& c:v)c=static_cast<std::uint16_t>(0x7e01+frame);
         std::memcpy(out,v,sizeof(v));
     } else if(kind==ProbeImage::depth) {
-        const float z=x<width/2?0.25f:0.75f;
+        const float z=x<width/2?(bridgeGuides&&frame%2?0.375f:0.25f):0.75f;
         std::memcpy(out,&z,sizeof(z));
     } else {
-        const float mv[2]{0.0f,0.0f};
+        const float mv[2]{bridgeGuides&&frame%2?0.25f:0.0f,0.0f};
         std::memcpy(out,mv,sizeof(mv));
     }
 }
@@ -375,14 +374,14 @@ bool probeUpload(ID3D12GraphicsCommandList* list,ProbeSurface& s,ProbeImage kind
 #endif
 struct ProbeResult { UINT64 invalid{}, poison{}, rgbDifferent{}, modified{}, rgbNonzero{}, rgbVariation{}; };
 #ifndef FC4_NR_NATIVE11_ONLY
-bool probeRead(ProbeSurface& s,ProbeImage kind,unsigned frame,ProbeResult& counts) {
+bool probeRead(ProbeSurface& s,ProbeImage kind,unsigned frame,ProbeResult& counts,bool bridgeGuides=false) {
     void* mapped=nullptr; const D3D12_RANGE read{0,static_cast<SIZE_T>(s.total)};
     if(FAILED(s.readback->Map(0,&read,&mapped))||!mapped)return false;
     const auto* bytes=static_cast<const unsigned char*>(mapped);
     for(UINT y=0;y<nrHeight;++y)for(UINT x=0;x<nrWidth;++x) {
         const auto* actual=bytes+s.footprint.Offset+UINT64(y)*s.footprint.Footprint.RowPitch+UINT64(x)*s.pixelBytes;
         unsigned char expected[8]{};
-        probePixel(kind==ProbeImage::output?ProbeImage::color:kind,x,y,frame,expected);
+        probePixel(kind==ProbeImage::output?ProbeImage::color:kind,x,y,frame,expected,nrWidth,false,bridgeGuides);
         if(kind==ProbeImage::output) {
             std::uint16_t rgba[4]{}; std::memcpy(rgba,actual,sizeof(rgba));
             bool bad=false,poison=false;
@@ -812,8 +811,62 @@ struct NrReturn11 {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11DeviceContext4> context4;
-    ComPtr<ID3D11Fence> producer, retired;
+    ComPtr<ID3D11Fence> producer, retired, inputsReady;
+    ComPtr<ID3D12Fence> inputsReady12;
     ComPtr<ID3D11Texture2D> shared, staging;
+    std::array<ComPtr<ID3D11Texture2D>,3> inputShared, inputPrivate;
+    std::vector<unsigned char> upload;
+    bool openInputs(ID3D12Device* d12,const std::array<ProbeSurface,4>& surfaces) {
+        ComPtr<ID3D11Device5> d5;
+        if(!d12||!device||FAILED(device.As(&d5)))return false;
+        constexpr DXGI_FORMAT formats[]{DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32G32_FLOAT};
+        for(unsigned i=0;i<inputShared.size();++i) {
+            HANDLE h=nullptr;
+            auto hr=d12->CreateSharedHandle(surfaces[i].texture.Get(),nullptr,GENERIC_ALL,nullptr,&h);
+            if(FAILED(hr)||!h){if(h)CloseHandle(h);return false;}
+            hr=d5->OpenSharedResource1(h,IID_PPV_ARGS(inputShared[i].GetAddressOf()));
+            CloseHandle(h);
+            if(FAILED(hr)||!inputShared[i])return false;
+            D3D11_TEXTURE2D_DESC desc{}; inputShared[i]->GetDesc(&desc);
+            if(desc.Width!=nrWidth||desc.Height!=nrHeight||desc.Format!=formats[i]||
+               desc.MipLevels!=1||desc.ArraySize!=1||desc.SampleDesc.Count!=1||
+               desc.Usage!=D3D11_USAGE_DEFAULT||!(desc.BindFlags&D3D11_BIND_SHADER_RESOURCE))return false;
+            // Synthetic Dunia producer: copy a private same-format resource
+            // into its shared allocation. No CPU crossing between APIs.
+            desc.BindFlags=D3D11_BIND_SHADER_RESOURCE; desc.MiscFlags=0; desc.CPUAccessFlags=0;
+            if(FAILED(device->CreateTexture2D(&desc,nullptr,inputPrivate[i].GetAddressOf())))return false;
+        }
+        if(FAILED(d12->CreateFence(0,D3D12_FENCE_FLAG_SHARED,IID_PPV_ARGS(inputsReady12.GetAddressOf()))))return false;
+        HANDLE h=nullptr;
+        auto hr=d12->CreateSharedHandle(inputsReady12.Get(),nullptr,GENERIC_ALL,nullptr,&h);
+        if(FAILED(hr)||!h){if(h)CloseHandle(h);return false;}
+        hr=d5->OpenSharedFence(h,IID_PPV_ARGS(inputsReady.GetAddressOf()));
+        CloseHandle(h);
+        if(FAILED(hr)||!inputsReady)return false;
+        upload.resize(size_t(nrWidth)*nrHeight*8);
+        return true;
+    }
+    void produce(ID3D12CommandQueue* queue,const std::array<ProbeSurface,4>& surfaces,unsigned frame) {
+        if(!queue||!inputsReady||!inputsReady12)creationAbort("nr_bridge_input_fence_missing");
+        // Previous frame was fully retired by verify(), so neither API
+        // has outstanding ownership when the next private input is written.
+        context->ClearState();
+        for(unsigned i=0;i<inputShared.size();++i) {
+            const UINT stride=surfaces[i].pixelBytes,pitch=nrWidth*stride;
+            for(UINT y=0;y<nrHeight;++y)for(UINT x=0;x<nrWidth;++x)
+                probePixel(static_cast<ProbeImage>(i),x,y,frame,
+                    upload.data()+size_t(y)*pitch+size_t(x)*stride,nrWidth,false,true);
+            context->UpdateSubresource(inputPrivate[i].Get(),0,nullptr,upload.data(),pitch,0);
+            context->CopyResource(inputShared[i].Get(),inputPrivate[i].Get());
+        }
+        const UINT64 value=UINT64(frame)+1;
+        if(FAILED(context4->Signal(inputsReady.Get(),value)))creationAbort("nr_bridge_input_signal_failed");
+        context->Flush();
+        if(FAILED(device->GetDeviceRemovedReason())||FAILED(queue->Wait(inputsReady12.Get(),value)))
+            creationAbort("nr_bridge_input_wait_failed");
+        std::printf("nr_bridge_input_submit frame=%u fence=%llu resources=3\n",frame,
+            static_cast<unsigned long long>(value));
+    }
     bool open(IDXGIAdapter* adapter,ID3D12Device* d12,ID3D12Resource* output,ID3D12Fence* fence) {
         if(!adapter||!d12||!output||!fence)return false;
         DXGI_ADAPTER_DESC ad{};
@@ -881,7 +934,7 @@ struct NrReturn11 {
     }
 };
 bool createNr12(ID3D12Device* device,const fs::path& sr,const fs::path& nr,bool evaluate,bool publicTrial,
-    IDXGIAdapter* adapter,bool bridgeReturn) {
+    IDXGIAdapter* adapter,bool bridgeReturn,bool roundTrip) {
     if(!device||device->GetNodeCount()!=1||
        module(L"nvngx_dlss.dll",sr)!=ModuleState::pinned||
        module(L"nvngx_dlssnr.dll",nr)!=ModuleState::pinned)return false;
@@ -908,13 +961,17 @@ bool createNr12(ID3D12Device* device,const fs::path& sr,const fs::path& nr,bool 
     } eventOwner{event};
     // Keep every test allocation alive until after feature/map retirement.
     std::array<ProbeSurface,4> surfaces{};
-    if(evaluate&&(!probeSurface(device,DXGI_FORMAT_R16G16B16A16_FLOAT,8,false,surfaces[0])||
-        !probeSurface(device,DXGI_FORMAT_R32_FLOAT,4,false,surfaces[1])||
-        !probeSurface(device,DXGI_FORMAT_R32G32_FLOAT,8,false,surfaces[2])||
+    if(roundTrip&&!bridgeReturn)return false;
+    if(evaluate&&(!probeSurface(device,DXGI_FORMAT_R16G16B16A16_FLOAT,8,false,surfaces[0],roundTrip)||
+        !probeSurface(device,DXGI_FORMAT_R32_FLOAT,4,false,surfaces[1],roundTrip)||
+        !probeSurface(device,DXGI_FORMAT_R32G32_FLOAT,8,false,surfaces[2],roundTrip)||
         !probeSurface(device,DXGI_FORMAT_R16G16B16A16_FLOAT,8,true,surfaces[3],bridgeReturn)))return false;
     NrReturn11 bridge;
     if(bridgeReturn&&(!evaluate||!bridge.open(adapter,device,surfaces[3].texture.Get(),fence.Get()))) {
         std::puts("nr_bridge_preflight_refused");return false;
+    }
+    if(roundTrip&&!bridge.openInputs(device,surfaces)) {
+        std::puts("nr_bridge_input_preflight_refused");return false;
     }
     NVSDK_NGX_Parameter* p=nullptr;
     const auto map=NVSDK_NGX_D3D12_GetCapabilityParameters(&p);
@@ -974,7 +1031,14 @@ bool createNr12(ID3D12Device* device,const fs::path& sr,const fs::path& nr,bool 
         // Creation has reached the GPU; reset command recording only after fence.
         if(FAILED(allocator->Reset())||FAILED(list->Reset(allocator.Get(),nullptr)))
             creationAbort("nr_eval_recording_reset_failed");
-        for(unsigned i=0;i<surfaces.size();++i)
+        if(roundTrip) {
+            for(unsigned i=0;i<3;++i) {
+                if(surfaces[i].state!=D3D12_RESOURCE_STATE_COMMON)
+                    creationAbort("nr_bridge_input_ownership_unproven");
+                probeTransition(list.Get(),surfaces[i],D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            }
+        }
+        for(unsigned i=roundTrip?3u:0u;i<surfaces.size();++i)
             if(!probeUpload(list.Get(),surfaces[i],static_cast<ProbeImage>(i),frame))
                 creationAbort("nr_eval_upload_failed");
         NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Color",surfaces[0].texture.Get());
@@ -1005,11 +1069,19 @@ bool createNr12(ID3D12Device* device,const fs::path& sr,const fs::path& nr,bool 
         }
         // Release the simultaneous-access allocation in COMMON before D3D11 reads it.
         if(bridgeReturn)probeTransition(list.Get(),surfaces[3],D3D12_RESOURCE_STATE_COMMON);
+        if(roundTrip) {
+            for(unsigned i=0;i<3;++i)probeTransition(list.Get(),surfaces[i],D3D12_RESOURCE_STATE_COMMON);
+            // Submit the D3D11 producer and queue wait only after successful
+            // NR command recording. Do not submit a refused NR evaluation.
+            bridge.produce(queue.Get(),surfaces,frame);
+        }
         submitAndRetire(UINT64(frame)+2);
+        if(roundTrip&&bridge.inputsReady12->GetCompletedValue()!=UINT64(frame)+1)
+            creationAbort("nr_bridge_input_retirement_unproven");
         if(bridgeReturn)bridge.verify(surfaces[3],UINT64(frame)+2,event);
         ProbeResult counts{};
         for(unsigned i=0;i<surfaces.size();++i)
-            if(!probeRead(surfaces[i],static_cast<ProbeImage>(i),frame,counts))
+            if(!probeRead(surfaces[i],static_cast<ProbeImage>(i),frame,counts,roundTrip))
                 creationAbort("nr_eval_readback_failed");
         std::printf("nr_eval frame=%u pixels=%llu invalid=%llu poison=%llu rgb_different=%llu modified_inputs=%llu\n",
             frame,static_cast<unsigned long long>(UINT64(nrWidth)*nrHeight),
@@ -1042,12 +1114,12 @@ bool createNr12(ID3D12Device* device,const fs::path& sr,const fs::path& nr,bool 
 #endif
 int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& project,
     const wchar_t* data,NVSDK_NGX_FeatureCommonInfo& common,
-    const fs::path& sr,const fs::path& nr,bool scratch,bool create,bool evaluate,bool coexist,bool publicTrial,Chain11 chain) {
+    const fs::path& sr,const fs::path& nr,bool scratch,bool create,bool evaluate,bool coexist,bool publicTrial,Chain11 chain,bool roundTrip) {
     ComPtr<ID3D11Device> d11;
     ComPtr<ID3D11DeviceContext> c11;
     HRESULT hr;
 #ifdef FC4_NR_NATIVE11_ONLY
-    if(d12)return 2;
+    if(d12||roundTrip)return 2;
     {
 #else
     ComPtr<ID3D12Device> device12;
@@ -1148,7 +1220,7 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
 #ifdef FC4_NR_NATIVE11_ONLY
         createPositive=createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist,publicTrial,chain);
 #else
-        createPositive=d12?createNr12(device12.Get(),sr,nr,evaluate,publicTrial,adapter,coexist):
+        createPositive=d12?createNr12(device12.Get(),sr,nr,evaluate,publicTrial,adapter,coexist,roundTrip):
             createNr11(d11.Get(),c11.Get(),sr,nr,evaluate,coexist,publicTrial,chain);
 #endif
     }
@@ -1175,7 +1247,8 @@ int initializedCapabilities(bool d12,IDXGIAdapter* adapter,const std::string& pr
         if(FAILED(device12->GetDeviceRemovedReason())||
            module(L"nvngx_dlss.dll",sr)==ModuleState::unexpected||
            module(L"nvngx_dlssnr.dll",nr)==ModuleState::unexpected)return 4;
-        std::puts(coexist?"nr_d3d12_shared_return_positive_only; synthetic readback, no SR or game proof":
+        std::puts(roundTrip?"nr_d3d12_shared_roundtrip_positive_only; synthetic inputs and readback, no SR or game proof":
+            coexist?"nr_d3d12_shared_return_positive_only; synthetic readback, no SR or game proof":
             "nr_d3d12_public_comparison_positive_only; no D3D11 interop or game proof");
     }
 #endif
@@ -1191,7 +1264,8 @@ int run(int argc,wchar_t** argv) {
     else if(mode==L"--chain-pre-ldr-d3d11")chain=Chain11::preLDR;
     else if(mode==L"--chain-post-ldr-d3d11")chain=Chain11::postLDR;
     const bool publicNative=mode==L"--evaluate-nr-sr-public-d3d11"||chain!=Chain11::independent;
-    const bool bridgeReturn=mode==L"--nr-shared-return-d3d12";
+    const bool roundTrip=mode==L"--nr-shared-roundtrip-d3d12";
+    const bool bridgeReturn=mode==L"--nr-shared-return-d3d12"||roundTrip;
     const bool publicCompare=mode==L"--compare-nr-public-d3d12"||bridgeReturn;
     const bool publicTrial=publicNative||publicCompare;
 #ifndef FC4_NR_PUBLIC_EXECUTION
@@ -1209,7 +1283,7 @@ int run(int argc,wchar_t** argv) {
     const bool publicPreflight=mode==L"--native-public-preflight";
     const bool initialized=create||scratch||mode==L"--initialized-capabilities";
     if((argc!=6&&!initialized&&!publicPreflight)||std::wstring_view(argv[1])!=L"--confirm-authorized-nr-use"){
-        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--native-public-preflight|--initialized-capabilities|--generic-scratch|--create-nr-d3d11|--evaluate-nr-d3d11|--coexist-nr-sr-d3d11|--evaluate-nr-sr-public-d3d11|--chain-pre-hdr-d3d11|--chain-post-hdr-d3d11|--chain-pre-ldr-d3d11|--chain-post-ldr-d3d11|--create-nr-d3d12|--evaluate-nr-d3d12|--compare-nr-public-d3d12|--nr-shared-return-d3d12]");
+        std::puts("Usage: fc4_private_nr_discovery --confirm-authorized-nr-use d3d11|d3d12 <own-project-guid> <trusted-private-runtime-dir> <private-data-dir> [--native-public-preflight|--initialized-capabilities|--generic-scratch|--create-nr-d3d11|--evaluate-nr-d3d11|--coexist-nr-sr-d3d11|--evaluate-nr-sr-public-d3d11|--chain-pre-hdr-d3d11|--chain-post-hdr-d3d11|--chain-pre-ldr-d3d11|--chain-post-ldr-d3d11|--create-nr-d3d12|--evaluate-nr-d3d12|--compare-nr-public-d3d12|--nr-shared-return-d3d12|--nr-shared-roundtrip-d3d12]");
         return 2;
     }
 #ifndef FC4_NR_CAPABILITY_DEFS
@@ -1291,7 +1365,7 @@ int run(int argc,wchar_t** argv) {
     if(!nrSupport){std::puts("reserved18_not_admitted_by_discovery");return 6;}
     std::puts("reserved18_discovery_positive_only");
 #if defined(FC4_NR_CAPABILITY_DEFS) || defined(FC4_NR_PUBLIC_EXECUTION) || defined(FC4_NR_PUBLIC_D3D12_COMPARISON)
-    if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr,scratch,create,evaluate,coexist,publicTrial,chain);
+    if(initialized)return initializedCapabilities(d12,a.Get(),project,app.c_str(),common,sr,nr,scratch,create,evaluate,coexist,publicTrial,chain,roundTrip);
 #endif
     return 0;
 }
