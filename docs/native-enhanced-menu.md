@@ -776,6 +776,26 @@ frame). Scene readers of a frame that drew the motion pass but no anchor are
 kept as miss candidates (`anchor_miss_candidate`) and adopted at their next
 appearance. Pre-readers are never adopted, as before.
 
+## Pass 264 — vegetation density and world loading rows (2026-12-13)
+
+Idea from the Improved Graphics mod (inspiration only, no file or value
+reused): its engine config sets denser vegetation per zone and wider world
+rings. Our rows scale the game's own values:
+
+- 0x7E13 "Enhanced : densité de la végétation" (ini `density`): ZoneConfig
+  Density[4] (clear / light / medium / dense) x1.5 / x2. Applies to areas
+  loaded afterwards.
+- 0x7E14 "Enhanced : distance de chargement du monde" (ini `world`):
+  WorldConfig RingData (characters, landmarks near / far, terrain; 25 m
+  steps) x1.5 / x2, the preload flag kept.
+
+Engine config object: vtable 0x278e1d0 (sub-objects PhysicConfig +0x8,
+WorldConfig +0x80 vtable 0x278d618, ZoneConfig +0x100 vtable 0x278c700),
+found by the menu's region scan like the render config. Game values in the
+dump: density 0.5/1/1.5/2, rings 4/4/10/20/1. PhysicConfig already holds
+the engine's highest tier (128 objects, 40 ragdolls): not changed. Logs:
+`engine_config`, `engine_apply`, `menu_apply_world`.
+
 ## Owner FOV choices
 
 2026-12-04 — Owner requests FOV choices up to 120 degrees. Policy for future native Enhanced: independent world 50..120, weapon/vehicle/mount 75..120, step 5, Original/preserve for each, ADS separate. Lower bounds and step follow existing controlled adapter/archive conventions; no engine angle-axis or limit inferred. Updated existing EnhancedFovNative.lua world maximum from 150 to 120 and validate step 5 for both world/weapon requests; release semantics unchanged (only owned override), all endpoints and step choices regression-tested in fixture code; CI pending. Existing archive vehicle/mount/viewmodel choices already 75..120 by five. Existing FOVScaleFactor percent profile schema 100..175 preserved and not interpreted as degrees. No new settings key, actual native menu binding, script host, vehicle setter or activation. Prior pinned FC4Hook source confirms candidate CAPI names and script-thread host, but not actual runtime binding or license for copying upstream implementation. No repeat of closed FOV/TXAA campaigns; retain original archives. Need actual verified script entry/receiver before calling setters in game.
