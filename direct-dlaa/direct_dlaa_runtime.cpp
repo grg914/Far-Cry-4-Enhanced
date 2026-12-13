@@ -2896,12 +2896,12 @@ void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStenci
     // Do not end scene jitter on a small unrelated LDR target. Only a
     // render-size finished-picture candidate or its full-size destination
     // can be the SubResolution seam.
-    const bool small = d.Width == gR->width && d.Height == gR->height;
-    const bool large = gR->subresSmall && count == 1 && d.Width == outputWidth() && d.Height == outputHeight();
-    if (!small && !large) return;
+    const auto picture = subresPicture(d.Width,d.Height,gR->width,gR->height,
+        outputWidth(),outputHeight(),count,gR->subresSmall.Get()!=nullptr);
+    if (picture == SubresPicture::unrelated) return;
     if (!gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
-    if (small) { gR->subresSmall = tex; gR->subresSmallSrgb = srgb; }
-    else if (large) {
+    if (picture == SubresPicture::renderPicture) { gR->subresSmall = tex; gR->subresSmallSrgb = srgb; }
+    else if (picture == SubresPicture::outputPicture) {
         gR->subresLarge = tex; gR->subresLargeDraws = 0; gR->subresLargeSrgb = srgb;
     }
 }

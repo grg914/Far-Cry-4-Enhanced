@@ -356,7 +356,7 @@ bool probeUpload(ID3D12GraphicsCommandList* list,ProbeSurface& s,ProbeImage kind
     return true;
 }
 #endif
-struct ProbeResult { UINT64 invalid{}, poison{}, rgbDifferent{}, modified{}, rgbNonzero{}; };
+struct ProbeResult { UINT64 invalid{}, poison{}, rgbDifferent{}, modified{}, rgbNonzero{}, rgbVariation{}; };
 #ifndef FC4_NR_NATIVE11_ONLY
 bool probeRead(ProbeSurface& s,ProbeImage kind,unsigned frame,ProbeResult& counts) {
     void* mapped=nullptr; const D3D12_RANGE read{0,static_cast<SIZE_T>(s.total)};
@@ -437,6 +437,7 @@ bool probeRead11(ID3D11DeviceContext* c,ProbeSurface11& s,ProbeImage kind,
     if(FAILED(c->Map(s.readback.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m)))return false;
     if(!m.pData||m.RowPitch<pitch){c->Unmap(s.readback.Get(),0);return false;}
     const auto* bytes=static_cast<const unsigned char*>(m.pData);
+    const auto* firstRgb=bytes;
     for(UINT y=0;y<s.height;++y)for(UINT x=0;x<s.width;++x) {
         const auto* actual=bytes+size_t(y)*m.RowPitch+size_t(x)*s.pixelBytes;
         unsigned char expected[8]{};
@@ -452,6 +453,7 @@ bool probeRead11(ID3D11DeviceContext* c,ProbeSurface11& s,ProbeImage kind,
                 if(k<3)lit|=(v&0x7fff)!=0;
             }
             counts.invalid+=bad;counts.poison+=poison;counts.rgbNonzero+=lit;
+            counts.rgbVariation+=std::memcmp(actual,firstRgb,6)!=0;
             counts.rgbDifferent+=std::memcmp(actual,expected,6)!=0;
         } else counts.modified+=std::memcmp(actual,expected,s.pixelBytes)!=0;
     }
@@ -542,6 +544,7 @@ bool evaluateSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query*
         for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x) {
             auto* dst=upload.data()+size_t(y)*pitch+size_t(x)*stride;
             if(i==0&&chain!=Chain11::independent)probePixel(ProbeImage::color,x,y,frame,dst,w,!ldrChain(chain));
+            else if(i==1&&chain!=Chain11::independent)probePixel(ProbeImage::depth,x,y,frame,dst,w);
             else std::memcpy(dst,pixel,stride);
         }
         context->UpdateSubresource(sr.surfaces[i].texture.Get(),0,nullptr,upload.data(),pitch,0);
@@ -568,7 +571,7 @@ bool evaluateSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query*
     if(!mapped.pData||mapped.RowPitch<nrWidth*8u) {
         context->Unmap(output.readback.Get(),0); return false;
     }
-    UINT64 invalid=0,nonzero=0;
+    UINT64 invalid=0,nonzero=0,variation=0;
     const auto* bytes=static_cast<const unsigned char*>(mapped.pData);
     for(UINT y=0;y<nrHeight;++y)for(UINT x=0;x<nrWidth;++x) {
         std::uint16_t rgb[3]{};
@@ -579,12 +582,14 @@ bool evaluateSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query*
             lit|=(v&0x7fff)!=0;
         }
         invalid+=bad; nonzero+=lit;
+        variation+=std::memcmp(rgb,bytes,sizeof(rgb))!=0;
     }
     context->Unmap(output.readback.Get(),0);
-    std::printf("coexist_sr_readback frame=%u invalid_rgb=%llu nonzero_rgb=%llu\n",
-        frame,static_cast<unsigned long long>(invalid),static_cast<unsigned long long>(nonzero));
+    std::printf("coexist_sr_readback frame=%u invalid_rgb=%llu nonzero_rgb=%llu variation_rgb=%llu\n",
+        frame,static_cast<unsigned long long>(invalid),static_cast<unsigned long long>(nonzero),static_cast<unsigned long long>(variation));
     // RGB only: do not require DLSS to reconstruct alpha or differ from input.
-    return invalid==0&&nonzero==UINT64(nrWidth)*nrHeight;
+    return invalid==0&&nonzero==UINT64(nrWidth)*nrHeight&&
+        (chain==Chain11::independent||variation>UINT64(nrWidth)*nrHeight/100u);
 }
 void releaseSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query* event,SrControl11& sr) {
     context->ClearState();
@@ -713,8 +718,10 @@ bool createNr11(ID3D11Device* device,ID3D11DeviceContext* context,
             frame,static_cast<unsigned long long>(UINT64(width)*height),
             static_cast<unsigned long long>(counts.invalid),static_cast<unsigned long long>(counts.poison),
             static_cast<unsigned long long>(counts.rgbDifferent),static_cast<unsigned long long>(counts.modified));
+        if(chained)std::printf("nr_chain_rgb_nonzero=%llu variation=%llu\n",
+            static_cast<unsigned long long>(counts.rgbNonzero),static_cast<unsigned long long>(counts.rgbVariation));
         if(counts.invalid||counts.poison||counts.modified||!counts.rgbDifferent||
-           (chained&&counts.rgbNonzero!=UINT64(width)*height)) {
+           (chained&&(counts.rgbNonzero!=UINT64(width)*height||counts.rgbVariation<=UINT64(width)*height/100u))) {
             evaluationPositive=false;break;
         }
         if(pre) {

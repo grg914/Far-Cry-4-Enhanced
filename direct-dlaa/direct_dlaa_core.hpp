@@ -52,6 +52,15 @@ inline bool sameSizedResources(uint32_t rw, uint32_t rh, uint32_t ow, uint32_t o
     return rw && rh && ow >= rw && oh >= rh && rw == cachedRw && rh == cachedRh &&
         ow == cachedOw && oh == cachedOh;
 }
+// Classification used before ending scene jitter. Avoid Windows RPC macro names.
+enum class SubresPicture : uint8_t { unrelated, renderPicture, outputPicture };
+constexpr SubresPicture subresPicture(uint32_t w,uint32_t h,uint32_t rw,uint32_t rh,
+    uint32_t ow,uint32_t oh,uint32_t targets,bool haveRenderPicture) noexcept {
+    if(!w||!h||!rw||!rh||rw>=ow||rh>=oh||!targets)return SubresPicture::unrelated;
+    if(w==rw&&h==rh)return SubresPicture::renderPicture;
+    if(haveRenderPicture&&targets==1&&w==ow&&h==oh)return SubresPicture::outputPicture;
+    return SubresPicture::unrelated;
+}
 inline Viewport shiftedViewport(const Viewport& v, Jitter j) noexcept {
     Viewport out = v; out.x += j.x; out.y += j.y; return out;
 }

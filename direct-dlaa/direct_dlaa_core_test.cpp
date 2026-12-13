@@ -188,6 +188,14 @@ int main() {
     CHECK(engineRenderSize(0, .5f) == 0 && engineRenderSize(1920, -1.f) == 0);
     CHECK(sameSizedResources(1280,720,1920,1080,1280,720,1920,1080));
     CHECK(!sameSizedResources(1280,720,1924,1080,1280,720,1920,1080));
+    CHECK(subresPicture(1280,720,1280,720,1920,1080,2,false)==SubresPicture::renderPicture);
+    CHECK(subresPicture(1920,1080,1280,720,1920,1080,1,true)==SubresPicture::outputPicture);
+    CHECK(subresPicture(1920,1080,1280,720,1920,1080,1,false)==SubresPicture::unrelated);
+    CHECK(subresPicture(1920,1080,1280,720,1920,1080,2,true)==SubresPicture::unrelated);
+    CHECK(subresPicture(640,360,1280,720,1920,1080,1,true)==SubresPicture::unrelated);
+    CHECK(subresPicture(1280,719,1280,720,1920,1080,1,true)==SubresPicture::unrelated);
+    CHECK(subresPicture(1920,1080,1920,1080,1920,1080,1,true)==SubresPicture::unrelated);
+    CHECK(subresPicture(1280,720,1280,720,1920,1080,0,false)==SubresPicture::unrelated);
     const Viewport out{0,0,1920,1080,0,1};
     CHECK(fullOutputRaster(out,1920,1080,false,{}));
     CHECK(fullOutputRaster(out,1920,1080,true,{0,0,1920,1080}));
