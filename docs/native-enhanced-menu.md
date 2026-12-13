@@ -776,7 +776,7 @@ frame). Scene readers of a frame that drew the motion pass but no anchor are
 kept as miss candidates (`anchor_miss_candidate`) and adopted at their next
 appearance. Pre-readers are never adopted, as before.
 
-## Pass 264 — vegetation density and world loading rows (2026-12-13)
+## Pass 264 — vegetation density, world loading and blood rows (2026-12-13)
 
 Idea from the Improved Graphics mod (inspiration only, no file or value
 reused): its engine config sets denser vegetation per zone and wider world
@@ -788,6 +788,13 @@ rings. Our rows scale the game's own values:
 - 0x7E14 "Enhanced : distance de chargement du monde" (ini `world`):
   WorldConfig RingData (characters, landmarks near / far, terrain; 25 m
   steps) x1.5 / x2, the preload flag kept.
+
+- 0x7E15 "Enhanced : taches de sang" (ini `blood`): the blood decal of the
+  impact decal library (decal class vtable 0x275d070, record hidKey
+  1058545779 "Bdec_Medium/Bdec_Blood_splatter"; fLifeTime +0x4c, fSizeX/Y and
+  variances +0x64..+0x70; game 40 s, 1.1 +- 0.3 m): size x1.5 / x2, lifetime
+  x2 / x3, for new decals. Idea from Blood Size Splatter (inspiration only).
+  Logs `blood_decal`, `blood_apply`, `menu_apply_blood`.
 
 Engine config object: vtable 0x278e1d0 (sub-objects PhysicConfig +0x8,
 WorldConfig +0x80 vtable 0x278d618, ZoneConfig +0x100 vtable 0x278c700),

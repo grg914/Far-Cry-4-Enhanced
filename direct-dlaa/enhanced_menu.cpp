@@ -51,10 +51,10 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
     int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
-        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world};
+        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world, &s.blood};
     *fields[row] = value;
     return s;
 }
@@ -73,6 +73,8 @@ float verticalFromHorizontal(float horizontal, float aspect) noexcept {
 }
 float densityFactor(int density) noexcept { return density == 1 ? 1.5f : density == 2 ? 2.f : 1.f; }
 float worldFactor(int world) noexcept { return world == 1 ? 1.5f : world == 2 ? 2.f : 1.f; }
+float bloodSize(int blood) noexcept { return blood == 1 ? 1.5f : blood == 2 ? 2.f : 1.f; }
+float bloodLife(int blood) noexcept { return blood == 1 ? 2.f : blood == 2 ? 3.f : 1.f; }
 float sharpenAmount(int sharpen) noexcept { return sharpen == 1 ? 0.35f : sharpen == 2 ? 0.7f : 0.f; }
 float vibranceAmount(int vibrance) noexcept { return vibrance == 1 ? 0.15f : vibrance == 2 ? 0.3f : 0.f; }
 float groupFactor(Group g, int value, int field) noexcept {
@@ -234,6 +236,7 @@ const wchar_t* const kA2c[] = {L"Jeu d'origine", L"Niveau 2"};
 const wchar_t* const kPostLevels[] = {L"D\u00e9sactiv\u00e9e", L"L\u00e9g\u00e8re", L"Forte"};
 const wchar_t* const kDensity[] = {L"Jeu d'origine", L"Dense (x1,5)", L"Tr\u00e8s dense (x2)"};
 const wchar_t* const kWorld[] = {L"Jeu d'origine", L"\u00c9tendue (x1,5)", L"Tr\u00e8s \u00e9tendue (x2)"};
+const wchar_t* const kBlood[] = {L"Jeu d'origine", L"Plus grandes (x1,5)", L"Tr\u00e8s grandes (x2)"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
 const wchar_t* const kPostTarget[] = {L"Image du jeu (apr\u00e8s DLSS)", L"Image finale (avec l'interface)"};
 
@@ -278,6 +281,8 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Plus d'herbe, de buissons et de plantes dans chaque type de zone. S'applique aux zones charg\u00e9es ensuite (d\u00e9placez-vous ou rechargez). Co\u00fbte des FPS.", kDensity, 3, gShown.density);
     addSelector(kFirstIndex + 19, L"Enhanced : distance de chargement du monde",
         L"Far Cry Enhanced. Personnages, rep\u00e8res lointains et terrain charg\u00e9s plus loin autour du joueur. Plus de m\u00e9moire et de travail pour le moteur. Appliqu\u00e9 tout de suite.", kWorld, 3, gShown.world);
+    addSelector(kFirstIndex + 20, L"Enhanced : taches de sang",
+        L"Far Cry Enhanced. Taches de sang plus grandes sur le d\u00e9cor quand un ennemi est touch\u00e9, et qui restent plus longtemps (x2 ou x3). Pour les prochaines taches.", kBlood, 3, gShown.blood);
 }
 
 // A wrong address must end the menu, never the game.
@@ -387,6 +392,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
+    else if (row == 20) logLine("menu_apply_blood blood=%d", next.blood);
     else if (row >= 18) logLine("menu_apply_world density=%d world=%d", next.density, next.world);
     else if (row >= 12) logLine("menu_apply_post sharpen=%d vibrance=%d", next.sharpen, next.vibrance);
     else if (row >= 9) logLine("menu_apply_distances lod=%d vegetation=%d shadows=%d", next.lod, next.vegetation, next.shadows);
@@ -820,25 +826,87 @@ void applyEngine() noexcept {
         }
     }
 }
+// Pass 264: the blood decal of the impact decal library (decal.ndb record
+// "Bdec_Medium/Bdec_Blood_splatter", hidKey 1058545779 at +0x20), one object of
+// the decal class (vtable 0x275d070, fields registered at 0x6060a0: fLifeTime
+// +0x4c, bUniformSize +0x60, fSizeX +0x64, fSizeXVariance +0x68, fSizeY +0x6c,
+// fSizeYVariance +0x70). Game values in the dump: 40 s, 1.1 +- 0.3 m. Read
+// when a decal is spawned, so new decals follow the row. Idea from Blood Size
+// Splatter (inspiration only); factors are ours.
+constexpr uint32_t kRvaDecalVtable = 0x275d070, kBloodKey = 1058545779u;
+constexpr size_t kDecalKey = 0x20, kDecalLife = 0x4c, kDecalSize[4] = {0x64, 0x68, 0x6c, 0x70}, kDecalEnd = 0x78;
+struct BloodDecal { unsigned char* at; float gameLife, life; float gameSize[4], size[4]; };
+BloodDecal gBlood[4]{};
+std::atomic<unsigned> gBloodCount{0};
+unsigned gBloodLogs = 0;
+void noteBlood(uintptr_t* p) noexcept {
+    auto* at = reinterpret_cast<unsigned char*>(p);
+    const unsigned n = gBloodCount.load();
+    for (unsigned i = 0; i < n; ++i) if (gBlood[i].at == at) return;
+    if (n >= 4) return;
+    BloodDecal b{at, *field(at, kDecalLife), 0.f, {}, {}};
+    b.life = b.gameLife;
+    if (!(b.gameLife > 0.f && b.gameLife < 10000.f)) return;
+    for (int k = 0; k < 4; ++k) {
+        b.gameSize[k] = b.size[k] = *field(at, kDecalSize[k]);
+        if (!(b.gameSize[k] >= 0.f && b.gameSize[k] < 50.f)) return;
+    }
+    gBlood[n] = b;
+    gBloodCount = n + 1;
+    logLine("blood_decal at=%p life_s=%.1f size_m=%.2f+-%.2f/%.2f+-%.2f", static_cast<void*>(at), double(b.gameLife), double(b.gameSize[0]), double(b.gameSize[1]),
+        double(b.gameSize[2]), double(b.gameSize[3]));
+}
+void applyBlood() noexcept {
+    const uintptr_t vt = uintptr_t(gBase + kRvaDecalVtable);
+    const float sf = bloodSize(gShown.blood), lf = bloodLife(gShown.blood);
+    for (unsigned i = 0, n = gBloodCount.load(); i < n; ++i) {
+        BloodDecal& b = gBlood[i];
+        if (!b.at) continue;
+        if (*reinterpret_cast<const uintptr_t*>(b.at) != vt || *reinterpret_cast<const uint32_t*>(b.at + kDecalKey) != kBloodKey) {
+            logLine("blood_decal_gone at=%p", static_cast<void*>(b.at)); b.at = nullptr; continue;
+        }
+        bool changed = false;
+        auto* life = reinterpret_cast<volatile float*>(b.at + kDecalLife);
+        if (*life != b.life && *life > 0.f && *life < 10000.f) b.gameLife = *life;
+        const float lt = b.gameLife * lf;
+        if (*life != lt) { *life = lt; changed = true; }
+        b.life = lt;
+        for (int k = 0; k < 4; ++k) {
+            auto* v = reinterpret_cast<volatile float*>(b.at + kDecalSize[k]);
+            const float now = *v;
+            if (now != b.size[k] && now >= 0.f && now < 50.f) b.gameSize[k] = now;
+            const float t = b.gameSize[k] * sf;
+            if (now != t) { *v = t; changed = true; }
+            b.size[k] = t;
+        }
+        if (changed && gBloodLogs < 8) {
+            ++gBloodLogs;
+            logLine("blood_apply at=%p life_s=%.1f size_m=%.2f/%.2f", static_cast<void*>(b.at), double(b.life), double(b.size[0]), double(b.size[2]));
+        }
+    }
+}
 void guardedApplyStream() noexcept {
 #ifdef _MSC_VER
     __try { applyStream(); } __except (EXCEPTION_EXECUTE_HANDLER) { gConfigCount = 0; logLine("stream_failed exception"); }
     __try { applyEngine(); } __except (EXCEPTION_EXECUTE_HANDLER) { gEngineCount = 0; logLine("engine_failed exception"); }
+    __try { applyBlood(); } __except (EXCEPTION_EXECUTE_HANDLER) { gBloodCount = 0; logLine("blood_failed exception"); }
 #else
     applyStream();
     applyEngine();
+    applyBlood();
 #endif
 }
 
 unsigned scanRegion(uintptr_t* p, size_t n, uintptr_t vtable, uintptr_t vtable2, uintptr_t mine) noexcept {
     const uintptr_t cfgVtable = gStreamOk ? uintptr_t(gBase + kRvaConfigVtable) : 0, texRes = uintptr_t(gBase + kRvaTexResVtable);
     const uintptr_t engVtable = gStreamOk ? uintptr_t(gBase + kRvaEngineVtable) : 0, worldVt = uintptr_t(gBase + kRvaWorldVtable),
-        zoneVt = uintptr_t(gBase + kRvaZoneVtable);
+        zoneVt = uintptr_t(gBase + kRvaZoneVtable), decalVt = gStreamOk ? uintptr_t(gBase + kRvaDecalVtable) : 0;
     unsigned hits = 0;
     for (size_t i = 0; i < n; ++i) {
         const uintptr_t v = p[i];
         if (v == cfgVtable && i + kCfgEnd / 8 < n && p[i + kCfgTexRes / 8] == texRes) { noteConfig(p + i); continue; }
         if (v == engVtable && i + kEngEnd / 8 < n && p[i + kEngWorld / 8] == worldVt && p[i + kEngZone / 8] == zoneVt) { noteEngine(p + i); continue; }
+        if (v == decalVt && i + kDecalEnd / 8 < n && *reinterpret_cast<const uint32_t*>(p + i + kDecalKey / 8) == kBloodKey) { noteBlood(p + i); continue; }
         if (v != vtable || i + 0x128 / 8 >= n || p[i + 0x128 / 8] != vtable2) continue;
         if (InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(p + i), LONG64(mine), LONG64(vtable)) == LONG64(vtable)) {
             ++hits; logLine("menu_page at=%p region=%p size=0x%zx", static_cast<void*>(p + i), static_cast<void*>(p), n * sizeof(uintptr_t));
@@ -940,6 +1008,7 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "post_final")) { s.postFinal = clampInt(v, 0, 1, s.postFinal); any = true; }
             else if (!std::strcmp(line, "density")) { s.density = clampInt(v, 0, 2, s.density); any = true; }
             else if (!std::strcmp(line, "world")) { s.world = clampInt(v, 0, 2, s.world); any = true; }
+            else if (!std::strcmp(line, "blood")) { s.blood = clampInt(v, 0, 2, s.blood); any = true; }
         }
         line = next;
     }
@@ -954,10 +1023,10 @@ bool save(const Settings& s) noexcept {
         "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
         "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M; af16 0 jeu 1 16x\r\n"
         "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3; sharp 0 jeu 1 -1 2 -2\r\n"
-        "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte; fov 0 jeu 1 90 2 100 3 110 4 120 degres; a2c 0 jeu 1 niveau 2; dof 0 jeu 1 sans flou; post_final 0 image du jeu 1 image finale; density / world 0 jeu 1 x1.5 2 x2\r\n"
+        "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte; fov 0 jeu 1 90 2 100 3 110 4 120 degres; a2c 0 jeu 1 niveau 2; dof 0 jeu 1 sans flou; post_final 0 image du jeu 1 image finale; density / world 0 jeu 1 x1.5 2 x2; blood 0 jeu 1 x1.5 2 x2\r\n"
         "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
-        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world);
+        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\n",
+        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -1034,9 +1103,9 @@ HRESULT install(const Settings& active) noexcept {
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d", active.mode,
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d", active.mode,
         active.preset, active.reflex, active.counter, active.af, active.stream, active.mip0, active.detail, active.sharp, active.lod, active.vegetation,
-        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world);
+        active.shadows, active.sharpen, active.vibrance, active.fov, active.a2c, active.dof, active.postFinal, active.density, active.world, active.blood);
     return S_OK;
 }
 
