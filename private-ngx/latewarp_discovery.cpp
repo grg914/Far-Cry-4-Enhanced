@@ -1,5 +1,6 @@
 // Standalone D3D11-only Latewarp discovery. No game hooks, direct snippet
-// load, feature creation, evaluation, or private NR definitions.
+// load or private NR definitions. Optional public-SDK execution is isolated,
+// explicitly requested, and uses a community D3D12 recipe as a D3D11 candidate.
 // Existing FC4 NR diagnostic file guards reused; new signature verification.
 // Runtime reference hash from chasmlol/reflex2-warp-lab c29f1c27, not
 // proof of compatibility or permission to use NVIDIA's runtime.
@@ -13,6 +14,12 @@
 #include <wrl/client.h>
 #include <nvsdk_ngx.h>
 #include <nvsdk_ngx_params.h>
+#ifdef FC4_LATEWARP_PUBLIC_EXECUTION
+#include <DirectXMath.h>
+#include <vector>
+#include <cstdint>
+#include <cmath>
+#endif
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -173,10 +180,172 @@ bool modules(const fs::path& sr,const fs::path& warp,bool& exact) {
     exact=s==ModuleState::pinned&&w==ModuleState::pinned;
     return s!=ModuleState::unexpected&&w!=ModuleState::unexpected;
 }
+#ifdef FC4_LATEWARP_PUBLIC_EXECUTION
+// An original, standalone candidate using the public general NGX API and
+// documented community D3D12 parameter names (chasmlol/reflex2-warp-lab,
+// c29f1c27d216b9abbae4af7fc57222e38c81eeb3). Native D3D11 is unverified.
+// No borrowed app ID, private SDK ABI guessing, game resources or direct DLL calls.
+constexpr UINT testW=1280,testH=720;
+[[noreturn]] void warpAbort(const char* why) {
+    std::puts(why); std::fflush(stdout); ExitProcess(13);
+}
+void warpRetire(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Query* q) {
+    c->End(q); c->Flush();
+    const ULONGLONG start=GetTickCount64();
+    for(;;) {
+        BOOL done=FALSE;
+        const HRESULT hr=c->GetData(q,&done,sizeof(done),D3D11_ASYNC_GETDATA_DONOTFLUSH);
+        if(hr==S_OK&&done&&SUCCEEDED(d->GetDeviceRemovedReason()))return;
+        if(FAILED(hr)||FAILED(d->GetDeviceRemovedReason())||GetTickCount64()-start>=30000)
+            warpAbort("latewarp_retire_failed_or_timeout");
+        Sleep(1);
+    }
+}
+struct WarpSurface {
+    ComPtr<ID3D11Texture2D> tex,read;
+};
+bool warpSurface(ID3D11Device* d,DXGI_FORMAT format,bool output,WarpSurface& s) {
+    UINT flags=0;
+    if(FAILED(d->CheckFormatSupport(format,&flags))||!(flags&D3D11_FORMAT_SUPPORT_TEXTURE2D)||
+        !(flags&D3D11_FORMAT_SUPPORT_SHADER_LOAD)||
+        (output&&!(flags&D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)))return false;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width=testW; td.Height=testH; td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+    td.Format=format; td.Usage=D3D11_USAGE_DEFAULT;
+    td.BindFlags=D3D11_BIND_SHADER_RESOURCE|(output?D3D11_BIND_UNORDERED_ACCESS:0u);
+    if(FAILED(d->CreateTexture2D(&td,nullptr,s.tex.GetAddressOf())))return false;
+    td.BindFlags=0; td.Usage=D3D11_USAGE_STAGING; td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    return SUCCEEDED(d->CreateTexture2D(&td,nullptr,s.read.GetAddressOf()));
+}
+void warpFullRegions(NVSDK_NGX_Parameter* p) {
+    for(const char* key:{"Latewarp.Backbuffer","Latewarp.HudlessColor","Latewarp.UIColorAlpha",
+        "Latewarp.Depth","Latewarp.MV","Latewarp.Output","Latewarp.NoWarpMask"}) {
+        char name[128];
+        for(const char* suffix:{"Subrect.Base.X","Subrect.Base.Y","Subrect.Width","Subrect.Height"}) {
+            const int n=std::snprintf(name,sizeof(name),"%s.%s",key,suffix);
+            if(n<0||size_t(n)>=sizeof(name))warpAbort("latewarp_parameter_name_invalid");
+            const UINT value=std::strcmp(suffix,"Subrect.Width")==0?testW:
+                std::strcmp(suffix,"Subrect.Height")==0?testH:0u;
+            NVSDK_NGX_Parameter_SetUI(p,name,value);
+        }
+    }
+}
+bool warpRead(ID3D11DeviceContext* c,WarpSurface& s,std::vector<uint32_t>& pixels) {
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if(FAILED(c->Map(s.read.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m)))return false;
+    if(!m.pData||m.RowPitch<testW*4u){c->Unmap(s.read.Get(),0);return false;}
+    const auto* data=static_cast<const unsigned char*>(m.pData);
+    for(UINT y=0;y<testH;++y)std::memcpy(pixels.data()+size_t(y)*testW,data+size_t(y)*m.RowPitch,testW*4u);
+    c->Unmap(s.read.Get(),0);
+    return true;
+}
+bool rgbNear(uint32_t a,uint32_t b) {
+    for(unsigned shift=0;shift<24;shift+=8) {
+        const int delta=int((a>>shift)&255u)-int((b>>shift)&255u);
+        if(delta<-3||delta>3)return false;
+    }
+    return true;
+}
+bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const fs::path& warp) {
+    // Same geometry, no HUD, static depth, a high-contrast deterministic scene.
+    // Only the target camera changes between the two evaluations.
+    std::array<WarpSurface,5> s{}; // scene, transparent UI, depth, motion, output
+    const DXGI_FORMAT formats[]{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,
+        DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R8G8B8A8_UNORM};
+    for(unsigned i=0;i<s.size();++i)if(!warpSurface(d,formats[i],i==4,s[i]))return false;
+    D3D11_QUERY_DESC qd{}; qd.Query=D3D11_QUERY_EVENT;
+    ComPtr<ID3D11Query> q;
+    if(FAILED(d->CreateQuery(&qd,q.GetAddressOf())))return false;
+    const size_t count=size_t(testW)*testH;
+    constexpr uint32_t poison=0x13579bdfu;
+    std::vector<uint32_t> scene(count),zero(count,0u),marker(count,poison),baseline(count),output(count),check(count);
+    std::vector<float> depth(count,0.95f);
+    for(UINT y=0;y<testH;++y)for(UINT x=0;x<testW;++x) {
+        const UINT stripe=((x/23u)+(y/31u))&1u;
+        scene[size_t(y)*testW+x]=0xff000000u|(stripe?0x002030d0u:0x00d0a030u)|((x/16u)&15u);
+    }
+    c->UpdateSubresource(s[0].tex.Get(),0,nullptr,scene.data(),testW*4u,0);
+    c->UpdateSubresource(s[1].tex.Get(),0,nullptr,zero.data(),testW*4u,0);
+    c->UpdateSubresource(s[2].tex.Get(),0,nullptr,depth.data(),testW*4u,0);
+    c->UpdateSubresource(s[3].tex.Get(),0,nullptr,zero.data(),testW*4u,0);
+    auto pinned=[&](){bool exact=false;return modules(sr,warp,exact)&&exact;};
+    if(!pinned())return false;
+    NVSDK_NGX_Parameter* params=nullptr;
+    const auto alloc=NVSDK_NGX_D3D11_AllocateParameters(&params);
+    std::printf("latewarp_public_alloc result=0x%08x nonnull=%d\n",unsigned(alloc),params?1:0);
+    if(alloc!=NVSDK_NGX_Result_Success||!params)warpAbort("latewarp_map_refused_or_partial");
+    NVSDK_NGX_Parameter_SetUI(params,"Latewarp.Output.Width",testW);
+    NVSDK_NGX_Parameter_SetUI(params,"Latewarp.Output.Height",testH);
+    NVSDK_NGX_Handle* feature=nullptr;
+    const auto created=NVSDK_NGX_D3D11_CreateFeature(c,NVSDK_NGX_Feature_Reserved15,params,&feature);
+    std::printf("latewarp_public_create result=0x%08x nonnull=%d\n",unsigned(created),feature?1:0);
+    if(created!=NVSDK_NGX_Result_Success||!feature||!pinned())warpAbort("latewarp_create_inconclusive");
+    warpRetire(d,c,q.Get());
+    using namespace DirectX;
+    XMFLOAT4X4 rendered{},projection{},target{};
+    XMStoreFloat4x4(&rendered,XMMatrixIdentity());
+    XMStoreFloat4x4(&projection,XMMatrixPerspectiveFovLH(XMConvertToRadians(65.f),float(testW)/float(testH),0.1f,100.f));
+    bool good=true;
+    for(unsigned frame=0;frame<2;++frame) {
+        c->ClearState();
+        c->UpdateSubresource(s[4].tex.Get(),0,nullptr,marker.data(),testW*4u,0);
+        XMStoreFloat4x4(&target,XMMatrixRotationY(frame?XMConvertToRadians(3.f):0.f));
+        const char* names[]{"Latewarp.HudlessColor","Latewarp.UIColorAlpha","Depth","MotionVectors","Output"};
+        for(unsigned i=0;i<s.size();++i)NVSDK_NGX_Parameter_SetD3d11Resource(params,names[i],s[i].tex.Get());
+        NVSDK_NGX_Parameter_SetD3d11Resource(params,"Latewarp.Backbuffer",s[0].tex.Get());
+        NVSDK_NGX_Parameter_SetD3d11Resource(params,"Latewarp.NoWarpMask",nullptr);
+        warpFullRegions(params);
+        NVSDK_NGX_Parameter_SetVoidPointer(params,"Latewarp.MatrixBuffer",nullptr);
+        NVSDK_NGX_Parameter_SetVoidPointer(params,"Latewarp.WorldToViewMatrix",&target);
+        NVSDK_NGX_Parameter_SetVoidPointer(params,"Latewarp.ViewToClipMatrix",&projection);
+        NVSDK_NGX_Parameter_SetVoidPointer(params,"Latewarp.PrevRenderedWorldToViewMatrix",&rendered);
+        NVSDK_NGX_Parameter_SetVoidPointer(params,"Latewarp.PrevRenderedViewToClipMatrix",&projection);
+        NVSDK_NGX_Parameter_SetUI(params,"Latewarp.DepthInverted",0u);
+        NVSDK_NGX_Parameter_SetUI(params,"Latewarp.EvalFlags",0u);
+        NVSDK_NGX_Parameter_SetUI(params,"Latewarp.UsePremultiplyUIAlpha",0u);
+        NVSDK_NGX_Parameter_SetUI(params,"Latewarp.IsRenderedFrame",0u);
+        NVSDK_NGX_Parameter_SetUI(params,"Latewarp.FrameID",frame+1u);
+        if(!pinned())warpAbort("latewarp_module_changed_before_eval");
+        const auto er=NVSDK_NGX_D3D11_EvaluateFeature(c,feature,params,nullptr);
+        std::printf("latewarp_public_eval frame=%u result=0x%08x\n",frame,unsigned(er));
+        if(er!=NVSDK_NGX_Result_Success||!pinned())warpAbort("latewarp_eval_inconclusive");
+        c->ClearState();
+        for(auto& surface:s)c->CopyResource(surface.read.Get(),surface.tex.Get());
+        warpRetire(d,c,q.Get());
+        if(!warpRead(c,s[4],output))warpAbort("latewarp_output_read_failed");
+        size_t unchanged=0,unwritten=0,changed=0;
+        for(size_t i=0;i<count;++i) {
+            unchanged+=rgbNear(output[i],scene[i]); unwritten+=output[i]==poison;
+            if(frame)changed+=!rgbNear(output[i],baseline[i]);
+        }
+        bool inputsOk=true;
+        for(unsigned i=0;i<4;++i) {
+            if(!warpRead(c,s[i],check))warpAbort("latewarp_input_read_failed");
+            const void* expected=i==0?static_cast<const void*>(scene.data()):i==2?static_cast<const void*>(depth.data()):static_cast<const void*>(zero.data());
+            inputsOk=inputsOk&&std::memcmp(check.data(),expected,count*4u)==0;
+        }
+        std::printf("latewarp_public_pixels frame=%u total=%zu same_scene=%zu changed_camera=%zu poison=%zu inputs_preserved=%d\n",
+            frame,count,unchanged,changed,unwritten,inputsOk?1:0);
+        good=good&&inputsOk&&!unwritten&&(frame?changed>count/100:unchanged>count*95/100);
+        if(!frame)baseline=output;
+        if(!good)break;
+    }
+    c->ClearState();
+    if(NVSDK_NGX_D3D11_ReleaseFeature(feature)!=NVSDK_NGX_Result_Success)warpAbort("latewarp_release_failed");
+    if(NVSDK_NGX_D3D11_DestroyParameters(params)!=NVSDK_NGX_Result_Success)warpAbort("latewarp_map_destroy_failed");
+    warpRetire(d,c,q.Get());
+    std::puts(good?"latewarp_public_synthetic_camera_response_positive_only":"latewarp_public_synthetic_camera_response_inconclusive");
+    return good;
+}
+#endif
 int run(int argc,wchar_t** argv) {
-    const bool initialized=argc==6&&std::wstring_view(argv[5])==L"--initialized-discovery";
+    const bool execute=argc==6&&std::wstring_view(argv[5])==L"--evaluate-public-d3d11";
+#ifndef FC4_LATEWARP_PUBLIC_EXECUTION
+    if(execute){std::puts("latewarp_public_execution_not_built");return 2;}
+#endif
+    const bool initialized=execute||(argc==6&&std::wstring_view(argv[5])==L"--initialized-discovery");
     if((argc!=5&&!initialized)||std::wstring_view(argv[1])!=L"--confirm-authorized-latewarp-use") {
-        std::puts("Usage: fc4_private_latewarp_discovery --confirm-authorized-latewarp-use <own-project-guid> <trusted-runtime-dir> <empty-private-data-dir> [--initialized-discovery]");
+        std::puts("Usage: fc4_private_latewarp_discovery --confirm-authorized-latewarp-use <own-project-guid> <trusted-runtime-dir> <empty-private-data-dir> [--initialized-discovery|--evaluate-public-d3d11]");
         return 2;
     }
     std::string project;
@@ -257,11 +426,20 @@ int run(int argc,wchar_t** argv) {
         if(NVSDK_NGX_D3D11_DestroyParameters(caps)!=NVSDK_NGX_Result_Success){std::fflush(stdout);ExitProcess(9);}
     }
     if(!modules(sr,warp,exact)){std::fflush(stdout);ExitProcess(4);}
+    bool executed=false;
+#ifdef FC4_LATEWARP_PUBLIC_EXECUTION
+    if(execute&&srAfter&&srCap&&warpBefore&&warpAfter&&exactAfterDiscovery&&exact)
+        executed=warpExecute(device.Get(),context.Get(),sr,warp);
+#endif
     const bool deviceHealthy=SUCCEEDED(device->GetDeviceRemovedReason());
     const auto shutdown=NVSDK_NGX_D3D11_Shutdown1(device.Get());
     std::printf("shutdown result=0x%08x\n",static_cast<unsigned>(shutdown));
     if(shutdown!=NVSDK_NGX_Result_Success){std::fflush(stdout);ExitProcess(9);}
     if(!modules(sr,warp,exact))return 4;
+    if(execute) {
+        std::puts("public_d3d11_execution_candidate; no FC4 game, late input sampling or latency validation");
+        return executed&&deviceHealthy?0:14;
+    }
     std::puts("initialized_discovery_only; no Latewarp capability keys, creation, evaluation or support proof");
     return srAfter&&srCap&&warpAfter&&exactAfterDiscovery&&deviceHealthy?0:10;
 }
