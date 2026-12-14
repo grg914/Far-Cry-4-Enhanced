@@ -6,6 +6,7 @@
 #include "../src/streamline_loader.hpp"
 #include "../src/dunia_conversion.hpp"
 #include "latewarp_d3d11_feature.hpp"
+#include "latewarp_submission.hpp"
 #include <nvsdk_ngx_helpers.h>
 #include <dxgi.h>
 #include <wrl/client.h>
@@ -65,7 +66,8 @@ public:
         HRESULT hr = init(c,false);
         if (FAILED(hr)) { broken_ = true; return hr; }
         // Future warp caller must retire its own handles before SR changes.
-        if(latewarp_.hasMap()||latewarp_.hasFeature())return E_FAIL;
+        if(latewarp_.hasMap()||latewarp_.hasFeature()||
+           (warpSubmission_.state()!=fc4warp::Submission::State::idle&&!warpSubmission_.ready(c)))return E_FAIL;
         releaseFeature();
         UINT rw = 0, rh = 0, maxw = 0, maxh = 0, minw = 0, minh = 0; float sharp = 0;
         // DLAA: render size == output size. Quality: the render size chosen by
@@ -142,16 +144,24 @@ public:
         }
         if(fc4warp::sessionAction(session_,boundary.nativeWithoutSr,sessionOwner(c))!=fc4warp::SessionAction::reuse||
            !latewarp_.updateOther(c,params_,feature_,caps_))return false;
+        // Caller proof covers its HUD/publication work; the backend also
+        // requires its own completed event for prior SDK operations.
+        if(!warpSubmission_.ready(c))return false;
         const auto action=latewarp_.plan(c,w,h,boundary.previousWorkRetired);
         if(action==fc4warp::ExtentAction::refuse||!ensureWarpModules(c))return false;
         if(action==fc4warp::ExtentAction::reuse)return warpModulesExact();
-        if(action==fc4warp::ExtentAction::retireThenCreate&&!retireLatewarp(c,true))return false;
+        if(action==fc4warp::ExtentAction::retireThenCreate){
+            (void)retireLatewarp(c,true);return false; // recreate only after release event
+        }
+        if(!warpSubmission_.begin(c))return false;
         NVSDK_NGX_Result result{};
-        if(!latewarp_.allocate(c,warpModulesExact(),result))return false;
-        if(!warpModulesExact()||!healthy(c)){latewarp_.quarantine();return false;}
-        if(!latewarp_.create(c,w,h,true,result)){latewarp_.quarantine();return false;}
-        if(!warpModulesExact()||!healthy(c)){latewarp_.quarantine();return false;}
-        return true;
+        if(!latewarp_.allocate(c,warpModulesExact(),result)||!warpModulesExact()||!healthy(c)||
+           !latewarp_.create(c,w,h,true,result)||!warpModulesExact()||!healthy(c)){
+            quarantineWarp();return false;
+        }
+        if(!warpSubmission_.end(c)){quarantineWarp();return false;}
+        return true; // creation submitted; evaluation waits for its event without blocking
+
     }
     bool evaluateLatewarp(ID3D11DeviceContext* c,const fc4warp::D3D11Feature::Input& in,
                           const WarpLiveBoundary& boundary) noexcept override {
@@ -161,28 +171,39 @@ public:
            !latewarp_.readyFor(c,in.width,in.height)||!latewarp_.updateOther(c,params_,feature_,caps_))return false;
         // Caller must supply qualified transparent UI; external HUD separate.
         // No live proof of UI or motion semantics currently exists.
-        if(!warpModulesExact()||!healthy(c)){latewarp_.quarantine();return false;}
+        if(!warpModulesExact()||!healthy(c)){quarantineWarp();return false;}
+        if(!warpSubmission_.begin(c))return false;
+        fc4warp::D3D11Feature::Input held{};
+        if(!warpSubmission_.retain(c,in,held)){warpSubmission_.cancelUnused(c);return false;}
         NVSDK_NGX_Result result{};
-        if(!latewarp_.evaluate(c,in,true,result))return false;
-        if(!warpModulesExact()||!healthy(c)){latewarp_.quarantine();return false;}
+        if(!latewarp_.evaluate(c,held,true,result)||!warpModulesExact()||!healthy(c)){
+            quarantineWarp();return false;
+        }
+        if(!warpSubmission_.end(c)){quarantineWarp();return false;}
         return true; // submission only; not retirement or publication
     }
     bool retireLatewarp(ID3D11DeviceContext* c,bool retired) noexcept override {
-        if(!retired||!sessionOwner(c)||!latewarp_.updateOther(c,params_,feature_,caps_))return false;
+        if(!retired||!sessionOwner(c)||!latewarp_.updateOther(c,params_,feature_,caps_)||
+           !warpSubmission_.ready(c))return false;
         if(!latewarp_.hasMap()&&!latewarp_.hasFeature())return true;
-        if(!warpModulesExact()||!healthy(c)){latewarp_.quarantine();return false;}
-        if(!latewarp_.releaseRetired(c,true,true))return false;
-        if(!warpModulesExact()||!healthy(c)){latewarp_.quarantine();return false;}
-        return true;
+        if(!warpModulesExact()||!healthy(c)){quarantineWarp();return false;}
+        if(!warpSubmission_.begin(c))return false;
+        if(!latewarp_.releaseRetired(c,true,true)||!warpModulesExact()||!healthy(c)){
+            quarantineWarp();return false;
+        }
+        if(!warpSubmission_.end(c)){quarantineWarp();return false;}
+        return false; // release submitted; next nonblocking poll confirms retirement
     }
-    void release(ID3D11DeviceContext*) noexcept override {
-        if(latewarp_.hasMap()||latewarp_.hasFeature()){
+    void release(ID3D11DeviceContext* c) noexcept override {
+        if(latewarp_.hasMap()||latewarp_.hasFeature()||
+           (warpSubmission_.state()!=fc4warp::Submission::State::idle&&!warpSubmission_.ready(c))){
             note("ngx_sr_release_refused_warp_not_retired\r\n");return;
         }
         releaseFeature();
     }
 
 private:
+    void quarantineWarp() noexcept {latewarp_.quarantine();warpSubmission_.quarantine();}
     static bool healthy(ID3D11DeviceContext* c) noexcept {
         if(!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
         ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
@@ -320,6 +341,7 @@ private:
         DWORD w = 0; WriteFile(f, line, DWORD(std::strlen(line)), &w, nullptr); CloseHandle(f);
     }
     fc4warp::D3D11Feature latewarp_;
+    fc4warp::Submission warpSubmission_;
     fc4::VerifiedFile pinned_,warpPin_;
     std::wstring directory_, data_,warpPath_;
     bool warpAttempted_{},warpPinned_{},warpDiscovered_{};

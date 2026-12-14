@@ -2,6 +2,7 @@
 #include "latewarp_hud_witness.hpp"
 #include "latewarp_hud_composite.hpp"
 #include "latewarp_query_boundary.hpp"
+#include "../private-ngx/latewarp_submission.hpp"
 #include <vector>
 #include <array>
 #include <cstdio>
@@ -180,5 +181,23 @@ int main(){
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     if(!compositeTest(d.Get(),c.Get()))return 15;
     if(!queryBoundaryTest(d.Get(),c.Get()))return 18;
+    // The exact live-backend event helper: no SDK, real WARP event and
+    // owned copies of all four matrices. Flush/wait only in this fixture.
+    fc4warp::Submission work;
+    using WorkState=fc4warp::Submission::State;
+    float a[16]{},bmat[16]{},v[16]{},p[16]{};a[0]=1.f;bmat[0]=2.f;v[0]=3.f;p[0]=4.f;
+    fc4warp::Submission::Input raw{t[0].Get(),t[1].Get(),t[2].Get(),t[3].Get(),t[0].Get(),
+        a,bmat,v,p,8,8,1},held{};
+    if(!work.begin(c.Get())||work.ready(c.Get())||work.begin(c.Get())||
+       !work.retain(c.Get(),raw,held)||held.targetView==a||held.renderedProjection==p)return 20;
+    a[0]=9.f;p[0]=9.f;
+    if(static_cast<float*>(held.targetView)[0]!=1.f||static_cast<float*>(held.targetProjection)[0]!=2.f||
+       static_cast<float*>(held.renderedView)[0]!=3.f||static_cast<float*>(held.renderedProjection)[0]!=4.f)return 21;
+    c->CopyResource(stage.Get(),t[0].Get());
+    if(!work.end(c.Get())||work.state()!=WorkState::pending||work.end(c.Get()))return 22;
+    c->Flush();const auto retireStart=GetTickCount64();
+    while(!work.ready(c.Get())&&GetTickCount64()-retireStart<2000)Sleep(1);
+    if(work.state()!=WorkState::idle||!work.begin(c.Get())||!work.cancelUnused(c.Get())||!work.begin(c.Get()))return 23;
+    work.quarantine();if(work.ready(c.Get())||work.begin(c.Get())||work.state()!=WorkState::terminal)return 24;
     std::puts("Latewarp same-frame private capture: identity, stale, ambiguous and pixel checks passed.");return 0;
 }

@@ -22,7 +22,9 @@ namespace fc4direct {
 
 // Future live caller contract; no current producer establishes these facts.
 // WarpCameraObservation is NOT a live input. Caller must retain resources
-// and matrices until GPU retirement; isolate state and never publish failure.
+// and matrices for its downstream HUD/publication work; the private backend
+// independently retains its SDK inputs and verifies its own event retirement.
+// Isolate state and never publish failure.
 struct WarpLiveBoundary {
     unsigned frame{};
     bool querySafe{},isolatedState{},privateResources{},independentLatePose{};
