@@ -144,5 +144,45 @@ int main(){
     if(!preShadow(19,false)||!cap.begin(c.Get(),dyn.Get(),19,64,36)||!shadowUpload(b)||
        cap.currentCpuResult(c.Get(),19,true)!=WarpCameraResult::none||!cap.seal(c.Get(),19,true)||
        poll(obs,discards)!=WarpCameraResult::viewChanged||producer.cpuPair)return 38;
-    std::puts("Latewarp GPU/CPU camera snapshots: pre-draw upload, current pair, mismatch, stale/ambiguous refusal, nonblocking poll passed.");return 0;
+    // Real D3D11 bindings after a candidate late update: any
+    // unclassified graphics/compute consumer invalidates the whole pair.
+    for(unsigned mode=0;mode<7;++mode){
+        c->ClearState();const std::uint64_t f=20+mode;
+        c->UpdateSubresource(buffer.Get(),0,nullptr,a.data(),0,0);
+        cap.noteFullUpdate(c.Get(),buffer.Get(),nullptr,a.data(),f);
+        if(!cap.begin(c.Get(),buffer.Get(),f,64,36))return 39;
+        c->UpdateSubresource(buffer.Get(),0,nullptr,b.data(),0,0);
+        cap.noteFullUpdate(c.Get(),buffer.Get(),nullptr,b.data(),f);
+        ID3D11Buffer* cb=mode==6?other.Get():buffer.Get();
+        switch(mode){
+        case 0:c->VSSetConstantBuffers(3,1,&cb);break;
+        case 1:c->PSSetConstantBuffers(7,1,&cb);break;
+        case 2:c->GSSetConstantBuffers(13,1,&cb);break;
+        case 3:c->HSSetConstantBuffers(4,1,&cb);break;
+        case 4:c->DSSetConstantBuffers(1,1,&cb);break;
+        case 5:c->CSSetConstantBuffers(6,1,&cb);break;
+        case 6:c->PSSetConstantBuffers(7,1,&cb);break;
+        }
+        if(cap.noteBoundConsumer(c.Get(),mode==5)!=(mode!=6))return 40;
+        c->ClearState();
+        if(mode!=6){
+            if(cap.currentCpuResult(c.Get(),f,true)!=WarpCameraResult::none||cap.seal(c.Get(),f,true))return 41;
+        }else{
+            if(cap.currentCpuResult(c.Get(),f,true)!=WarpCameraResult::viewChanged||
+               !cap.seal(c.Get(),f,true)||poll(obs,discards)!=WarpCameraResult::viewChanged||
+               !producer.cpuMatchesGpu)return 42;
+        }
+    }
+    // A recognized draw folds the new camera into the render phase;
+    // merely binding that already-consumed version must not reject it.
+    c->UpdateSubresource(buffer.Get(),0,nullptr,a.data(),0,0);
+    if(!cap.begin(c.Get(),buffer.Get(),27,64,36))return 43;
+    c->UpdateSubresource(buffer.Get(),0,nullptr,b.data(),0,0);
+    cap.noteFullUpdate(c.Get(),buffer.Get(),nullptr,b.data(),27);
+    if(!cap.begin(c.Get(),buffer.Get(),27,64,36))return 44;
+    ID3D11Buffer* rendered=buffer.Get();c->VSSetConstantBuffers(0,1,&rendered);
+    if(cap.noteBoundConsumer(c.Get(),false)||!cap.seal(c.Get(),27,true)||
+       poll(obs,discards)!=WarpCameraResult::same)return 45;
+    c->ClearState();
+    std::puts("Latewarp camera: pre-draw upload, current pair, GPU comparison and unclassified consumer refusal passed.");return 0;
 }

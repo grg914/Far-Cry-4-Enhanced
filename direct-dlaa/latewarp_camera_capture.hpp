@@ -146,6 +146,33 @@ public:
         if(source_&&owner_.Get()==c)ambiguous_=true;
         if(c&&c==preOwner_.Get())clearPreDraw();
     }
+    // A write after the last recognized camera draw is not necessarily
+    // late input: any subsequent unclassified draw/dispatch may consume
+    // that buffer (weapon, shadow, UI, etc.). Inspect bindings only during
+    // this narrow diagnostic interval. Binding is conservatively treated
+    // as possible consumption, not proof the shader actually read it.
+    bool noteBoundConsumer(ID3D11DeviceContext* c,bool compute) noexcept {
+        if(!c||!source_||owner_.Get()!=c||pending_||ambiguous_||
+           (!mapOpen_&&!updatesAfterDraw_&&!discardsAfterDraw_))return false;
+        constexpr UINT n=D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT;
+        ID3D11Buffer* bound[n]{};
+        auto match=[&]() noexcept {
+            bool found=false;
+            for(auto*& b:bound){if(b){found|=b==source_.Get();b->Release();b=nullptr;}}
+            return found;
+        };
+        bool found=false;
+        if(compute){c->CSGetConstantBuffers(0,n,bound);found=match();}
+        else {
+            c->VSGetConstantBuffers(0,n,bound);found=match();
+            if(!found){c->PSGetConstantBuffers(0,n,bound);found=match();}
+            if(!found){c->GSGetConstantBuffers(0,n,bound);found=match();}
+            if(!found){c->HSGetConstantBuffers(0,n,bound);found=match();}
+            if(!found){c->DSGetConstantBuffers(0,n,bound);found=match();}
+        }
+        if(found)ambiguous_=true;
+        return found;
+    }
     // A synchronous same-frame candidate, not independent late input
     // proof and not a live NGX input. The first recognized draw cannot
     // manufacture CPU bytes; both phases require observed full uploads.
