@@ -17,7 +17,7 @@ public:
     // site records map completion, not the actual CPU store instruction.
     struct ProducerWitness {
         fc4native::StartupCaller draw{},renderUpdate{},renderMap{},renderUnmap{},lateUpdate{},lateMap{},lateUnmap{};
-        unsigned unknownSites{},budgetExceeded{},lateEvents{};
+        unsigned unknownSites{},budgetExceeded{},lateEvents{},consumerRoles{},lastConsumerRole{};
         bool cpuPair{},cpuMatchesGpu{},colorPaired{};
         WarpCameraResult cpuResult{WarpCameraResult::none};
     };
@@ -29,8 +29,8 @@ public:
         pending_=ambiguous_=false;read_[0]=read_[1]=false;updatesAfterDraw_=discardsAfterDraw_=0;mapOpen_=false;dynamic_=false;provenance_={};sites_={};
         cpuRenderValid_=cpuLateValid_=false;clearPreDraw();
     }
-    bool begin(ID3D11DeviceContext* c,Buffer* source,std::uint64_t frame,unsigned w,unsigned h,const void* caller=nullptr) noexcept {
-        if(pending_||ambiguous_||!c||!source||!w||!h||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
+    bool begin(ID3D11DeviceContext* c,Buffer* source,std::uint64_t frame,unsigned w,unsigned h,const void* caller=nullptr,unsigned consumerRole=1) noexcept {
+        if(pending_||ambiguous_||!c||!source||!w||!h||(consumerRole!=1&&consumerRole!=2)||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
         if(source_){
             if(source_.Get()==source&&frame_==frame&&owner_.Get()==c&&width_==w&&height_==h&&!mapOpen_){
                 // Refresh render snapshot only when a recognized write occurred
@@ -48,6 +48,7 @@ public:
                 if(updatesAfterDraw_)provenance_.renderUpdate=provenance_.lateUpdate;
                 if(discardsAfterDraw_){provenance_.renderMap=provenance_.lateMap;provenance_.renderUnmap=provenance_.lateUnmap;}
                 provenance_.lateUpdate={};provenance_.lateMap={};provenance_.lateUnmap={};provenance_.lateEvents=0;
+                provenance_.consumerRoles|=consumerRole;provenance_.lastConsumerRole=consumerRole;
                 provenance_.draw=site(caller);
                 updatesAfterDraw_=discardsAfterDraw_=0;return true;
             }
@@ -64,6 +65,7 @@ public:
            FAILED(device->CreateBuffer(&s,nullptr,staging_[1].ReleaseAndGetAddressOf()))){invalidate();return false;}
         owner_=c;source_=source;frame_=frame;width_=w;height_=h;dynamic_=d.Usage==D3D11_USAGE_DYNAMIC;
         c->CopyResource(staging_[0].Get(),source);
+        provenance_.consumerRoles=provenance_.lastConsumerRole=consumerRole;
         provenance_.draw=site(caller);
         // A full completed CPU upload before the first recognized draw can
         // seed its rendered candidate. Still compare independently to GPU.

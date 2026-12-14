@@ -194,5 +194,23 @@ int main(){
     if(cap.currentCpuResult(c.Get(),28,false)!=WarpCameraResult::none||
        !cap.sealDiagnostic(c.Get(),28,false)||poll(obs,discards)!=WarpCameraResult::viewChanged||
        !producer.cpuPair||!producer.cpuMatchesGpu||producer.colorPaired)return 47;
+    // v0.53 paired observations: both exact consumers may use the same
+    // camera upload. A write consumed by the second shader is rendered,
+    // never late input. Different resources still make the frame ambiguous.
+    auto altered=kWarpCameraConsumerHashes[1][0];
+    unsigned char wrong[32]{};std::memcpy(wrong,kWarpCameraConsumerHashes[1],32);wrong[0]=altered^1;
+    if(warpCameraConsumerRole(kWarpCameraConsumerHashes[0])!=1||warpCameraConsumerRole(kWarpCameraConsumerHashes[1])!=2||
+       warpCameraConsumerRole(wrong)||warpCameraConsumerRole(nullptr))return 48;
+    c->UpdateSubresource(buffer.Get(),0,nullptr,a.data(),0,0);
+    cap.noteFullUpdate(c.Get(),buffer.Get(),nullptr,a.data(),29);
+    if(!cap.begin(c.Get(),buffer.Get(),29,64,36,nullptr,1))return 49;
+    c->UpdateSubresource(buffer.Get(),0,nullptr,b.data(),0,0);
+    cap.noteFullUpdate(c.Get(),buffer.Get(),nullptr,b.data(),29);
+    if(!cap.begin(c.Get(),buffer.Get(),29,64,36,nullptr,2)||
+       !cap.sealDiagnostic(c.Get(),29,false)||poll(obs,discards)!=WarpCameraResult::same||
+       producer.consumerRoles!=3||producer.lastConsumerRole!=2||producer.colorPaired)return 50;
+    if(!cap.begin(c.Get(),buffer.Get(),30,64,36,nullptr,2)||
+       cap.begin(c.Get(),other.Get(),30,64,36,nullptr,1)||cap.sealDiagnostic(c.Get(),30,false))return 51;
+    if(cap.begin(c.Get(),buffer.Get(),31,64,36,nullptr,4))return 52;
     std::puts("Latewarp camera: pre-draw upload, current pair, GPU comparison and unclassified consumer refusal passed.");return 0;
 }

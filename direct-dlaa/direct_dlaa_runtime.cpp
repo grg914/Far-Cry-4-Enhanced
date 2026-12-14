@@ -997,18 +997,18 @@ void noteVtShader(const void* sh, const void* code, size_t size, bool vertex) no
 const GUID kWarpCameraTag={0x31365b07,0x774c,0x475d,{0x83,0xcc,0x91,0x72,0x5a,0x0b,0x3d,0x11}};
 void tagWarpCamera(ID3D11VertexShader* shader,const void* code,SIZE_T bytes) noexcept {
     if(!gCfg.latewarpCapture||!shader||!code||!bytes||bytes>ULONG_MAX||!gSha)return;
-    constexpr unsigned char expected[32]={0x79,0xdf,0x77,0xa9,0x6a,0xb8,0x0b,0x1a,0xf5,0xb9,0xdf,0x89,0xc9,0x60,0x79,0xa8,0x04,0x7d,0xea,0x9b,0x46,0xcc,0x7d,0xd6,0xe3,0x08,0x48,0xf2,0x55,0x39,0x65,0x86};
     unsigned char hash[32]{};
     if(BCryptHash(gSha,nullptr,0,static_cast<PUCHAR>(const_cast<void*>(code)),ULONG(bytes),hash,32)!=0)return;
     const UINT hudRole=warpHudVertexRole(hash,bytes);
     if(hudRole)shader->SetPrivateData(kWarpHudVertexTag,sizeof(hudRole),&hudRole);
-    if(std::memcmp(hash,expected,32))return;
+    const UINT mark=warpCameraConsumerRole(hash);
+    if(!mark)return;
     // Match the reflected exact layout as well as the SHA-256.
     for(const auto& field:{std::pair<const char*,unsigned>{"_ViewMatrix",560},{"_InvViewMatrix",416},{"_ProjectionMatrix",480},{"_ViewRotProjectionMatrix",704}}){
         CbVariable v{};
         if(!findCbVariable(code,bytes,field.first,&v)||v.slot||v.offset!=field.second||v.size!=64||v.cbSize!=928)return;
     }
-    const UINT mark=1;shader->SetPrivateData(kWarpCameraTag,sizeof(mark),&mark);
+    shader->SetPrivateData(kWarpCameraTag,sizeof(mark),&mark);
 }
 HRESULT STDMETHODCALLTYPE hkCreateVertexShader(ID3D11Device* d, const void* code, SIZE_T size,
     ID3D11ClassLinkage* linkage, ID3D11VertexShader** out) {
@@ -2604,7 +2604,7 @@ void observeWarpCamera(const void* caller) noexcept {
     auto* c=gR->ctx.Get();
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
     UINT mark=0,bytes=sizeof(mark);
-    if(!vs||FAILED(vs->GetPrivateData(kWarpCameraTag,&bytes,&mark))||bytes!=sizeof(mark)||mark!=1)return;
+    if(!vs||FAILED(vs->GetPrivateData(kWarpCameraTag,&bytes,&mark))||bytes!=sizeof(mark)||(mark!=1&&mark!=2))return;
     ComPtr<ID3D11GeometryShader> gs;ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
     c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
     if(gs||hs||ds)return;
@@ -2618,7 +2618,7 @@ void observeWarpCamera(const void* caller) noexcept {
     std::uint64_t epoch=0;
     if(!warpQueryReady(epoch)){rejectWarpBoundary();return;}
     const bool already=gR->warpCamera.observing();
-    if(gR->warpCamera.begin(c,cb.Get(),gR->frameNo,gR->width,gR->height,caller)&&!already)++gR->warpCameraAttempts;
+    if(gR->warpCamera.begin(c,cb.Get(),gR->frameNo,gR->width,gR->height,caller,mark)&&!already)++gR->warpCameraAttempts;
     if(!gWarpQueries.clearSince(epoch))rejectWarpBoundary();
 }
 void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
@@ -2674,9 +2674,9 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
             site("draw",producer.draw);site("render_update",producer.renderUpdate);site("render_map",producer.renderMap);
             site("render_unmap",producer.renderUnmap);site("late_update",producer.lateUpdate);
             site("late_map",producer.lateMap);site("late_unmap",producer.lateUnmap);
-            char row[256];std::snprintf(row,sizeof(row),"latewarp_camera_producer_summary frame=%llu late_events=%u unknown_sites=%u budget_exceeded=%u cpu_pair=%d cpu_result=%d cpu_matches_gpu=%d no_input_or_abi_proof\r\n",
+            char row[384];std::snprintf(row,sizeof(row),"latewarp_camera_producer_summary frame=%llu late_events=%u unknown_sites=%u budget_exceeded=%u cpu_pair=%d cpu_result=%d cpu_matches_gpu=%d consumer_roles=%u last_consumer_role=%u no_input_or_abi_proof\r\n",
                 static_cast<unsigned long long>(witnessFrame),producer.lateEvents,producer.unknownSites,producer.budgetExceeded,
-                producer.cpuPair?1:0,int(producer.cpuResult),producer.cpuMatchesGpu?1:0);logRaw(row);
+                producer.cpuPair?1:0,int(producer.cpuResult),producer.cpuMatchesGpu?1:0,producer.consumerRoles,producer.lastConsumerRole);logRaw(row);
         }
     }
     ComPtr<ID3D11Texture2D> back;
