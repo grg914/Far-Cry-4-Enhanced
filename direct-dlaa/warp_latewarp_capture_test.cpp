@@ -68,6 +68,60 @@ bool compositeTest(ID3D11Device* d,ID3D11DeviceContext* c) {
     }
     return true;
 }
+// Exact binary16 fixtures: no tolerance that could conceal clipping,
+// a double white scaling or loss of negative scRGB components.
+bool hdrCompositeTest(ID3D11Device* d,ID3D11DeviceContext* c) {
+    fc4direct::LatewarpHudComposite pass;
+    constexpr unsigned w=17,h=11;
+    using Pixel=std::array<std::uint16_t,4>;
+    constexpr std::uint16_t z=0,one=0x3c00,half=0x3800,quarter=0x3400;
+    const Pixel background{0x4400,0xb800,0x4000,one}; // 4,-.5,2,1
+    const Pixel straight{0x4000,half,0xbc00,half}; // 2,.5,-1,.5
+    const Pixel premul{one,quarter,0xb800,half};
+    const Pixel once{0x4200,z,half,one}; // 3,0,.5,1
+    const Pixel twice{0x4100,quarter,0xb400,one}; // 2.5,.25,-.25,1
+    const Pixel opaque{0x4800,0xbc00,half,one}; // 8,-1,.5,1
+    std::vector<Pixel> scene(w*h,background),ui(w*h),expected(w*h),second(w*h);
+    D3D11_TEXTURE2D_DESC td{};td.Width=w;td.Height=h;td.ArraySize=td.MipLevels=td.SampleDesc.Count=1;
+    td.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    auto make=[&](const std::vector<Pixel>& pixels,ComPtr<ID3D11Texture2D>& tex){
+        D3D11_SUBRESOURCE_DATA init{};init.pSysMem=pixels.data();init.SysMemPitch=w*sizeof(Pixel);
+        return SUCCEEDED(d->CreateTexture2D(&td,&init,tex.GetAddressOf()));
+    };
+    auto read=[&](ID3D11Texture2D* tex,const std::vector<Pixel>& pixels){
+        D3D11_TEXTURE2D_DESC actual{};tex->GetDesc(&actual);
+        if(actual.Format!=td.Format||actual.Width!=w||actual.Height!=h)return false;
+        auto st=td;st.Usage=D3D11_USAGE_STAGING;st.BindFlags=0;st.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> stage;if(FAILED(d->CreateTexture2D(&st,nullptr,stage.GetAddressOf())))return false;
+        c->CopyResource(stage.Get(),tex);D3D11_MAPPED_SUBRESOURCE m{};
+        if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return false;
+        bool good=m.pData&&m.RowPitch>=w*sizeof(Pixel);
+        for(unsigned y=0;good&&y<h;++y)good=std::memcmp(static_cast<const unsigned char*>(m.pData)+y*m.RowPitch,pixels.data()+y*w,w*sizeof(Pixel))==0;
+        c->Unmap(stage.Get(),0);return good;
+    };
+    for(unsigned mode=0;mode<2;++mode){
+        c->ClearState();
+        for(unsigned i=0;i<w*h;++i){
+            switch(i%3){
+                case 0:ui[i]=mode?Pixel{z,z,z,z}:Pixel{0x4800,half,one,z};expected[i]=second[i]=background;break;
+                case 1:ui[i]=mode?premul:straight;expected[i]=once;second[i]=twice;break;
+                default:ui[i]=opaque;expected[i]=second[i]=opaque;break;
+            }
+        }
+        ComPtr<ID3D11Texture2D> a,b,out,next,sdr;
+        if(!make(scene,a)||!make(ui,b))return false;
+        auto sd=td;sd.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+        if(FAILED(d->CreateTexture2D(&sd,nullptr,sdr.GetAddressOf())))return false;
+        if(pass.submit(c,a.Get(),b.Get(),mode!=0,out)||out||
+           pass.submitScRgb(c,a.Get(),sdr.Get(),mode!=0,out)||out||
+           pass.submitScRgb(c,a.Get(),a.Get(),mode!=0,out)||out)return false;
+        if(!pass.submitScRgb(c,a.Get(),b.Get(),mode!=0,out)||!out||
+           !pass.submitScRgb(c,out.Get(),b.Get(),mode!=0,next)||!next||
+           out.Get()==a.Get()||out.Get()==b.Get()||next.Get()==out.Get())return false;
+        if(!read(out.Get(),expected)||!read(next.Get(),second)||!read(a.Get(),scene)||!read(b.Get(),ui))return false;
+    }
+    c->ClearState();return true;
+}
 bool queryBoundaryTest(ID3D11Device* d,ID3D11DeviceContext* c) {
     fc4native::NativeActiveQueries q;
     std::uint64_t epoch=99;
@@ -358,6 +412,7 @@ int main(){
     if(staleStatus!=Status::noHudAgrees||cap.hudAbsentQualified()||cap.hudReadyForWarp())return 64;
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     if(!compositeTest(d.Get(),c.Get()))return 15;
+    if(!hdrCompositeTest(d.Get(),c.Get()))return 66;
     if(!queryBoundaryTest(d.Get(),c.Get()))return 18;
     // The exact live-backend event helper: no SDK, real WARP event and
     // owned copies of all four matrices. Flush/wait only in this fixture.
