@@ -81,6 +81,7 @@ struct RuntimeConfig {
     // the game renders its scene and post effects at `scale` itself, DLSS runs on
     // its final small picture and replaces the picture the game enlarged (HUD after).
     bool subres{false};
+    bool latewarpCapture{false}; // explicit read-only candidate capture, no warp evaluation
     uint64_t keepMask{0};                     // Pass 230 bisection: shrink candidates (creation index, depth excluded) kept at the game's size
     bool diag{false};                         // F9 cycles DLSS upscaling diagnostic variants (shown after the FPS counter)                   // render scale: 2/3 Quality, 0.58 Balanced, 0.5 Performance
 };

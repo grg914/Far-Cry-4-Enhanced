@@ -4,6 +4,7 @@
 #include "af16_scope.hpp"
 #include "dxbc_rdef.hpp"
 #include "enhanced_menu.hpp"
+#include "latewarp_capture.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include "../native-runtime/final_post.hpp"
 #include "../native-runtime/dx12_present.hpp"
@@ -385,6 +386,9 @@ struct Render {
     Decision decision{};
     // frame
     bool motionSeen{}, anchorSeen{}, published{}, backendFailed{};
+    LatewarpCapture warpCapture;
+    unsigned warpCaptureLogs{};
+    bool warpComposePending{};
     // Pass 251: what an armed frame without publication drew (owner: the
     // "filter" vanishes for seconds when firing = misses -> fallback).
     ID3D11PixelShader* framePs[24]{}; UINT framePsCount{}, frameDraws{};
@@ -2459,6 +2463,7 @@ HRESULT ensureSized() noexcept {
 
 // Forget the main depth identity and everything sized from it.
 void forgetScene() noexcept {
+    gR->warpCapture.release();gR->warpComposePending=false;
     forgetTwins();
     gR->lastScene.Reset(); gR->preReaderCount = gR->adoptedCount = gR->missCandidateCount = 0;
     for (auto& rt : gR->anchorRts) rt.Reset();
@@ -2476,6 +2481,31 @@ void forgetScene() noexcept {
     refreshViewports(); // never leave the rest of the frame shifted
 }
 
+// The source must be the selected chain's actual backbuffer, not an
+// intermediate texture guessed by dimensions. Copies never modify Dunia.
+void captureWarpCandidate(ID3D11Texture2D* scene,LatewarpCapture::Seam seam) noexcept {
+    if(!gCfg.latewarpCapture||!gR->published||!gR->motionSeen||!gR->lastChainOurs||!gR->lastChain||
+       !scene||gDx12.load(std::memory_order_relaxed)||gPostFinal.load(std::memory_order_relaxed))return;
+    Inside inside;
+    ComPtr<ID3D11Texture2D> back;
+    if(FAILED(gR->lastChain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()))))return;
+    gR->warpCapture.capture(gR->ctx.Get(),scene,back.Get(),gR->depth.Get(),gR->motion.Get(),gR->frameNo,seam,realDesc);
+}
+void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
+    if(!gCfg.latewarpCapture)return;
+    Inside inside;
+    ComPtr<ID3D11Texture2D> back;
+    const bool paired=gR->published&&!gR->backendFailed&&
+        !gDx12.load(std::memory_order_relaxed)&&!gPostFinal.load(std::memory_order_relaxed)&&
+        SUCCEEDED(chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf())))&&
+        gR->warpCapture.finish(gR->ctx.Get(),back.Get(),gR->frameNo,realDesc);
+    if(paired&&gR->warpCaptureLogs++<8)
+        logLine(gR->warpCapture.seam()==LatewarpCapture::Seam::compose?
+            "latewarp_capture_pair compose candidate_only no_camera_or_ui_alpha":
+            "latewarp_capture_pair engine_enlarge candidate_only no_camera_or_ui_alpha");
+    // No warp evaluation or publication until real late camera and HUD contract.
+    gR->warpCapture.invalidate();gR->warpComposePending=false;
+}
 void subresPrepare() noexcept; // Pass 271
 // Engine motion pass: capture depth SRV + reprojection constants (GPU copy).
 void captureMotion() noexcept {
@@ -2878,6 +2908,8 @@ void subresRun(const char* why) noexcept {
         }
     }
     gR->published = true; ++gR->st.copies; ++gR->subresRuns;
+    // Present fallback may already contain HUD. Never take it as a pre-HUD candidate.
+    if(std::strcmp(why,"present")!=0)captureWarpCandidate(largeTex.Get(),LatewarpCapture::Seam::engineEnlarge);
     if (gR->subresRunLogs < 8) {
         ++gR->subresRunLogs;
         char line[224]; std::snprintf(line, sizeof(line), "subres_run why=%s large_draws=%u render=%ux%u small_fmt=%u output=%ux%u large_fmt=%u alpha=%d encode=%u\r\n",
@@ -3231,6 +3263,7 @@ void beforeDraw() noexcept {
     else if (gR->fullSizeSlots && gR->targetScaled && gDiag != 1) swapSmallViews();
     else if (gR->targetFull && gR->sceneStarted && gDiag != 3) swapFullViews();
     if (gHdrCapture && gR->currentRole == roleCompose) hdrBeforeCompose();
+    gR->warpComposePending=gCfg.latewarpCapture&&!gCfg.subres&&gR->published&&gR->currentRole==roleCompose;
 }
 bool inList(ID3D11PixelShader* const* list, UINT n, ID3D11PixelShader* ps) noexcept {
     for (UINT i = 0; i < n; ++i) if (list[i] == ps) return true;
@@ -3541,6 +3574,24 @@ void swapPublishedScene() noexcept {
 }
 void restoreConstants() noexcept;
 void afterDraw() noexcept {
+    if (gR->warpComposePending) {
+        gR->warpComposePending=false;
+        // Exact known compose role, full viewport, no depth attachment.
+        ComPtr<ID3D11RenderTargetView> rtv;ComPtr<ID3D11DepthStencilView> dsv;
+        gR->ctx->OMGetRenderTargets(1,rtv.GetAddressOf(),dsv.GetAddressOf());
+        D3D11_VIEWPORT vp{};UINT count=1;gR->ctx->RSGetViewports(&count,&vp);
+        if(rtv&&!dsv&&count==1&&vp.TopLeftX==0.f&&vp.TopLeftY==0.f) {
+            D3D11_RENDER_TARGET_VIEW_DESC rd{};rtv->GetDesc(&rd);
+            ComPtr<ID3D11Resource> resource;ComPtr<ID3D11Texture2D> tex;
+            rtv->GetResource(resource.GetAddressOf());
+            if(rd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&rd.Texture2D.MipSlice==0&&
+               resource&&SUCCEEDED(resource.As(&tex))) {
+                D3D11_TEXTURE2D_DESC d{};realDesc(tex.Get(),&d);
+                if(vp.Width==float(d.Width)&&vp.Height==float(d.Height))
+                    captureWarpCandidate(tex.Get(),LatewarpCapture::Seam::compose);
+            }
+        }
+    }
     if (gHdrCap.pending) hdrAfterCompose();
     if (gR->cbMask[0] | gR->cbMask[1]) restoreConstants();
     if (!gR->swappedMask) return;
@@ -3832,6 +3883,7 @@ void die(const char* reason) noexcept {
         gR->decision = {};
         refreshViewports(); // leave the game's own viewport in place
         gR->depthSrv.Reset();
+        gR->warpCapture.release();gR->warpComposePending=false;
         logLine(reason);
     }
     gDead.store(true);
@@ -3930,6 +3982,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (!owner()) return;
     if (chain != gR->lastChain) {
         ComPtr<ID3D11Device> d;
+        gR->warpCapture.invalidate();gR->warpComposePending=false;
         gR->lastChain = chain;
         gR->lastChainOurs = chainDevice(chain, d) && d.Get() == gR->device.Get();
         // Another device (overlay, helper window): ignored, never terminal.
@@ -3947,6 +4000,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     }
     gR->lastPresent = now;
     if (gCfg.subres && gR->subresLarge && !gR->subresRan) subresRun("present"); // Pass 271
+    finishWarpCandidate(chain); // before overlays, state reset and Present
     FrameReport report{};
     // Pass 271: with the engine's SubResolution the frame's structure is the enlarge, not the anchor shader.
     report.motionSeen = gR->motionSeen; report.anchorSeen = gCfg.subres ? gR->subresEnlarged : gR->anchorSeen;

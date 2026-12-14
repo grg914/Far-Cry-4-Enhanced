@@ -96,7 +96,7 @@ void loadSidecarEnvironment() noexcept {
     if (!read || !got) return;
     static const wchar_t* const allowed[] = {L"FC4_DIRECT_DLAA", L"FC4_DIRECT_DLAA_LOG", L"FC4_DIRECT_DLAA_STAGE", L"FC4_DIRECT_DLAA_PRESET", L"FC4_DIRECT_DLAA_FPS", L"FC4_ENHANCED_NGX_RUNTIME",
         L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16", L"FC4_DIRECT_DLSS_MIPBIAS",
-        L"FC4_DIRECT_HYBRID", L"FC4_DIRECT_HYBRID_CONSENT", L"FC4_ENHANCED_NGX_HYBRID_RUNTIME"};
+        L"FC4_DIRECT_HYBRID", L"FC4_DIRECT_HYBRID_CONSENT", L"FC4_ENHANCED_NGX_HYBRID_RUNTIME", L"FC4_DIRECT_LATEWARP_CAPTURE"};
     char* start = text;
     if (got >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) start += 3;
     for (char* line = start; line && *line;) {
@@ -217,6 +217,7 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
             int(nr.method), int(nr.requested), int(nr.effective), int(nr.reason), menu.nrEnhanced, menu.nrMotor);
         const bool latewarp = fc4nr::latewarpRequested(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
             {menu.latewarpEnhanced, menu.latewarpMotor, menu.latewarpHybrid});
+        cfg.latewarpCapture=latewarp&&flag(L"FC4_DIRECT_LATEWARP_CAPTURE");
         proxyNote("proxy_latewarp method=%d requested=%d effective=0 backend_unavailable enhanced=%d motor=%d",
             int(nr.method), int(latewarp), menu.latewarpEnhanced, menu.latewarpMotor);
         static const float scales[] = {1.f, 2.f / 3.f, 0.58f, 0.52f, 1.f / 3.f};

@@ -25,6 +25,7 @@ param(
     [switch]$SansMipBias,
     [ValidateSet('Off','PreSR','PostSR','Menu')][string]$Hybrid = 'Off',
     [switch]$ConfirmExperimentalHybrid,
+    [switch]$CaptureLatewarpInputs, # read-only developer capture, no Frame Warp evaluation
     [string]$ModDir,
     [string]$NeuralRuntimeDir
 )
@@ -168,6 +169,7 @@ $vars = [ordered]@{
     FC4_DIRECT_DLAA = '1'; FC4_DIRECT_DLAA_LOG = $log
     FC4_DIRECT_HYBRID = $(switch ($Hybrid) { 'PreSR' { 'pre' } 'PostSR' { 'post' } 'Menu' { 'menu' } default { 'off' } })
     FC4_DIRECT_HYBRID_CONSENT = $(if ($hybridRequested) { '1' } else { '0' })
+    FC4_DIRECT_LATEWARP_CAPTURE = $(if ($CaptureLatewarpInputs) { '1' } else { '0' })
     FC4_ENHANCED_NGX_HYBRID_RUNTIME = $hybridRuntime
     FC4_DIRECT_DLAA_STAGE = $(if ($Stage -eq 'sans-ngx') { 'copy' } else { $null })
     FC4_DIRECT_DLAA_PRESET = $(if ($Preset -ne 'Auto') { $Preset } else { $null })
