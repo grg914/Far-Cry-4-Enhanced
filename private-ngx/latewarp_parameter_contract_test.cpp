@@ -38,5 +38,16 @@ int main(){
        p.values.at("Latewarp.FrameID")!=1||p.pointers.at("Latewarp.ViewToClipMatrix")!=projection)return 11;
     p={};in.depthConvention=static_cast<fc4warp::DepthConvention>(99);
     if(fc4warp::writeEvaluation(p,in)||!p.resources.empty()||!p.values.empty())return 12;
-    std::puts("Latewarp original D3D11 parameter recipe: exact keys, values, roles and refusal passed.");return 0;
+    using fc4warp::FeatureState;using fc4warp::ExtentAction;using fc4warp::extentAction;
+    if(extentAction(FeatureState::empty,0,0,1280,720,true)!=ExtentAction::create||
+       extentAction(FeatureState::ready,1280,720,1280,720,true)!=ExtentAction::reuse||
+       extentAction(FeatureState::ready,1280,720,1920,1080,true)!=ExtentAction::retireThenCreate||
+       extentAction(FeatureState::ready,1280,720,1920,1080,false)!=ExtentAction::refuse||
+       extentAction(FeatureState::ready,1280,720,0,720,true)!=ExtentAction::refuse||
+       extentAction(FeatureState::allocated,0,0,1280,720,true)!=ExtentAction::refuse||
+       extentAction(FeatureState::terminal,1280,720,1280,720,true)!=ExtentAction::refuse||
+       extentAction(FeatureState::empty,0,0,16385,720,true)!=ExtentAction::refuse)return 13;
+    if(!fc4warp::newerFrame(4,5)||fc4warp::newerFrame(4,4)||fc4warp::newerFrame(4,3)||
+       fc4warp::newerFrame(0xffffffffu,0)||fc4warp::newerFrame(0,0))return 14;
+    std::puts("Latewarp original D3D11 parameter recipe and extent/retirement policy passed.");return 0;
 }

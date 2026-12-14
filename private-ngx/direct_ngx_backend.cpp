@@ -31,8 +31,8 @@ bool readEnv(const wchar_t* name, std::wstring& out, size_t min, size_t max) noe
 // The loaded nvngx_dlss.dll must be the pinned file of the configured runtime
 // directory, not another copy (driver update, other folder). Same contract as
 // exactModule() in ngx_frame_session.cpp.
-bool loadedFromPinnedPath(const std::wstring& expectedPath) noexcept {
-    const HMODULE h = GetModuleHandleW(L"nvngx_dlss.dll");
+bool loadedFromPinnedPath(const std::wstring& expectedPath,const wchar_t* name=L"nvngx_dlss.dll") noexcept {
+    const HMODULE h = GetModuleHandleW(name);
     if (!h) return false;
     constexpr DWORD capacity = 32768;
     std::unique_ptr<wchar_t[]> actual(new (std::nothrow) wchar_t[capacity]), expected(new (std::nothrow) wchar_t[capacity]);
@@ -63,6 +63,8 @@ public:
             perf == NVSDK_NGX_PerfQuality_Value_MaxPerf ? NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance : NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance;
         HRESULT hr = init(c);
         if (FAILED(hr)) { broken_ = true; return hr; }
+        // Future warp caller must retire its own handles before SR changes.
+        if(latewarp_.hasMap()||latewarp_.hasFeature())return E_FAIL;
         releaseFeature();
         UINT rw = 0, rh = 0, maxw = 0, maxh = 0, minw = 0, minh = 0; float sharp = 0;
         // DLAA: render size == output size. Quality: the render size chosen by
@@ -129,9 +131,95 @@ public:
         // calls, no NGX parameter writes and no new session.
         return fc4::deriveDuniaLatewarpPair(observation.rendered,observation.target,observation.width,observation.height,pair);
     }
-    void release(ID3D11DeviceContext*) noexcept override { releaseFeature(); }
+    bool prepareLatewarp(ID3D11DeviceContext* c,UINT w,UINT h,const WarpLiveBoundary& boundary) noexcept override {
+        if(!boundary.verified()||!initialized_||broken_||!fc4warp::validExtent(w,h)||
+           !latewarp_.updateOther(c,params_,feature_,caps_)||!healthy(c))return false;
+        const auto action=latewarp_.plan(c,w,h,boundary.previousWorkRetired);
+        if(action==fc4warp::ExtentAction::refuse||!ensureWarpModules(c))return false;
+        if(action==fc4warp::ExtentAction::reuse)return warpModulesExact();
+        if(action==fc4warp::ExtentAction::retireThenCreate&&!retireLatewarp(c,true))return false;
+        NVSDK_NGX_Result result{};
+        if(!latewarp_.allocate(c,warpModulesExact(),result))return false;
+        if(!warpModulesExact()||!healthy(c)){latewarp_.quarantine();return false;}
+        if(!latewarp_.create(c,w,h,true,result)){latewarp_.quarantine();return false;}
+        if(!warpModulesExact()||!healthy(c)){latewarp_.quarantine();return false;}
+        return true;
+    }
+    bool evaluateLatewarp(ID3D11DeviceContext* c,const fc4warp::D3D11Feature::Input& in,
+                          const WarpLiveBoundary& boundary) noexcept override {
+        if(!boundary.verified()||boundary.frame!=in.frame||!initialized_||broken_||
+           in.depthConvention!=fc4warp::DepthConvention::reverseZ||
+           !latewarp_.readyFor(c,in.width,in.height)||!latewarp_.updateOther(c,params_,feature_,caps_))return false;
+        // Caller must supply qualified transparent UI; external HUD separate.
+        // No live proof of UI or motion semantics currently exists.
+        if(!warpModulesExact()||!healthy(c)){latewarp_.quarantine();return false;}
+        NVSDK_NGX_Result result{};
+        if(!latewarp_.evaluate(c,in,true,result))return false;
+        if(!warpModulesExact()||!healthy(c)){latewarp_.quarantine();return false;}
+        return true; // submission only; not retirement or publication
+    }
+    bool retireLatewarp(ID3D11DeviceContext* c,bool retired) noexcept override {
+        if(!retired||!initialized_||!latewarp_.updateOther(c,params_,feature_,caps_))return false;
+        if(!latewarp_.hasMap()&&!latewarp_.hasFeature())return true;
+        if(!warpModulesExact()||!healthy(c)){latewarp_.quarantine();return false;}
+        if(!latewarp_.releaseRetired(c,true,true))return false;
+        if(!warpModulesExact()||!healthy(c)){latewarp_.quarantine();return false;}
+        return true;
+    }
+    void release(ID3D11DeviceContext*) noexcept override {
+        if(latewarp_.hasMap()||latewarp_.hasFeature()){
+            note("ngx_sr_release_refused_warp_not_retired\r\n");return;
+        }
+        releaseFeature();
+    }
 
 private:
+    static bool healthy(ID3D11DeviceContext* c) noexcept {
+        if(!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
+        ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
+        return device&&device->GetDeviceRemovedReason()==S_OK;
+    }
+    bool warpModulesExact()const noexcept {
+        return warpPinned_&&!GetModuleHandleW(L"nvngx_dlssnr.dll")&&!GetModuleHandleW(L"sl.interposer.dll")&&
+            loadedFromPinnedPath(directory_+L"nvngx_dlss.dll")&&
+            loadedFromPinnedPath(warpPath_,L"nvngx_latewarp.dll");
+    }
+    bool ensureWarpModules(ID3D11DeviceContext* c) noexcept {
+        if(warpAttempted_){
+            if(warpDiscovered_&&!warpModulesExact())latewarp_.quarantine();
+            return warpDiscovered_&&warpModulesExact();
+        }
+        warpAttempted_=true;
+        // Exact T51/T52 pair; reuse the initialized project's discovery data.
+        constexpr char srHash[]="d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e";
+        constexpr char warpHash[]="4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2";
+        if(std::strcmp(FC4_NGX_PINNED_DLL_SHA256,srHash)!=0||
+           GetModuleHandleW(L"nvngx_dlssnr.dll")||GetModuleHandleW(L"sl.interposer.dll")||
+           !loadedFromPinnedPath(directory_+L"nvngx_dlss.dll"))return false;
+        warpPath_=directory_+L"nvngx_latewarp.dll";
+        if(warpPin_.open(warpPath_.c_str(),warpHash)!=S_OK)return false;
+        warpPinned_=true;
+        if(GetModuleHandleW(L"nvngx_latewarp.dll")&&!warpModulesExact())return false;
+        ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
+        ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;
+        if(!device||FAILED(device.As(&dx))||FAILED(dx->GetAdapter(adapter.GetAddressOf())))return false;
+        NVSDK_NGX_FeatureDiscoveryInfo info{};
+        info.SDKVersion=NVSDK_NGX_Version_API;
+        info.Identifier.IdentifierType=NVSDK_NGX_Application_Identifier_Type_Project_Id;
+        info.Identifier.v.ProjectDesc.ProjectId=guid_;
+        info.Identifier.v.ProjectDesc.EngineType=NVSDK_NGX_ENGINE_TYPE_CUSTOM;
+        info.Identifier.v.ProjectDesc.EngineVersion="FC4Enhanced-Direct";
+        info.ApplicationDataPath=data_.c_str();info.FeatureInfo=&common_;
+        info.FeatureID=NVSDK_NGX_Feature_Reserved15;
+        NVSDK_NGX_FeatureRequirement requirement{};
+        requirement.FeatureSupported=NVSDK_NGX_FeatureSupportResult_NotImplemented;
+        const auto result=NVSDK_NGX_D3D11_GetFeatureRequirements(adapter.Get(),&info,&requirement);
+        warpDiscovered_=ok(result)&&requirement.FeatureSupported==NVSDK_NGX_FeatureSupportResult_Supported&&
+            warpModulesExact()&&healthy(c);
+        if(!warpDiscovered_)latewarp_.quarantine();
+        note(warpDiscovered_?"ngx_latewarp_same_session_discovery_ok\r\n":"ngx_latewarp_same_session_discovery_refused\r\n");
+        return warpDiscovered_;
+    }
     HRESULT init(ID3D11DeviceContext* c) noexcept {
         if (initialized_) return S_OK;
         std::wstring runtime, data, guidW;
@@ -184,8 +272,9 @@ private:
         DWORD w = 0; WriteFile(f, line, DWORD(std::strlen(line)), &w, nullptr); CloseHandle(f);
     }
     fc4warp::D3D11Feature latewarp_;
-    fc4::VerifiedFile pinned_;
-    std::wstring directory_, data_;
+    fc4::VerifiedFile pinned_,warpPin_;
+    std::wstring directory_, data_,warpPath_;
+    bool warpAttempted_{},warpPinned_{},warpDiscovered_{};
     char guid_[37]{};
     const wchar_t* paths_[1]{};
     NVSDK_NGX_FeatureCommonInfo common_{};

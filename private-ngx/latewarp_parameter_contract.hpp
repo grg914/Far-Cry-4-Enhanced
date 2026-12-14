@@ -8,6 +8,22 @@ namespace fc4warp {
 // recipe is only proven for that isolated full-size, LH forward-Z, transparent
 // UI case. Changing the flags or formats is NOT covered by that evidence.
 enum class DepthConvention {forwardZ,reverseZ};
+enum class FeatureState {empty,allocated,ready,terminal};
+enum class ExtentAction {refuse,reuse,create,retireThenCreate};
+inline constexpr bool validExtent(unsigned w,unsigned h) noexcept {
+    return w&&h&&w<=16384&&h<=16384;
+}
+// Retirement is an external proof, not a wait performed by this policy.
+inline constexpr ExtentAction extentAction(FeatureState state,unsigned oldW,unsigned oldH,
+    unsigned w,unsigned h,bool retired) noexcept {
+    if(!retired||!validExtent(w,h))return ExtentAction::refuse;
+    if(state==FeatureState::empty)return ExtentAction::create;
+    if(state!=FeatureState::ready)return ExtentAction::refuse;
+    return oldW==w&&oldH==h?ExtentAction::reuse:ExtentAction::retireThenCreate;
+}
+inline constexpr bool newerFrame(unsigned previous,unsigned candidate) noexcept {
+    return candidate&&candidate>previous;
+}
 template<class Resource> struct Inputs {
     Resource* scene{},*ui{},*depth{},*motion{},*output{};
     void* targetView{},*targetProjection{},*renderedView{},*renderedProjection{};
@@ -48,7 +64,7 @@ template<class Sink,class Resource> bool writeEvaluation(Sink& p,const Inputs<Re
     return true;
 }
 template<class Sink> bool writeCreation(Sink& p,unsigned width,unsigned height) noexcept {
-    if(!width||!height||width>16384||height>16384)return false;
+    if(!validExtent(width,height))return false;
     p.ui("Latewarp.Output.Width",width);p.ui("Latewarp.Output.Height",height);return true;
 }
 }

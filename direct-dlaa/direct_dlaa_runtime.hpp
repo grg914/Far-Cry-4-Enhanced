@@ -17,7 +17,21 @@
 #include <d3d11.h>
 #include <dxgi.h>
 
+namespace fc4warp {template<class Resource> struct Inputs;}
 namespace fc4direct {
+
+// Future live caller contract; no current producer establishes these facts.
+// WarpCameraObservation is NOT a live input. Caller must retain resources
+// and matrices until GPU retirement; isolate state and never publish failure.
+struct WarpLiveBoundary {
+    unsigned frame{};
+    bool querySafe{},isolatedState{},privateResources{},independentLatePose{};
+    bool hudSemantics{},guideAbi{},previousWorkRetired{};
+    bool verified()const noexcept {
+        return frame&&querySafe&&isolatedState&&privateResources&&independentLatePose&&
+            hudSemantics&&guideAbi&&previousWorkRetired;
+    }
+};
 
 struct BackendInputs {
     ID3D11Texture2D* color{};   // HDR scene, R16G16B16A16_FLOAT
@@ -47,6 +61,11 @@ public:
     // Read-only diagnostic adapter; no SDK evaluation or new session.
     // Default mock/null backends remain unaffected.
     virtual bool inspectLatewarpCamera(const WarpCameraObservation&) noexcept {return false;}
+    // Dormant native D3D11 same-session adapter; null/hybrid refuse.
+    virtual bool prepareLatewarp(ID3D11DeviceContext*,UINT,UINT,const WarpLiveBoundary&) noexcept {return false;}
+    virtual bool evaluateLatewarp(ID3D11DeviceContext*,const fc4warp::Inputs<ID3D11Texture2D>&,
+                                  const WarpLiveBoundary&) noexcept {return false;}
+    virtual bool retireLatewarp(ID3D11DeviceContext*,bool) noexcept {return false;}
     // Drop extent-dependent state (swapchain resize). Never unloads the SDK.
     virtual void release(ID3D11DeviceContext* context) noexcept = 0;
 };
