@@ -677,6 +677,7 @@ void keepCode(const void* shader, uint32_t id, const void* code, size_t size) no
         gShaderCodeBytes += size;
     } catch (...) {}
 }
+ReflexApplication gDriverLevel{};
 double gLatencyMs{}; // average PC latency from the Reflex markers (simulation start to end of GPU work), 0 when unknown
 void markSmallDirty(ID3D11Resource* r) noexcept;
 void sourceDepthWritten(ID3D11Resource* r) noexcept;
@@ -798,7 +799,7 @@ void logLine(const char* reason) noexcept {
     const int n = std::snprintf(line, sizeof(line),
         "%s mode=%s extent=%ux%u presents=%llu published=%llu consecutive=%llu max_consecutive=%llu misses=%llu "
         "fallbacks=%llu backend_failures=%llu evaluations=%llu motion=%llu anchors=%llu jittered_viewports=%llu "
-        "unjittered=%llu shrunk_textures=%u shrunk_live=%u foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f pc_latency_ms=%.1f reflex=%d\r\n",
+        "unjittered=%llu shrunk_textures=%u shrunk_live=%u foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f pc_latency_ms=%.1f reflex=%d reflex_applied=%d\r\n",
         reason, modeName(gR->controller.mode()), gR->width, gR->height,
         (unsigned long long)s.presents, (unsigned long long)s.published, (unsigned long long)s.consecutive,
         (unsigned long long)s.maxConsecutive, (unsigned long long)s.misses, (unsigned long long)s.fallbacks,
@@ -806,7 +807,7 @@ void logLine(const char* reason) noexcept {
         (unsigned long long)gR->st.motionCaptures, (unsigned long long)gR->st.anchors,
         (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames, gShrunkTextures.load(std::memory_order_relaxed), gLiveShrunk.load(std::memory_order_relaxed),
         (unsigned long long)gR->st.foreignPresents, (unsigned long)gR->st.lastBackend, (unsigned long)gR->st.deviceRemoved,
-        gR->msCount ? gR->msSum / gR->msCount : 0.0, gR->msMax, gLatencyMs, gReflexLevel.load(std::memory_order_relaxed));
+        gR->msCount ? gR->msSum / gR->msCount : 0.0, gR->msMax, gLatencyMs, gReflexLevel.load(std::memory_order_relaxed),gDriverLevel.applied);
     gR->msSum = gR->msMax = 0; gR->msCount = 0;
     DWORD written = 0;
     if (n > 0) WriteFile(f, line, DWORD(n < int(sizeof(line)) ? n : int(sizeof(line)) - 1), &written, nullptr);
@@ -4555,15 +4556,16 @@ static_assert(sizeof(FrameReport) == 240, "NV_LATENCY_RESULT_PARAMS frame report
 static_assert(sizeof(LatencyResult) == 15400, "NV_LATENCY_RESULT_PARAMS_V1 layout");
 using GetLatencyFn = int (__cdecl*)(IUnknown*, LatencyResult*);
 SetSleepFn setSleep{}; SleepFn sleep{}; MarkerFn marker{}; GetLatencyFn getLatency{};
-ComPtr<ID3D11Device> device; uint64_t frame{1}; bool tried{}, active{}; int applied{-1};
+ComPtr<ID3D11Device> device; uint64_t frame{1}; bool tried{}, active{};
 // Menu: a new Reflex level is sent to the driver at the next Present.
 void follow() noexcept {
     const int level = gReflexLevel.load(std::memory_order_relaxed);
-    if (!active || !setSleep || level == applied) return;
+    if (!active || !setSleep || !gDriverLevel.needed(level,frame)) return;
     SleepParams p{}; p.version = uint32_t(sizeof(p)) | (1u << 16);
     p.lowLatency = level >= 1 ? 1 : 0; p.boost = level >= 2 ? 1 : 0;
     const int r = setSleep(device.Get(), &p);
-    applied = level;
+    gDriverLevel.result(level,frame,r==0);
+    if(r==0)gLatencyMs=0.;
     char line[80]; std::snprintf(line, sizeof(line), "menu_reflex level=%d status=%d\r\n", level, r); logRaw(line);
 }
 enum : int32_t { simulationStart = 0, simulationEnd = 1, submitStart = 2, submitEnd = 3, presentStart = 4, presentEnd = 5 };
@@ -4591,7 +4593,8 @@ void start(IDXGISwapChain* chain) noexcept {
     const int level = gReflexLevel.load(std::memory_order_relaxed);
     p.lowLatency = level >= 1 ? 1 : 0; p.boost = level >= 2 ? 1 : 0;
     const int r = setSleep(device.Get(), &p);
-    applied = level;
+    gDriverLevel.result(level,frame,r==0);
+    if(r==0)gLatencyMs=0.;
     active = r == 0;
     char line[96]; std::snprintf(line, sizeof(line), "reflex_%s low_latency=%d boost=%d status=%d\r\n", active ? (p.lowLatency ? "on" : "off_measuring") : "refused", int(p.lowLatency), int(p.boost), r);
     logRaw(line);
@@ -4613,10 +4616,18 @@ void sampleLatency() noexcept {
             last ? (unsigned long long)last->gpuStart : 0ull, last ? (unsigned long long)last->gpuEnd : 0ull);
         logRaw(line);
     }
+    gLatencyMs=0.; // an empty or stale sample must not survive in the overlay
     if (status != 0) return;
+    uint64_t newest=0;
     double sum = 0; unsigned n = 0;
-    for (const auto& f : res.frames) if (f.frameId && f.simStart && f.gpuEnd > f.simStart && f.gpuEnd - f.simStart < 1000000) { sum += double(f.gpuEnd - f.simStart); ++n; }
-    if (n) gLatencyMs = sum / n / 1000.0;
+    for (const auto& f : res.frames) if (gDriverLevel.current(f.frameId,frame) && f.simStart &&
+        f.gpuEnd > f.simStart && f.gpuEnd - f.simStart < 1000000) {
+        sum += double(f.gpuEnd - f.simStart); ++n;
+        if(f.frameId>newest)newest=f.frameId;
+    }
+    if(!n || newest<=gDriverLevel.lastReport)return;
+    gDriverLevel.lastReport=newest;
+    gLatencyMs=sum/n/1000.0;
     // Pass 237, every 240 frames: is the frame limited by the CPU or the GPU?
     // cpu = render thread from the end of the Reflex sleep to Present (game
     // and mod work, waits for the game's other threads included); gpu_active =
@@ -4624,7 +4635,7 @@ void sampleLatency() noexcept {
     if (frame % 240) return;
     double cpu = 0, active = 0, gframe = 0, present = 0; unsigned m = 0;
     for (const auto& f : res.frames) {
-        if (!f.frameId || !f.simStart || f.presentStart <= f.simStart || f.presentStart - f.simStart > 1000000 || !f.gpuActiveUs) continue;
+        if (!gDriverLevel.current(f.frameId,frame) || !f.simStart || f.presentStart <= f.simStart || f.presentStart - f.simStart > 1000000 || !f.gpuActiveUs) continue;
         cpu += double(f.presentStart - f.simStart); active += f.gpuActiveUs; gframe += f.gpuFrameUs;
         if (f.presentEnd > f.presentStart && f.presentEnd - f.presentStart < 1000000) present += double(f.presentEnd - f.presentStart);
         ++m;
@@ -4779,6 +4790,7 @@ void litePresent(IDXGISwapChain* chain) noexcept {
 }
 HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags) {
     const bool outer = !tInside;
+    if(flags&DXGI_PRESENT_TEST){Inside inside;return oPresent(chain,sync,flags);}
     if (gLite.load(std::memory_order_relaxed)) {
         if (outer && !(flags & DXGI_PRESENT_TEST)) litePresent(chain);
         Inside inside;
@@ -4793,14 +4805,14 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
     const std::uint64_t sourceFrame=sourceFrameValid?gR->frameNo:0;
     if (!tInside && !gDead.load(std::memory_order_relaxed) && !(flags & DXGI_PRESENT_TEST)) onPresent(chain);
     // Reflex markers are also sent with Reflex off, to measure PC latency for comparison.
-    const bool lowLatency = !tInside && !(flags & DXGI_PRESENT_TEST) && owner() && !gDead.load(std::memory_order_relaxed);
+    const bool lowLatency = outer && owner() && gR && gR->lastChain==chain && gR->lastChainOurs && !gDead.load(std::memory_order_relaxed);
     Inside inside; // DXGI composition, overlays and Auto HDR run inside: never observed
     if (lowLatency && !reflex::tried) reflex::start(chain);
     const bool marks = lowLatency && reflex::active;
     if (marks) { reflex::mark(reflex::submitEnd); reflex::mark(reflex::presentStart); }
     // Pass 269: our Direct3D 12 chain (menu "affichage DX12") for the bound device's chain.
     HRESULT hr;
-    const bool ours = outer && gR && owner() && chain == gR->lastChain && gR->lastChainOurs &&
+    const bool ours = lowLatency &&
         presentOurs(chain, gR->device.Get(), gR->ctx.Get(), sync, flags, hr,sourceFrameValid,sourceFrame);
     if (!ours) hr = oPresent(chain, sync, flags);
     // Never carry a source pair across a real Present, even when DX12
@@ -4813,7 +4825,7 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
         ++reflex::frame;
         reflex::sampleLatency();
         reflex::follow();
-        if (gReflexLevel.load(std::memory_order_relaxed)) reflex::sleep(reflex::device.Get()); // waits so the next frame starts as late as the GPU allows
+        if (gDriverLevel.applied>0) reflex::sleep(reflex::device.Get()); // waits so the next frame starts as late as the GPU allows
         // The driver reports a frame only with every marker; the game has
         // none, so simulation end and render submit start follow at once.
         reflex::mark(reflex::simulationStart); reflex::mark(reflex::simulationEnd); reflex::mark(reflex::submitStart);

@@ -5,6 +5,27 @@ $ErrorActionPreference='Stop'
 $root=Join-Path ([IO.Path]::GetTempPath()) ('fc4-neural-pairs-'+[Guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $root
 try {
+    . (Join-Path $PSScriptRoot '..\private-ngx\proxy_files.ps1')
+    $bin=Join-Path $root 'mock bin'
+    $null=New-Item -ItemType Directory -Path $bin
+    $source=Join-Path $root 'synthetic'
+    [IO.File]::WriteAllBytes($source,[byte[]](1,3,5))
+    $digest=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+    $config=Join-Path $bin 'fc4-direct-dlaa.env'
+    $target=Join-Path $bin 'd3d11.dll'
+    [IO.File]::WriteAllText($config,'external')
+    $blocked=$false
+    try { Install-FC4ProxyFiles $bin $source $digest 'trial' } catch { $blocked=$true }
+    if (-not $blocked -or (Remove-FC4ProxyFiles $bin) -or [IO.File]::ReadAllText($config) -ne 'external') {throw 'Foreign environment lost'}
+    Remove-Item -LiteralPath $config
+    Install-FC4ProxyFiles $bin $source $digest 'trial'
+    if (-not (Test-FC4ProxyFile $target $digest) -or -not (Remove-FC4ProxyFiles $bin) -or @(Get-ChildItem -LiteralPath $bin -Force).Count) {throw 'Incomplete rollback'}
+    Install-FC4ProxyFiles $bin $source $digest 'trial'
+    [IO.File]::WriteAllText($target,'changed')
+    if ((Remove-FC4ProxyFiles $bin) -or -not (Test-Path -LiteralPath $target)) {throw 'Modified DLL removed'}
+    [IO.File]::WriteAllText($config,'changed')
+    [IO.File]::Copy($source,$target,$true)
+    if ((Remove-FC4ProxyFiles $bin) -or (Test-Path -LiteralPath $target) -or [IO.File]::ReadAllText($config) -ne 'changed') {throw 'Modified config removed'}
     $mod=Join-Path $root 'mod'
     $nested=Join-Path $mod 'runtime'
     $external=Join-Path $root 'external'

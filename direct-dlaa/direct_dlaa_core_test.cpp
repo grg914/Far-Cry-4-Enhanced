@@ -180,6 +180,12 @@ static void rdef_variable() {
 }
 
 int main() {
+    ReflexApplication level;
+    level.result(1,1,true);level.result(2,4,false);
+    CHECK(level.applied==1 && !level.needed(2,123) && level.needed(2,124) && level.needed(0,5));
+    level.result(2,124,true);
+    CHECK(level.applied==2 && !level.current(123,125) && level.current(124,125) &&
+          !level.current(124,189) && !level.current(125,125));
     static_assert(fc4direct::historyGap(0.f)&&fc4direct::historyGap(250.f)&&
                   fc4direct::historyGap(1500.f)&&!fc4direct::historyGap(16.f));
     rdef_variable();

@@ -138,7 +138,7 @@ try {
     Check ($r.Code -eq 0 -and $r.Text -match 'desactive' -and "$(ShaFile $fatPath) $(ShaFile $datPath)" -eq $stockHash) 'row off keeps the stock pair'
     # Pass 273: Golden Path rows. Apply imports the chosen packages itself.
     foreach ($id in 'lighting', 'water_color') { Remove-Item -LiteralPath (Join-Path $local "FarCry4Enhanced\mods\sources\$id") -Recurse -Force }
-    [IO.File]::WriteAllText($ini, "hd_textures=1`r`nlighting=1`r`nwater_color=1`r`n")
+    [IO.File]::WriteAllText($ini, " hd_textures = 01 `r`nlighting = 1`r`nwater_color=1`r`nLIGHTING=0`r`n")
     $r = Run @('-Apply', '-SearchRoot', $search)
     Check ($r.Code -eq 0 -and $r.Text -match 'import lighting extrait' -and $r.Text -match 'import water_color extrait' -and
         $r.Text -match 'mods=graphics\+lighting\+water_color entrees=6' -and $r.Text -match 'lighting \+0/~1' -and $r.Text -match 'water_color \+2/~0') 'golden packages merged with the textures'

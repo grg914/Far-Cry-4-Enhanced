@@ -223,28 +223,32 @@ try {
     }
     if (-not $srSource) { throw 'Exact reviewed nvngx_dlss.dll not found in mod/SDK. Specify -ModDir containing the original reviewed SR DLL.' }
     $privateStrings+=@($srSource)
-    if (-not $LatewarpDuniaOnly) {
+    if (-not $LatewarpDuniaOnly -and -not $HybridLatewarpHdrOnly) {
     $nrSource=Find-FC4PinnedRuntime @($NrRuntimeDir) 'nvngx_dlssnr.dll' 266424944 $nrHash
     if (-not $nrSource) { throw 'Exact reviewed nvngx_dlssnr.dll not found. sl.dlss_nr.dll is not a substitute. Specify -NrRuntimeDir.' }
     $privateStrings+=@($srSource,$nrSource)
-    if (-not $HybridLatewarpCampaign) {
+    if (-not $HybridLatewarpCampaign -or $NrTemporalCampaign) {
         New-FC4RuntimePair $nr $srSource $nrSource 'nvngx_dlssnr.dll' 58956912 $srHash 266424944 $nrHash
     }
     }
-    if (-not $NrOnly) {
+    if (-not $NrOnly -and -not $NrTemporalCampaign) {
         $warpSource=Find-FC4PinnedRuntime @($LatewarpRuntimeDir) 'nvngx_latewarp.dll' 931952 $warpHash
         if (-not $warpSource) { throw 'Exact reviewed Latewarp DLL not found. Specify -NeuralRuntimeDir.' }
         $privateStrings+=@($warpSource)
         New-FC4RuntimePair $warp $srSource $warpSource 'nvngx_latewarp.dll' 58956912 $srHash 931952 $warpHash
     }
     if ($HybridLatewarpCampaign) {
-        $triple=Join-Path $root 'runtime-hybrid-warp'
-        $privateStrings+=@($triple)
-        New-FC4HybridRuntimeSet $triple @(
-            @{name='nvngx_dlss.dll';source=$srSource;bytes=58956912;sha256=$srHash},
-            @{name='nvngx_dlssnr.dll';source=$nrSource;bytes=266424944;sha256=$nrHash},
-            @{name='nvngx_latewarp.dll';source=$warpSource;bytes=931952;sha256=$warpHash}
-        )
+        # Only the combined cases need three DLLs. Each isolated trial
+        # must run even if the unrelated vendor extension is unavailable.
+        if (-not $NrTemporalCampaign -and -not $HybridLatewarpHdrOnly) {
+            $triple=Join-Path $root 'runtime-hybrid-warp'
+            $privateStrings+=@($triple)
+            New-FC4HybridRuntimeSet $triple @(
+                @{name='nvngx_dlss.dll';source=$srSource;bytes=58956912;sha256=$srHash},
+                @{name='nvngx_dlssnr.dll';source=$nrSource;bytes=266424944;sha256=$nrHash},
+                @{name='nvngx_latewarp.dll';source=$warpSource;bytes=931952;sha256=$warpHash}
+            )
+        }
         $runtimeStaged=$true
         if (-not $StreamlineRoot) { $StreamlineRoot=Join-Path (Get-FC4WorkRoot) 'dependencies\streamline' }
         $StreamlineRoot=OrdinaryDirectory $StreamlineRoot
@@ -280,7 +284,7 @@ try {
                     $data=Join-Path $root "data-$name"
                     $null=New-Item -ItemType Directory -Path $data
                     $arg=if ($policy -eq 'reset') { '--nr-reset-only' } else { '--nr-continuous' }
-                    $stop=ExecuteProbe $name $exe @('--confirm-authorized-hybrid-warp-use',$route,$guid.ToString(),$triple,$data,$arg) 'hybrid_nr_temporal_execution_positive'
+                    $stop=ExecuteProbe $name $exe @('--confirm-authorized-hybrid-warp-use',$route,$guid.ToString(),$nr,$data,$arg) 'hybrid_nr_temporal_execution_positive'
                 }
             }
         }

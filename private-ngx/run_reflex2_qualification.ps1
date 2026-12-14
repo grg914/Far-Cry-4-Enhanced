@@ -33,8 +33,10 @@ $srHash='d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e'
 if (-not (Test-FC4PinnedRuntime (Join-Path $runtime 'nvngx_dlss.dll') 58956912 $srHash)) { throw 'SDK SR DLL does not match the reviewed pin.' }
 if (-not (Test-Path -LiteralPath $NeuralRuntimeDir -PathType Container)) { throw 'Local neural runtime folder missing.' }
 if ($CaptureGame) {
+    if ($Mode -ne 'Qualite') { throw 'Hybrid Menu capture requires Qualite.' }
+    . (Join-Path $PSScriptRoot 'proxy_files.ps1')
+    Assert-FC4ProxyVacant $GameBin
     if (-not (Test-Path -LiteralPath (Join-Path $GameBin 'FarCry4.exe') -PathType Leaf)) { throw 'FarCry4.exe not found.' }
-    if (Test-Path -LiteralPath (Join-Path $GameBin 'd3d11.dll')) { throw 'Existing d3d11.dll: do not overwrite; use the original uninstall procedure.' }
 }
 # Separate processes retain the original scripts' exit/rollback behavior.
 # No project GUID on the command line, in a sidecar or in this wrapper.

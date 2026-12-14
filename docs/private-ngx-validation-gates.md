@@ -2,6 +2,13 @@
 
 Owner requirement, 2026-12-05: prevent repeatable software regressions before game trials. Do not use the owner's play session as a compiler or basic code-review substitute.
 
+## Régressions gpt-test T94–T95
+
+- Décalage entre sélecteurs, INI et paquets locaux. Contrôler les 45 liaisons, les 10 104 couples, les espaces, la casse et les doublons avec les tests de menu et de fusion.
+- Risque de réutilisation DX12 après attente incertaine. Refuser la sentinelle de perte du périphérique, vérifier les HRESULT et conserver les ressources non retirées.
+- Un fichier .env étranger pouvait être supprimé sans contrôle. Vérifier les deux empreintes séparément et exercer le retour arrière sur fichiers synthétiques.
+- Ne pas publier un premier plan non identifié ou une caméra périmée. Voir [T95](evidence/t95-audit-gpt-test.md) et la régression de composition WARP. Aucune mesure matérielle déduite de ces contrôles.
+
 ## Failure register
 
 | Incident | Root defect or observation | Enforced prevention |

@@ -6,7 +6,7 @@
 #include "../direct-dlaa/hybrid_guide_policy.hpp"
 #include "../direct-dlaa/nr_hdr_guard_policy.hpp"
 #include "../src/streamline_loader.hpp"
-#include "../src/dunia_conversion.hpp"
+#include "../src/dunia_latewarp.hpp"
 #include "latewarp_parameter_contract.hpp"
 #include <nvsdk_ngx_helpers.h>
 #include <d3dcompiler.h>
@@ -64,9 +64,15 @@ std::wstring env(const wchar_t* name) {
 }
 bool pinnedModule(const wchar_t* name,const fs::path& expected,bool required) {
     HMODULE h=GetModuleHandleW(name);if(!h)return !required;
+    // Most runtime paths fit in a small buffer. Preserve long-path and
+    // file-identity checks without zeroing 64 KiB on every module check.
+    wchar_t local[512];
+    auto n=GetModuleFileNameW(h,local,512);
+    std::error_code ec;
+    if(n<512)return n&&fs::equivalent(expected,local,ec)&&!ec;
     std::vector<wchar_t> path(32768);
-    const auto n=GetModuleFileNameW(h,path.data(),static_cast<DWORD>(path.size()));
-    std::error_code ec;return n&&n<path.size()&&fs::equivalent(expected,path.data(),ec)&&!ec;
+    n=GetModuleFileNameW(h,path.data(),static_cast<DWORD>(path.size()));
+    return n&&n<path.size()&&fs::equivalent(expected,path.data(),ec)&&!ec;
 }
 bool featureSupport(IDXGIAdapter* a,NVSDK_NGX_FeatureDiscoveryInfo& info,NVSDK_NGX_Feature feature) {
     info.FeatureID=feature;NVSDK_NGX_FeatureRequirement req{};
@@ -364,10 +370,10 @@ public:
         }catch(...){current_=nullptr;return stop(E_FAIL);}
     }
     bool inspectLatewarpCamera(const WarpCameraObservation& observation) noexcept override {
-        fc4::CameraTransforms pair{};
+        QualifiedWarpMatrices pair{};
         // Use the existing camera decoder through fc4_adapter. No SL runtime
         // calls, no NGX parameter writes and no new session.
-        return fc4::deriveDuniaLatewarpPair(observation.rendered,observation.target,observation.width,observation.height,pair);
+        return fc4::packDuniaLatewarp(observation.rendered,observation.target,observation.width,observation.height,pair);
     }
     // Dormant until a qualified producer supplies the boundary. Same
     // already-initialized D3D12 session; no dependency on nrEnabled_.

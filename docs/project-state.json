@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "as_of": "2026-12-14",
-  "source_commit": "8d1bb532dea3760124c4f8bd583e29b7d574bda8",
+  "source_commit": "dcf36a5b835b0cebfaa15dec29b901e1a795aee0",
   "verified_ci": {
-    "number": 796,
-    "run": 48443886545,
+    "number": 1215,
+    "run": 49224930568,
     "jobs": "5/5",
-    "commit": "8d1bb532dea3760124c4f8bd583e29b7d574bda8"
+    "commit": "dcf36a5b835b0cebfaa15dec29b901e1a795aee0"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
   "closed_campaigns": [
@@ -537,24 +537,19 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur gpt-test (Claude Pass274 996fea6). Lis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/private-ngx-validation-gates.md et provenance. Vérifie HEAD/CI exactes. Ne modifie ni main, ni claude/* ni chatgpt/enhanced-features. Préserver les 36 réglages Claude, Enhanced/Moteur, DLAA suit Enhanced; bandes bleues bas/droite sans recadrage et persistance INI T01/T02/T06/T10/T14 non vérifiées en jeu. 16 branches Claude intégrées. T18 NR D3D12 isolé validé, T17 NR D3D11 NotInitialized après SR-first, T16 Latewarp D3D11 deux évaluations positives mais exit absent; pas jeu. T19 propriétaire accepte troisième méthode Hybride, NR off/pre/post par méthode, aucun FG. T24 exact cbba8e35a05e CI49183554072 5/5, archive propriétaire SHA256 beadc0b88ccfbda0c428463cea7174869645b30d6fcd6b398055b37b05535d48, compile/staging OK, 5/5 cas exit0 (roundtrip, Pre/Post HDR/LDR), 10 NR et 8 SR évaluations, 20736000 pixels retournés D3D11, divergences RGBA copie et RGB shader/poison/invalid/entrées modifiées=0, 20 Map succès sans retry, shutdown 5/5. RG16F partagé -> GPU RG32F privé NR, synchronisation et shader consommateur validés en synthétique. Ne pas répéter campagne T24, T18 ou Latewarp sans nouveau blocage. Pas preuve temporalité, HDR affichage, alpha, modèle, perf ou jeu. T25 seams onAnchor HDR Enhanced et subresRun LDR Moteur, publication conditionnelle. T26 HybridTransport réel, realDesc, identité/format/geometry, fences bornées, output privé, quarantaine, WARP. T27 Pre-SR NR+SR, paire épinglée/GUID propre, NR puis SR, GPU RG16F->RG32F, Reverse-Z/scale/jitter SR; NR reset-only, Quality optimal fixe. T28 corrige constantes non définies, Post-SR guides réels GPU nearest-center même texel depth/motion, Reverse-Z et UV->pixels sortie, Auto(K)/K/L/M via préférence Claude et recréation SR seule après fences, reset SR. Post spatial non jitter-aware, NR reset-only, Quality uniquement; proxy opt-in T30/T31. T29 resize même device/session, release avant surfaces, reset NR/SR, fences, terminal si incertain. WARP guides/resize, FC4HybridPrivateChecks. T30 proxy privé opt-in -DirectDlaa -HybridExperiment, lanceur -Hybrid PreSR/PostSR -ConfirmExperimentalHybrid, reçu/checks et paire T24 isolée; Quality/jitter/non diag, consent+compile, aucun switch NGX après sélection. T31 deux soumissions NR/SR avec fence intermédiaire, COMMON, audit RGB poison/finite première/reset avant retour, WARP split/poison. T33 CI49187268662 5/5, 75 Windows dont WARP guides/transport PASS; reçu propriétaire 3306cce compiled hybrid true DLL 679424 B SHA256 933a1bda3e812cde78fc108e4064bb335576a35fa3ad998f1101043f69d4ce18. T36 menu 42 lignes, 36 Claude conservées; -Hybrid Menu par méthode, SR D3D12 sans NR candidat. T37 capture réelle opt-in indépendante NR, compose Enhanced / enlarge Moteur, identité backbuffer/frame, copies avant/final + guides, WARP fixture; pas preuve HUD-less, pas caméra tardive ni éval. T38 caméra VS b0 928, late input non prouvé. T39–42 HUD/décodeur Dunia; T43 recette E48 partagée, session D3D11 empruntée, sans éval live. T44–48 uploads/Z/guides/requêtes/RVA; T51 RTX SR+warp/Z OK, HUD NGX échec, MV sans effet. T52 RTX HUD clos; T54 GPU HUD/guides; T55 NGX/resize dormant; T56 CPU/GPU même frame; T57 sans SR dépriorisé; T60 event GPU/ownership; T61 join privé/WARP mock; T62 référence même hash; T63 D3D12 eval/transport candidat; T64 sources; T65 warp async; T66 campagne RTX NR off/pre/post; T76 CI5/5; T78 garde/poison. Reflex2 indépendant NR, pas SR-off. Pose/HUD non prouvés. NR reset-only, Post spatial, pas preuve jeu. T59 DLL dans ngx-sdk/lib/Windows_x86_64/rel (Claude), SR épinglé, paires isolées. Aucun SDK privé, binaire, secret, identité empruntée, force-push, FG ou activation implicite. Une campagne privée groupée après contrôles, rollback; pas de diagnostic redondant. Actualiser registre, journal, prompts identiques; tests SDK-free ne prouvent pas inférence RTX.",
+  "resume_prompt": "Reprendre exclusivement grg914/Far-Cry-4-Enhanced, branche gpt-test, connexion grg914. Lire AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/private-ngx-validation-gates.md et docs/evidence/t95-audit-gpt-test.md. Vérifier la CI du HEAD. T94 dcf36a5 CI 1215 réussie. Conserver 45 lignes et les trois méthodes. Ne pas confondre préférence, admission, calcul et effet en jeu. T24 transport, T51–53 Latewarp isolé et HUD externe, T82–84 SDR positif et échec HDR en rotation, T86 retour visuel NR, T90 DComp, T91–93 caméra et protocole NR. T94–95 corrigent présentation, synchronisations, guides, menu et installation. Le test T92 étendu couvre 4 × 12 images avec coupes, jitter et mouvement. Pas de résultat RTX archivé pour cet essai. NR live reset-only. Qualifier la stabilité lumineuse et la réponse temporelle, le HDR en rotation et DirectComposition. Ne pas utiliser une lecture différée, le mouvement brut de souris ou une projection d’arme comme preuve de pose tardive. Producteur indépendant, monde et guides sans premier plan, couches natives HUD et mains, attribution des quatre traits et publication en jeu restent ouverts. Garder le repli natif. Mode sans SR et premier plan expérimentés avec backend de copie uniquement. Aucune activation implicite, aucun FG, SDK ou binaire privé dans Git, aucun autre compte ou branche. Une seule validation privée groupée après prérequis, sans répéter les campagnes closes. Conserver les trois prompts identiques.",
   "last_work": {
-    "scope": "Pass 93 — fix actual private VS parent-solution MSB1009. Owner actual 8d1bb53 private Windows MSVC19.52/VS18/CMake4.3.1-msvc1 log: 75 Python tests OK, SDK configure and all three DLLs linked, second build fails MSB1009 native_geometry_warmup_test.vcxproj. No receipt, no game launch established. Test-generated temporary base/group reports and crash warnings are fixtures, not actual game events. Root cause: parent Visual Studio solution does not expose direct excluded child target build names. Add parent FC4PrivatePrototypeChecks aggregate with explicit dependencies and exact TARGET_FILE commands for all four existing fixtures. Script invokes only parent aggregate, propagates nonzero exit, receipt remains after checks. SDK-free Windows CI reproduces excluded nested projects using same include and verifies child failure propagation. No renderer changes, no bypass, no reuse/relabel of previous binaries. CI796 exact 8d1bb53 5/5 verified, but private parent graph was not covered. New CI pending; actual private rebuild not yet executed. No original console log or private SDK/assets in Git.",
-    "validation": "CI796 5/5; owner private SDK DLL compile/link succeeded, targeted fixture build failed MSB1009; corrected source CI pending.",
-    "actual_game_activation": "Not demonstrated; private permissive route implemented as candidate, no strict availability change.",
+    "scope": "GPT T94–T95 · 14 décembre 2026 · grg914/gpt-test. Base T93 a059457 (CI 49222878551 réussie). T94 dcf36a5, CI 1215 / 49224930568 vérifiée 5/5. Détails et 45 réglages dans docs/evidence/t95-audit-gpt-test.md. T94 synchronise les réglages, réduit les attentes hybrides, protège les bords lumineux, corrige le jitter Post-SR et les erreurs de présentation. T95 raccorde les matrices, la provenance de caméra et le premier plan fixe au chemin privé SDR. Ajoute le cas natif 1:1 avec backend de copie et protège le rollback des DLL. Validation locale des politiques et du format INI, tests PowerShell synthétiques et adaptateur. CI T95 à vérifier sur le commit de cette entrée. Aucune compilation NGX privée, mesure de latence réelle ni validation jeu ici. T92 étendu à douze images par cas, historique continu uniquement dans le test privé. Aucune preuve du producteur tardif indépendant, des couches de premier plan et HUD natives ou de l’isolement des quatre traits. Ne pas activer Frame Warp.",
+    "validation": "Linux CTest 26 native + 10 adapter. Python 405 audit (2 skipped), 49 settings. PowerShell 7, Node and Lua. T94 public CI 5/5.",
+    "actual_game_activation": false,
     "next_blockers": [
-      "Verify Pass93 hosted Windows nested graph check; rebuild exact prototype source in clean detached worktree, require four fixture successes and receipt, then one short offline Kyrat test. No 14-session prerequisite. Return trial-report.json only after game; if build fails return first error. Strict main unchanged.",
-      "M2 primary_chain; M3 temporal_contract; M4 direct NGX preset M; M5 postfx_route/fallback; M6 grouped base campaign only after gates."
+      "Native pose and independent world, viewmodel and HUD",
+      "Private RTX temporal, HDR and display latency"
     ],
-    "evidence": "See docs/fc5-dlss-reference.md Pass80; audit/dunia-temporal-ci287.json, audit/dunia-temporal-txaa-ci287.json, audit/dunia-temporal-ci306.json, audit/dunia-temporal-static-2026-12-05.json, audit/dunia-motion-static-2026-12-05.json and existing owner corpus metadata; no original assembly available here.",
-    "discriminating_evidence": {
-      "primary_chain": "CI283 both actual selected-chain Present links, TXAA chain3 and AA-off chain1; pre-use ownership still unproved. Special/failed owner Present now expires provisional routes in publication mode; no selection or lifetime proof. CI306 three actual selected-chain publication links to chain3; descriptor windowed at creation, fullscreen at publication; no pre-use/lifetime proof. CI334 grouped AA-off report absent: factory hook rejected, 25 device-only startup rows, cleanup complete; fixed definite missing Map/Unmap hook count, not yet real-game verified. CI335 actual factory hook success and 3 publication_present records chain3; live FC64 unwind ranges: factory [0x193348,0x193648), ordinary Present [0x196ab0,0x196fbd), TEST [0x185fa3,0x186008). Main report absent so no cross-file resource proof, no pre-use ownership. CI335-short two processes each 3/3 selected chain3 publication links with identical live FC64 range [0x196ab0,0x196fbd), ownership before use remains unverified.",
-      "native_menu": "Saved provider/widget evidence supports local storage and focus callback shape, not actual engine receiver/registration. No further identical scan justified.",
-      "asset_conflicts": "Third-party startup log corroborates patch_hd priority over patch, but also other higher priority archives and loose mods; 345 targets requested, 104 creation IDs, no winner/active camera proof.",
-      "camera_contract": "669 named resources decoded; five CAPI_Player/GetLocalPlayerId token hits only. No setter or getter FOV call; targeted player-ID instruction analysis only if needed for verified dispatch. Effective camera remains blocked.",
-      "temporal_contract": "2026-12-07 — CI560 run 47880806958 on 7b1938c completed 5/5 all jobs inspected. Owner main projection trial group-27ef607a32314117a50f08cf70f7b115: clean exit, all three DLLs removed, no matching Windows Application Error, no new visible anomaly reported. Last bounded sample 3720 Presents, 2500 depth selections, 373858 main draws, 20864 preflight successes, 80 callback refusals, 2419 binding refusals, 27491 VS refusals (5600 unregistered, 21891 dependency analysis), 2501 seal refusals, zero seals/jitter/evaluation/compose. At initial sample 3 and steady first interval pattern 9 accepted preflight draws and 1 binding refusal per 10 draws, before VS rejects. Host trace policy_motion_shader_pair also appears later or elsewhere; cannot attribute initial binding failure to that callback or infer exact shaders/state. No DLC launched. Fix two concrete conservative admission defects: null PS cannot write bound RTVs despite enabled masks; depth-only state can include nonmutating stencil tests but never reachable stencil writes or unconditional rejection. Apply existing proven noRasterWrites fallback to positive camera candidates rejected by binding/class checks and validate-only S_FALSE, preserving native draw and not counting them as coverage. Other callback errors, writable or unknown passes and motion digest restrictions unchanged. Seven WARP checks for depth-only actual state, existing noRasterWrites fixtures retained. These changes address plausible early binding refusal mechanisms, not demonstrated root cause. No new user diagnostic, no new GPU work, additional state queries only on rejected private candidates. Projection remains experimental, game activation blocked. New CI pending.",
-      "startup_recovery": "Both CI287 receipts complete, no temporary names; actual game exit and pre-use ownership remain unknown."
-    }
+    "evidence": [
+      "docs/evidence/t95-audit-gpt-test.md"
+    ],
+    "discriminating_evidence": "T93 second consumer and T94/T95 regression coverage"
   },
   "startup_build_gate": {
     "status": "implemented_ci_verified_diagnostic_only",
@@ -610,10 +605,10 @@
     "audit_history": "docs/pre-dlaa-project-audit-2026-12-08.md",
     "legacy_snapshot_commit": "0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8",
     "legacy_register_checkpoint": "90511205cc711b5e4172d2e579e8f880006527ab",
-    "runtime_code_checkpoint": "7af78e7651fd78b748e59e925db8c6f1ef980e66",
-    "latest_verified_ci": 796,
+    "runtime_code_checkpoint": "dcf36a5b835b0cebfaa15dec29b901e1a795aee0",
+    "latest_verified_ci": 1215,
     "owner_corpus_received": true,
-    "next_action": "Verify Pass93 hosted Windows nested graph check; rebuild exact prototype source in clean detached worktree, require four fixture successes and receipt, then one short offline Kyrat test. No 14-session prerequisite. Return trial-report.json only after game; if build fails return first error. Strict main unchanged.",
+    "next_action": "Vérifier la CI T95 et les critères matériels de docs/evidence/t95-audit-gpt-test.md",
     "update_policy": "Update at each substantive development checkpoint and before conversation handoff. Record failures as well as successes, scope, evidence, commit, exact CI, pending user action and next blocker. Reopen only for regression, changed contract or discriminating new evidence.",
     "status_audit": "docs/repository-status-audit-2026-12-09.md",
     "owner_corpus_generated": true,
@@ -704,7 +699,7 @@
       "jobs": "5/5",
       "verified": true
     },
-    "source_checkpoint": "b2fec0acd05170cc755773e1da620294aa8b54fe",
+    "source_checkpoint": "dcf36a5b835b0cebfaa15dec29b901e1a795aee0",
     "claude_branches_checked": 16,
     "t01": "a0c5e28783b9e99b7b19c4a2f7741b85db4d2053",
     "t02": "eebc57bab37d4efd0f54f5f406742a1c4e0b8985",
@@ -718,18 +713,20 @@
         "preSR",
         "postSR"
       ],
-      "effective": "off",
-      "private_execution": false
+      "effective": "conditional private Quality only",
+      "private_execution": true,
+      "hybrid": "nr_hybrid",
+      "continuous_live": false
     },
     "fg": false,
     "band_fix_verified": false,
     "menu_persistence_game_verified": false,
     "ci": {
-      "run": 49183554072,
+      "run": 49224930568,
       "jobs": "5/5",
       "verified": true,
-      "source_commit": "cbba8e35a05ecb294df3019cdb56153d69396b6f",
-      "new_ci": "T76 5/5 verified; T77 4/5 observed; T78 pending"
+      "source_commit": "dcf36a5b835b0cebfaa15dec29b901e1a795aee0",
+      "new_ci": "T95 pending at commit creation"
     },
     "next": "Full CI then one grouped private RTX SR-only/NR-pre/NR-post plus optional FP16. Independent native pose, HUD/weapon pixel ownership and HDR composition still require evidence; no live activation or duplicated diagnostics.",
     "owner_trial": {
@@ -1723,6 +1720,30 @@
       "rtx_executed": false,
       "game_verified": false,
       "ci_verified": false
+    },
+    "t79_t93": {
+      "checkpoint": "a05945737fd47b3d21caec559b1d370ce0c19769",
+      "evidence": "docs/evidence/t80 through t93",
+      "ci_run": 49222878551
+    },
+    "t94": {
+      "commit": "dcf36a5b835b0cebfaa15dec29b901e1a795aee0",
+      "ci_run": 49224930568,
+      "ci": "5/5",
+      "game_verified": false
+    },
+    "t95": {
+      "report": "docs/evidence/t95-audit-gpt-test.md",
+      "menu_rows": 45,
+      "pair_cases": 10104,
+      "selection_cases": 23328,
+      "live_warp": false,
+      "private_build_verified": false,
+      "native_hud_isolation": false,
+      "independent_camera": false,
+      "viewmodel_ownership": false,
+      "rtx_temporal_verified": false,
+      "latency_measured": false
     }
   }
 }

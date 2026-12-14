@@ -20,6 +20,11 @@ inline unsigned warpCameraConsumerRole(const unsigned char* digest)noexcept {
     }
     return 0;
 }
+// Four contiguous row-vector matrices, matching the reverse-Z synthetic
+// qualification. Never reinterpret column-major Dunia uploads as SDK data.
+struct QualifiedWarpMatrices {
+    alignas(16) std::array<float,16> targetView{},targetProjection{},renderedView{},renderedProjection{};
+};
 // Completed asynchronous readback; never consumed as a current-frame pose.
 struct WarpCameraObservation {
     WarpCameraWords rendered{},target{};

@@ -341,27 +341,44 @@ int main(){
     for(unsigned i=0;i<4;++i){matrices.targetView[i*5]=matrices.targetProjection[i*5]=
         matrices.renderedView[i*5]=matrices.renderedProjection[i*5]=1.f;}
     TestWarpBackend mock;fc4direct::LatewarpPresentPass pass;ComPtr<ID3D11Texture2D> composed;
+    fc4direct::WarpSceneProof scene{};
+    auto qualifyScene=[&](){
+        scene.rendered={1,2,3,4,proof.frame,100,9,false,true,false};
+        scene.late={1,2,3,4,proof.frame,101,10,true,true,false};
+        scene.presentSequence=102;scene.generation=cap.captureGeneration();
+        scene.worldOnly=true;scene.foreground=fc4direct::Foreground::absent;
+    };
+    qualifyScene();
+    scene.late.inputConsumed=9;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls)return 92;
+    qualifyScene();scene.foreground=fc4direct::Foreground::separate;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls)return 93;
+    qualifyScene();scene.worldOnly=false;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls)return 94;
+    qualifyScene();proof.nativeWithoutSr=true;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls)return 95;
+    proof.nativeWithoutSr=false;
     proof.independentLatePose=false;
-    if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls||composed)return 27;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls||composed)return 27;
     proof.independentLatePose=true;
     proof.fp16Qualification=true;
-    if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls||composed)return 49;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls||composed)return 49;
     proof.fp16Qualification=false;proof.poisonQualification=true;
-    if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls||composed)return 50;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls||composed)return 50;
     proof.poisonQualification=false;proof.synchronousQualification=true;
-    if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls||composed)return 51;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls||composed)return 51;
     proof.synchronousQualification=false;
     matrices.targetProjection[0]=2.f;
-    if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls||composed)return 45;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls||composed)return 45;
     // Identical non-default focal scales are allowed; do not reset FOV.
     matrices.renderedProjection[0]=2.f;mock.fail=true;
-    if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||composed||mock.calls!=1)return 28;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||composed||mock.calls!=1)return 28;
     mock.fail=false;
     fc4native::NativeActiveQueries publicationQueries;
     fc4direct::WarpPublicationStamp stamp{};
     if(!fc4direct::beginWarpPublication(c.Get(),c.Get(),publicationQueries,cap,20,stamp))return 67;
     auto badStamp=stamp;++badStamp.generation;
-    if(!pass.submit(c.Get(),mock,cap,proof,matrices,composed)||!composed||mock.calls!=2||
+    if(!pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||!composed||mock.calls!=2||
        cap.publishQualified(c.Get(),t[1].Get(),composed.Get(),20,desc)||
        cap.publishQualified(c.Get(),t[0].Get(),composed.Get(),19,desc)||
        fc4direct::finishWarpPublication(c.Get(),c.Get(),publicationQueries,cap,t[0].Get(),composed.Get(),badStamp,true,desc)||
@@ -461,8 +478,8 @@ int main(){
         c->UpdateSubresource(t[0].Get(),0,nullptr,changed.data(),32,0);
         if(mode==2)cap.noteOpaque();
         if(!cap.finish(c.Get(),t[0].Get(),f,desc)||cap.hudAbsentCandidate()!=(mode!=2))return 53;
-        proof.frame=f;composed.Reset();const auto calls=mock.calls;
-        if(cap.hudReadyForWarp()||pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls!=calls||composed)return 57;
+        proof.frame=f;qualifyScene();composed.Reset();const auto calls=mock.calls;
+        if(cap.hudReadyForWarp()||pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls!=calls||composed)return 57;
         if(mode==2){if(witness.begin(c.Get(),cap,f))return 54;continue;}
         if(!witness.begin(c.Get(),cap,f))return 55;
         c->Flush();fc4direct::LatewarpHudWitness::Report emptyReport{};
@@ -472,14 +489,14 @@ int main(){
            emptyReport.pixels!=64||emptyReport.mismatches!=(mode?1u:0u)||!emptyReport.gpuCompared)return 56;
         if(cap.hudAbsentQualified()!=(mode==0))return 58;
         if(mode==0){
-            if(!pass.submit(c.Get(),mock,cap,proof,matrices,composed)||!composed||mock.calls!=calls+1||
+            if(!pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||!composed||mock.calls!=calls+1||
                !cap.publishQualified(c.Get(),t[0].Get(),composed.Get(),f,desc)||
                cap.publishQualified(c.Get(),t[0].Get(),composed.Get(),f,desc))return 59;
             c->CopyResource(stage.Get(),t[0].Get());D3D11_MAPPED_SUBRESOURCE m{};
             if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return 60;
             bool good=true;for(unsigned y=0;y<8;++y)good&=std::memcmp(static_cast<unsigned char*>(m.pData)+y*m.RowPitch,plain.data()+y*8,32)==0;
             c->Unmap(stage.Get(),0);if(!good)return 60;
-        }else if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls!=calls||composed)return 61;
+        }else if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls!=calls||composed)return 61;
         cap.invalidate();if(cap.hudAbsentQualified()||cap.hudReadyForWarp())return 62;
     }
     // Even a successful old witness must not qualify a new capture with
@@ -510,9 +527,49 @@ int main(){
         while(result==Status::pending&&GetTickCount64()-start<2000){result=witness.poll(c.Get(),report,&cap);if(result==Status::pending)Sleep(1);}
         if(result!=Status::noHudAgrees||report.pixels!=64||report.mismatches||!cap.hudAbsentQualified())return 79;
         proof.frame=80;composed.Reset();const auto calls=mock.calls;
-        if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls!=calls||composed||
+        if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls!=calls||composed||
            cap.publishQualified(c.Get(),bgra.Get(),t[1].Get(),80,desc))return 80;
         cap.release();
+    }
+    // Native-sized guides, no SR/NR, world + opaque fixed foreground +
+    // half-transparent HUD. The final pixel must retain this exact order.
+    {
+        c->ClearState();cap.release();composed.Reset();
+        ComPtr<ID3D11Texture2D> native[2],foreground;
+        D3D11_TEXTURE2D_DESC a{};t[0]->GetDesc(&a);
+        if(FAILED(d->CreateTexture2D(&a,nullptr,foreground.GetAddressOf())))return 96;
+        std::array<unsigned,64> green{},red{},zero{};
+        green.fill(0xff00ff00u);red.fill(0x800000ffu);
+        c->UpdateSubresource(foreground.Get(),0,nullptr,green.data(),32,0);
+        c->UpdateSubresource(t[1].Get(),0,nullptr,red.data(),32,0);
+        c->UpdateSubresource(t[0].Get(),0,nullptr,basePixels.data(),32,0);
+        a.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        for(unsigned i=0;i<2;++i){
+            a.Format=formats[2+i];
+            if(FAILED(d->CreateTexture2D(&a,nullptr,native[i].GetAddressOf())))return 97;
+            c->UpdateSubresource(native[i].Get(),0,nullptr,zero.data(),32,0);
+        }
+        if(!cap.capture(c.Get(),t[0].Get(),t[0].Get(),native[0].Get(),native[1].Get(),81,Seam::compose,desc))return 98;
+        c->OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);c->OMSetBlendState(straight.Get(),nullptr,0xffffffffu);
+        c->RSSetViewports(1,&vp);c->PSSetShaderResources(0,1,srv.GetAddressOf());cap.noteDraw(c.Get(),true,desc);
+        c->ClearState();
+        if(!cap.finish(c.Get(),t[0].Get(),81,desc)||cap.hudLayerCount()!=1)return 99;
+        proof.frame=81;proof.nativeWithoutSr=true;qualifyScene();
+        scene.foreground=fc4direct::Foreground::separate;
+        scene.viewmodel={foreground.Get(),80,false,true};
+        const auto calls=mock.calls;
+        if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls!=calls)return 100;
+        scene.viewmodel.frame=81;
+        if(!pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||!composed||mock.calls!=calls+1)return 101;
+        c->CopyResource(stage.Get(),composed.Get());D3D11_MAPPED_SUBRESOURCE m{};
+        if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return 102;
+        bool good=true;
+        for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x){
+            const auto* pixel=static_cast<const unsigned char*>(m.pData)+m.RowPitch*y+4*x;
+            good&=pixel[0]==128&&pixel[1]==127&&pixel[2]==0&&pixel[3]==255;
+        }
+        c->Unmap(stage.Get(),0);if(!good)return 103;
+        proof.nativeWithoutSr=false;cap.release();
     }
     if(!hdrCompositeTest(d.Get(),c.Get()))return 66;
     if(!hdrRangeTest(d.Get(),c.Get()))return 68;

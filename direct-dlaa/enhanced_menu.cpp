@@ -448,7 +448,7 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 16, L"Enhanced : flou de profondeur",
         L"Far Cry Enhanced. Supprime le flou du d\u00e9cor (lointain, vis\u00e9e, cin\u00e9matiques). Modes DLAA et DLSS. Appliqu\u00e9 tout de suite.", kDof, 2, gShown.dof);
     addSelector(kFirstIndex + 17, L"Enhanced : nettet\u00e9 et vibrance sur",
-        L"Far Cry Enhanced. Image du jeu : avant l'interface, sur la sortie du DLSS/DLAA. Image finale : tout l'\u00e9cran, interface comprise (toujours ainsi en mode D\u00e9sactiv\u00e9). Appliqu\u00e9 tout de suite.", kPostTarget, 2, gShown.postFinal);
+        L"Far Cry Enhanced. Image du jeu : avant l'interface, sur la sortie du DLSS/DLAA. Image finale : interface comprise. En HDR avec DLSS ou DLAA, traitement avant composition pour conserver la r\u00e9f\u00e9rence HDR. Sans DLSS ni DLAA, image finale.", kPostTarget, 2, gShown.postFinal);
     addSelector(kFirstIndex + 18, L"Enhanced : densit\u00e9 de la v\u00e9g\u00e9tation",
         L"Far Cry Enhanced. Plus d'herbe, de buissons et de plantes dans chaque type de zone. S'applique aux zones charg\u00e9es ensuite (d\u00e9placez-vous ou rechargez). Co\u00fbte des FPS.", kDensity, 3, gShown.density);
     addSelector(kFirstIndex + 19, L"Enhanced : distance de chargement du monde",

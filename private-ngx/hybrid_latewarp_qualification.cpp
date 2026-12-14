@@ -128,7 +128,7 @@ int wmain(int argc,wchar_t** argv) {
     if(!SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_PROJECT_GUID",argv[3])||
        !SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_HYBRID_RUNTIME",argv[4])||
        !SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_DATA",argv[5])||
-       !SetEnvironmentVariableW(L"FC4_DIRECT_LATEWARP_CAPTURE",L"1")||
+       !SetEnvironmentVariableW(L"FC4_DIRECT_LATEWARP_CAPTURE",temporal?L"0":L"1")||
        !SetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET",L"K"))return 2;
     ComPtr<IDXGIFactory1> factory;ComPtr<IDXGIAdapter1> adapter;
     if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))))return 2;

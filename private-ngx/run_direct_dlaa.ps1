@@ -44,23 +44,11 @@ function Game-Running { [bool](Get-Process -Name 'FarCry4' -ErrorAction Silently
 $GameBin = Ordinary-Directory $GameBin
 $exe = Join-Path $GameBin 'FarCry4.exe'
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "FarCry4.exe introuvable dans $GameBin" }
-$target = Join-Path $GameBin 'd3d11.dll'
-$marker = Join-Path $GameBin 'd3d11.dll.fc4-direct-dlaa.sha256'
-# Ubisoft Connect relaunches FarCry4.exe without this script's environment:
-# the proxy reads its settings from this file next to the DLL instead.
-$sidecar = Join-Path $GameBin 'fc4-direct-dlaa.env'
-
+. (Join-Path $PSScriptRoot 'proxy_files.ps1')
 function Remove-Proxy {
-    if (Test-Path -LiteralPath $sidecar) { Remove-Item -LiteralPath $sidecar -Force }
-    # Remove only the file this script installed (hash recorded in the marker).
-    if (-not (Test-Path -LiteralPath $target)) { if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }; Write-Host 'Rollback: aucun d3d11.dll a retirer.'; return $true }
-    if (-not (Test-Path -LiteralPath $marker)) { Write-Warning "d3d11.dll present mais non installe par ce script : laisse en place ($target)."; return $false }
-    $expected = (Get-Content -LiteralPath $marker -Raw).Trim()
-    if ((Sha256 $target) -ne $expected) { Write-Warning 'd3d11.dll modifie depuis l''installation : laisse en place.'; return $false }
-    Remove-Item -LiteralPath $target -Force
-    Remove-Item -LiteralPath $marker -Force
-    Write-Host 'Rollback: d3d11.dll retire, jeu revenu a l''etat d''origine.'
-    return $true
+    if (Remove-FC4ProxyFiles $GameBin) { Write-Host 'Rollback du proxy termine.'; return $true }
+    Write-Warning 'Rollback incomplet. Fichier modifie, etranger ou ancien .env sans empreinte conserve. Verifier le dossier bin.'
+    return $false
 }
 
 # Pass 267: row "textures et arbres HD" of the in-game menu. fc4e_mods.ps1 and
@@ -129,7 +117,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $runtime 'nvngx_dlss.dll') -PathType
 
 # ---------------------------------------------------------------- confirmation
 if (Game-Running) { throw 'Fermer Far Cry 4 avant l''essai.' }
-if (Test-Path -LiteralPath $target) { throw "Un d3d11.dll existe deja dans $GameBin. Lancer d'abord ce script avec -Uninstall, ou le retirer manuellement s'il ne vient pas de ce projet." }
+Assert-FC4ProxyVacant $GameBin
 $guidText = (Read-Host 'GUID de projet NGX autorise (le meme que pour les essais precedents)').Trim()
 $guid = [Guid]::Empty
 if (-not [Guid]::TryParse($guidText, [ref]$guid) -or $guid -eq [Guid]::Empty) { throw 'GUID invalide.' }
@@ -225,13 +213,12 @@ $vars = [ordered]@{
     FC4_DIRECT_DLSS_MIPBIAS = $(if ($SansMipBias) { '0' } else { $null })
     FC4_DIRECT_AF16 = $(if ($AF16) { '1' } else { $null })
 }
-$null = Invoke-Mods 'Apply' $log
+$installed = $false
 try {
+    if (-not (Invoke-Mods 'Apply' $log)) { throw 'Installation des mods incomplete. Lancement annule.' }
     $lines = foreach ($k in $vars.Keys) { if ($null -ne $vars[$k]) { "$k=$($vars[$k])" } }
-    [IO.File]::WriteAllText($sidecar, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding($false)))
-    Copy-Item -LiteralPath $dll -Destination $target
-    Set-Content -LiteralPath $marker -Value $dllHash -Encoding ASCII
-    if ((Sha256 $target) -ne $dllHash) { throw 'Copie de d3d11.dll alteree.' }
+    Install-FC4ProxyFiles $GameBin $dll $dllHash (($lines -join "`r`n") + "`r`n")
+    $installed = $true
     foreach ($k in $vars.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k, 'Process'); [Environment]::SetEnvironmentVariable($k, $vars[$k], 'Process') }
     Write-Host "Lancement de Far Cry 4 (journal : $log)"
     $process = Start-Process -FilePath $exe -WorkingDirectory $GameBin -PassThru
@@ -264,8 +251,9 @@ try {
 } finally {
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }
     while (Game-Running) { Start-Sleep -Seconds 1 }
-    $removed = Remove-Proxy
-    if (-not (Invoke-Mods 'Restore' $log)) { $removed = $false }
+    $removed = $false
+    try { if ($installed) { $removed = Remove-Proxy } }
+    finally { if (-not (Invoke-Mods 'Restore' $log)) { $removed = $false } }
 }
 
 # ---------------------------------------------------------------- summary
@@ -285,8 +273,16 @@ if ($ngxLogs.Count) { Write-Host "Journaux NGX : $($ngxLogs.Count) fichier(s) da
 Write-Host "Etape : $Stage, mode : $Mode, preset : $Preset, Reflex : $Reflex, CPU : $(if ($CpuTweaks) { 'reglages' } else { 'normal' }), mip bias : $(if ($SansMipBias) { 'non' } else { 'oui' }), jitter : $(if ($SansJitter) { 'non' } elseif ($JitterDepth) { 'profondeur' } else { 'scene' })"
 $rows = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'mode=(\w+).*frame_ms_avg=([0-9.]+)' } | ForEach-Object { [pscustomobject]@{ Mode = $Matches[1]; Ms = [double]$Matches[2] } } | Where-Object { $_.Ms -gt 0 })
 foreach ($g in ($rows | Group-Object Mode)) { Write-Host ("Temps d'image moyen ({0}) : {1:N2} ms" -f $g.Name, (($g.Group | Measure-Object Ms -Average).Average)) }
-$lat = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'mode=armed.*pc_latency_ms=([0-9.]+)' } | ForEach-Object { [double]$Matches[1] } | Where-Object { $_ -gt 0 })
-if ($lat.Count) { Write-Host ("Latence PC moyenne (Reflex {0}) : {1:N1} ms" -f $Reflex, ($lat | Measure-Object -Average).Average) }
+# The saved menu, Boost and the Frame Warp preference may override -Reflex.
+# Group only fresh samples under the level the driver actually accepted.
+$lat = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | ForEach-Object {
+    if ($_ -match 'mode=armed.*pc_latency_ms=([0-9.]+).*reflex_applied=([012])') {
+        if ([double]$Matches[1] -gt 0) { [pscustomobject]@{ Ms=[double]$Matches[1]; Level=$Matches[2] } }
+    }
+})
+foreach ($g in ($lat | Group-Object Level)) {
+    Write-Host ("Latence des marqueurs PC (Reflex {0}, {1} mesures) : {2:N1} ms" -f @('Off','On','Boost')[[int]$g.Name],$g.Count,($g.Group | Measure-Object Ms -Average).Average)
+}
 $gpu = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match '^gpu_ms frame=([0-9.]+) scene=([0-9.]+) dlss=([0-9.]+) after=([0-9.]+)' } | ForEach-Object { [pscustomobject]@{ F = [double]$Matches[1]; S = [double]$Matches[2]; D = [double]$Matches[3]; A = [double]$Matches[4] } })
 if ($gpu.Count) { Write-Host ("Temps GPU moyen ({0} mesures) : image {1:N2} ms = scene {2:N2} + fin {3:N2} (DLSS compris dans fin)" -f $gpu.Count, ($gpu | Measure-Object F -Average).Average, ($gpu | Measure-Object S -Average).Average, ($gpu | Measure-Object A -Average).Average) }
 Write-Host "Dossier de l'essai : $session"

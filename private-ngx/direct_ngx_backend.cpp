@@ -4,7 +4,7 @@
 // (NGX on-screen indicator), it is not implied by the request.
 #include "../direct-dlaa/direct_dlaa_backend.hpp"
 #include "../src/streamline_loader.hpp"
-#include "../src/dunia_conversion.hpp"
+#include "../src/dunia_latewarp.hpp"
 #include "latewarp_d3d11_feature.hpp"
 #include "latewarp_submission.hpp"
 #include <nvsdk_ngx_helpers.h>
@@ -129,10 +129,10 @@ public:
         return S_OK;
     }
     bool inspectLatewarpCamera(const WarpCameraObservation& observation) noexcept override {
-        fc4::CameraTransforms pair{};
+        QualifiedWarpMatrices pair{};
         // Use the existing camera decoder through fc4_adapter. No SL runtime
         // calls, no NGX parameter writes and no new session.
-        return fc4::deriveDuniaLatewarpPair(observation.rendered,observation.target,observation.width,observation.height,pair);
+        return fc4::packDuniaLatewarp(observation.rendered,observation.target,observation.width,observation.height,pair);
     }
     bool prepareLatewarp(ID3D11DeviceContext* c,UINT w,UINT h,const WarpLiveBoundary& boundary) noexcept override {
         if(!boundary.verified()||boundary.fp16Qualification||boundary.poisonQualification||broken_||!fc4warp::validExtent(w,h)||!healthy(c))return false;

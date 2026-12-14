@@ -1,5 +1,5 @@
 #include <string_view>
-#include "dunia_conversion.hpp"
+#include "dunia_latewarp.hpp"
 #include "../native-runtime/fc4_camera_fields.hpp"
 #include <cassert>
 #include <cmath>
@@ -171,7 +171,14 @@ int main(){
         assert(pair.previousWorldToView[3].x==0&&pair.worldToView[3].x==-3);
         assert(pair.viewToClip[2].w==-1&&pair.previousViewToClip[2].w==-1);
         assert(pair.viewToClip[2].x==0&&pair.viewToClip[2].y==0);
+        fc4direct::QualifiedWarpMatrices matrices{};
+        assert(packDuniaLatewarp(rendered,target,64,36,matrices));
+        assert(matrices.targetView[12]==-3 && matrices.renderedView[12]==0 &&
+               matrices.targetView[3]==0 && matrices.targetProjection[11]==-1 &&
+               matrices.targetProjection[8]==0 && matrices.targetProjection[9]==0 &&
+               matrices.renderedProjection==matrices.targetProjection);
         auto invalid=target;invalid[107]=4.f;
+        assert(!packDuniaLatewarp(rendered,invalid,64,36,matrices)&&matrices.targetView[12]==-3);
         assert(!deriveDuniaLatewarpPair(rendered,invalid,64,36,pair)&&pair.worldToView[3].x==-3);
         invalid=target;invalid[208]=65;
         assert(!deriveDuniaLatewarpPair(rendered,invalid,64,36,pair));

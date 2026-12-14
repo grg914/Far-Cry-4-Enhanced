@@ -1,5 +1,6 @@
 #include "nr_menu_selection.hpp"
 #include <cstdio>
+#include "../direct-dlaa/hybrid_launch_policy.hpp"
 using namespace fc4nr;
 int main() {
     int failures=0;
@@ -46,5 +47,25 @@ int main() {
     CHECK(selectMenu(1,2,false,{0,0,2},pre,post).effective==Request::off);
     CHECK(latewarpRequested(1,2,false,{0,0,1}));
     CHECK(reflexLevel(1,2,false,2,{0,0,1})==2);
+    // All menu routes, independent preferences and classic Reflex levels.
+    using namespace fc4direct;
+    for(int mode=0;mode<6;++mode)for(int route=0;route<3;++route)
+    for(int nr=0;nr<27;++nr)for(int flags=0;flags<8;++flags)
+    for(int classic=0;classic<3;++classic)for(int diag=0;diag<2;++diag){
+        const Preferences settings{nr%3,(nr/3)%3,nr/9};
+        const Preferences warp{flags&1,(flags>>1)&1,(flags>>2)&1};
+        const int active=mode==0?0:route;
+        const int placement=mode==5?0:(nr/(active==0?1:active==1?3:9))%3;
+        const bool wanted=mode!=5&&!diag&&(flags&(1<<active));
+        CHECK(methodPreference(mode,route,settings)==placement);
+        CHECK(latewarpRequested(mode,route,diag,warp)==wanted);
+        CHECK(reflexLevel(mode,route,diag,classic,warp)==(mode==5?0:classic?classic:int(wanted)));
+        const auto actual=menuHybridRequest(mode,route,methodPreference(mode,route,settings));
+        const auto expected=mode!=1?HybridRequest::off:placement==1?HybridRequest::pre:
+            placement==2?HybridRequest::post:route==2?HybridRequest::srOnly:HybridRequest::off;
+        CHECK(actual==expected);
+        CHECK((admitHybrid(actual,true,true,mode==1,true,diag)==HybridAdmission::refused)==
+              (diag && expected!=HybridRequest::off));
+    }
     return failures?1:0;
 }

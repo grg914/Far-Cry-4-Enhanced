@@ -1,7 +1,7 @@
 #pragma once
 #include "direct_dlaa_runtime.hpp"
 #include "latewarp_capture.hpp"
-#include "latewarp_hud_composite.hpp"
+#include "latewarp_fixed_layers.hpp"
 #include "latewarp_query_boundary.hpp"
 #include "../private-ngx/latewarp_parameter_contract.hpp"
 #include <array>
@@ -12,9 +12,16 @@ namespace fc4direct {
 // HUD/guide ABI. Do not call this with the diagnostic camera observation.
 // The backend owns SDK retirement; the caller also owns the downstream
 // composition, query epoch, full state isolation and same-frame publication.
-struct QualifiedWarpMatrices {
-    // Exact SDK matrix ABI, independently established by the caller.
-    alignas(16) std::array<float,16> targetView{},targetProjection{},renderedView{},renderedProjection{};
+// The source scene AND guides must already exclude the fixed foreground.
+// Adding a second copy on top of an image containing the original creates
+// a warped ghost. Unknown foreground coverage always rejects the frame.
+enum class Foreground {unknown,absent,separate};
+struct WarpSceneProof {
+    NativeLatePoseStamp rendered{},late{};
+    std::uint64_t presentSequence{},generation{};
+    Foreground foreground{};
+    FixedWarpLayer viewmodel{};
+    bool worldOnly{};
 };
 // Final private SDR publication join. Caller must obtain output completion
 // from its actual backend; these checks cannot manufacture that evidence.
@@ -42,10 +49,20 @@ class LatewarpPresentPass final {
     using Ptr=Microsoft::WRL::ComPtr<ID3D11Texture2D>;
 public:
     bool submit(ID3D11DeviceContext* c,Backend& backend,const LatewarpCapture& cap,
-                const WarpLiveBoundary& boundary,QualifiedWarpMatrices& m,Ptr& composed) noexcept {
-        if(composed||!cap.rgbaPublicationCandidate()||!boundary.verified()||boundary.nativeWithoutSr||boundary.fp16Qualification||
+                const WarpLiveBoundary& boundary,QualifiedWarpMatrices& m,const WarpSceneProof& scene,Ptr& composed) noexcept {
+        if(composed||!cap.rgbaPublicationCandidate()||!boundary.verified()||boundary.fp16Qualification||
            boundary.poisonQualification||boundary.synchronousQualification||!cap.ownsPairedFrame(c,boundary.frame)||
            !cap.hudReadyForWarp()||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
+        if(!scene.worldOnly||scene.generation!=cap.captureGeneration()||
+           !nativeLatePoseFresh(scene.rendered,scene.late,boundary.frame,scene.presentSequence))return false;
+        const auto& fixed=scene.viewmodel;
+        const bool separate=scene.foreground==Foreground::separate;
+        if(separate){
+            if(!fixed.coverageVerified||fixed.frame!=boundary.frame||!fixed.texture||
+               fixed.texture==cap.before()||fixed.texture==cap.after()||fixed.texture==cap.motion()||
+               fixed.texture==cap.depth()||cap.exactTarget(c,fixed.texture,boundary.frame))return false;
+            for(unsigned i=0;i<cap.hudLayerCount();++i)if(fixed.texture==cap.hudLayer(i))return false;
+        }else if(scene.foreground!=Foreground::absent||fixed.texture)return false;
         for(auto* a:{&m.targetView,&m.targetProjection,&m.renderedView,&m.renderedProjection})
             for(float x:*a)if(!std::isfinite(x))return false;
         // Preserve the actual custom FOV, not a default projection.
@@ -54,6 +71,18 @@ public:
         Microsoft::WRL::ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d||d->GetDeviceRemovedReason()!=S_OK)return false;
         D3D11_TEXTURE2D_DESC a{};cap.before()->GetDesc(&a);
+        if(boundary.nativeWithoutSr){
+            // Native mode cannot reuse an upscaled capture or a hybrid session.
+            D3D11_TEXTURE2D_DESC depth{};cap.depth()->GetDesc(&depth);
+            if(depth.Width!=a.Width||depth.Height!=a.Height)return false;
+        }
+        if(separate){
+            D3D11_TEXTURE2D_DESC layer{};fixed.texture->GetDesc(&layer);
+            Microsoft::WRL::ComPtr<ID3D11Device> owner;fixed.texture->GetDevice(owner.GetAddressOf());
+            if(owner.Get()!=d.Get()||!warpSdrFormat(layer.Format)||layer.Width!=a.Width||layer.Height!=a.Height||
+               layer.MipLevels!=1||layer.ArraySize!=1||layer.SampleDesc.Count!=1||
+               !(layer.BindFlags&D3D11_BIND_SHADER_RESOURCE))return false;
+        }
         if(!backend.prepareLatewarp(c,a.Width,a.Height,boundary))return false;
         LatewarpDisplayGuidePair guides{};
         if(!cap.prepareDisplayGuides(c,boundary.frame,guidePass_,guides))return false;
@@ -70,18 +99,16 @@ public:
             m.targetView.data(),m.targetProjection.data(),m.renderedView.data(),m.renderedProjection.data(),
             a.Width,a.Height,boundary.frame,fc4warp::DepthConvention::reverseZ};
         if(!backend.evaluateLatewarp(c,in,boundary)||d->GetDeviceRemovedReason()!=S_OK)return false;
-        Ptr result=warped;
-        for(unsigned i=0;i<cap.hudLayerCount();++i){
-            Ptr next;
-            if(!composite_.submit(c,result.Get(),cap.hudLayer(i),cap.layerPremultiplied(i),next)||!next)return false;
-            result=next;
-        }
-        composed=result;return true;
+        if(!separate&&!cap.hudLayerCount()){composed=warped;return true;}
+        std::array<FixedWarpLayer,4> hud{};
+        for(unsigned i=0;i<cap.hudLayerCount();++i)
+            hud[i]={cap.hudLayer(i),boundary.frame,cap.layerPremultiplied(i),true};
+        return layers_.submit(c,warped.Get(),boundary.frame,false,separate,fixed,hud,cap.hudLayerCount(),composed);
         // Return only a submitted private output. Never write back here.
         // Actual output completeness and current query/target identity
         // must be established before publishQualified.
     }
 private:
-    LatewarpDisplayGuides guidePass_;LatewarpHudComposite composite_;
+    LatewarpDisplayGuides guidePass_;LatewarpFixedLayers layers_;
 };
 }

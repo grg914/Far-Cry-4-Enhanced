@@ -15,6 +15,23 @@ namespace fc4direct {
 constexpr bool historyGap(float ms) noexcept {return !(ms>0.f && ms<250.f);}
 
 
+// Keep the last successful driver level, including when disabling fails.
+// Rate-limit retries while the same rejected choice remains selected.
+struct ReflexApplication {
+    int applied{-1}, rejected{-1};
+    uint64_t retryFrame{}, since{}, lastReport{};
+    bool needed(int level,uint64_t frame) const noexcept {
+        return level!=applied && (level!=rejected || frame>=retryFrame);
+    }
+    void result(int level,uint64_t frame,bool ok) noexcept {
+        if(!ok){rejected=level;retryFrame=frame+120;return;}
+        applied=level;rejected=-1;since=frame;lastReport=0;
+    }
+    bool current(uint64_t id,uint64_t frame) const noexcept {
+        return id && id>=since && id<frame && frame-id<=64;
+    }
+};
+
 struct Jitter { float x{}, y{}; };
 
 // Radical inverse, base 2/3 Halton sequence in [0,1).
