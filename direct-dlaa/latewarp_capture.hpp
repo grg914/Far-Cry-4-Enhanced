@@ -8,6 +8,25 @@
 #include <array>
 namespace fc4direct {
 inline constexpr GUID kWarpTailShaderTag={0x1d4967a3,0x052b,0x40ae,{0x97,0xb1,0x6d,0x0f,0x43,0xe2,0x9c,0x14}};
+// Historical FC4 roles from audit/dunia-3dmigoto-original-map.json.
+// Exact shader identity is NOT evidence of HUD-only pixels.
+inline constexpr GUID kWarpHudVertexTag={0x77eac37f,0x274d,0x43bb,{0x9a,0x27,0x54,0x91,0x69,0x3b,0x6c,0x2e}};
+inline constexpr unsigned char kWarpHudVertexHashes[4][32]={
+    {0x1e,0x1c,0xd5,0x47,0xb3,0x1d,0x29,0x4b,0xdb,0x11,0x5f,0x86,0x04,0x17,0x48,0x2a,0x04,0x60,0xc9,0x86,0x55,0x88,0x8c,0x44,0xb4,0xde,0x39,0xa3,0x13,0x8d,0x2f,0xe4}, // crosshair_map_icons
+    {0x8b,0x65,0x2c,0xdc,0x80,0x03,0x15,0x7c,0x26,0x25,0x94,0x41,0x1f,0x6c,0xac,0xbe,0x38,0x03,0xb6,0x53,0xa5,0xc0,0xf2,0xfe,0x7f,0xdd,0x1e,0x3a,0xaa,0xaa,0x39,0x25}, // weapon_sight
+    {0x85,0x97,0x68,0x17,0x14,0xc8,0xc2,0x0d,0xe6,0xf5,0x14,0x9c,0xd0,0x41,0x2a,0xe4,0x5f,0xf4,0xb1,0xdc,0x42,0x16,0x51,0x18,0x6d,0x03,0x13,0x8a,0x7d,0x03,0x28,0xf4}, // bow_sight
+    {0x6e,0x13,0x37,0x5b,0xc3,0xf5,0x9c,0xbd,0xf9,0xec,0xb2,0xe8,0x7d,0x8f,0x00,0x66,0x95,0x61,0xb2,0x5e,0x56,0xc7,0xf4,0x91,0x0e,0xc4,0x02,0x67,0xe1,0x7d,0xc9,0x55}, // hud_laser
+};
+inline constexpr unsigned kWarpHudVertexBytes[4]={1808,6364,6780,3244};
+inline unsigned warpHudVertexRole(const unsigned char* digest,std::size_t bytes) noexcept {
+    if(!digest)return 0;
+    for(unsigned i=0;i<4;++i){
+        if(bytes!=kWarpHudVertexBytes[i])continue;
+        bool equal=true;for(unsigned j=0;j<32;++j)if(digest[j]!=kWarpHudVertexHashes[i][j]){equal=false;break;}
+        if(equal)return 1u<<i;
+    }
+    return 0;
+}
 class LatewarpCapture final {
     using Texture=ID3D11Texture2D;
     using Ptr=Microsoft::WRL::ComPtr<Texture>;
@@ -15,7 +34,7 @@ public:
     using DescReader=void(*)(Texture*,D3D11_TEXTURE2D_DESC*) noexcept;
     enum class State {empty,candidate,ambiguous,paired};
     enum class Seam {compose,engineEnlarge};
-    void invalidate() noexcept {identity_.Reset();owner_.Reset();state_=State::empty;tailDraws_=0;opaque_=sourceReady_=premultiplied_=published_=false;shaderHash_.fill(0);}
+    void invalidate() noexcept {identity_.Reset();owner_.Reset();state_=State::empty;tailDraws_=0;opaque_=sourceReady_=premultiplied_=published_=false;shaderHash_.fill(0);clearHudProducers();sourceRoles_=directRoles_=0;}
     void release() noexcept {invalidate();before_.Reset();after_.Reset();depth_.Reset();motion_.Reset();hudSource_.Reset();}
     State state()const noexcept{return state_;}
     bool pairedFrame(std::uint64_t frame)const noexcept{return frame&&state_==State::paired&&frame_==frame;}
@@ -69,8 +88,36 @@ public:
     }
     bool premultiplied()const noexcept{return premultiplied_;}
     const std::array<unsigned char,32>& shaderHash()const noexcept{return shaderHash_;}
-    void noteOpaque() noexcept {if(state_==State::candidate)opaque_=true;}
-    void noteWrite(ID3D11Resource* r) noexcept {if(state_==State::candidate&&r==identity_.Get())opaque_=true;}
+    unsigned sourceHudRoleLeads()const noexcept{return hudSourceCandidate()?sourceRoles_:0;}
+    unsigned directHudRoleLeads()const noexcept{return state_==State::paired?directRoles_:0;}
+    // Exact resource join for historical depth-inactive HUD shader roles,
+    // including draws preceding scene composition. Candidate metadata only.
+    void noteHudProducer(ID3D11DeviceContext* c,std::uint64_t frame,unsigned role,DescReader describe) noexcept {
+        if(!c||!frame||!describe||(role!=1&&role!=2&&role!=4&&role!=8)||
+           c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return;
+        if(hudFrame_!=frame){clearHudProducers();hudFrame_=frame;hudOwner_=c;hudThread_=GetCurrentThreadId();}
+        if(hudOwner_.Get()!=c||hudThread_!=GetCurrentThreadId()){clearHudProducers();return;}
+        ID3D11RenderTargetView* views[8]{};Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+        c->OMGetRenderTargets(8,views,dsv.GetAddressOf());
+        Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;unsigned count=0;
+        for(unsigned i=0;i<8;++i)if(views[i]){++count;if(!i)rtv=views[i];views[i]->Release();}
+        if(count!=1||!rtv||dsv)return;
+        D3D11_RENDER_TARGET_VIEW_DESC rv{};rtv->GetDesc(&rv);
+        if(rv.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||rv.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||rv.Texture2D.MipSlice)return;
+        Microsoft::WRL::ComPtr<ID3D11Resource> res;Ptr tex;rtv->GetResource(res.GetAddressOf());
+        if(!res||FAILED(res.As(&tex)))return;
+        D3D11_TEXTURE2D_DESC td{};describe(tex.Get(),&td);
+        Microsoft::WRL::ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
+        if(!valid(td)||td.Format!=rv.Format||!d||!belongs(tex.Get(),d.Get()))return;
+        if(state_==State::candidate&&frame_==frame&&identity_.Get()==tex.Get())directRoles_|=role;
+        for(auto& p:hudProducers_)if(p.texture.Get()==tex.Get()){p.roles|=role;return;}
+        for(auto& p:hudProducers_)if(!p.texture){p.texture=tex;p.roles=role;return;}
+    }
+    void noteOpaque() noexcept {if(state_==State::candidate)opaque_=true;clearHudProducers();sourceRoles_=directRoles_=0;}
+    void noteWrite(ID3D11Resource* r) noexcept {
+        if(state_==State::candidate&&r==identity_.Get())opaque_=true;
+        for(auto& p:hudProducers_)if(p.texture.Get()==r)p={};
+    }
     void noteDraw(ID3D11DeviceContext* c,bool fullscreenLike,DescReader describe) noexcept {
         if(state_!=State::candidate||!c||!describe||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return;
         ID3D11RenderTargetView* views[8]{};
@@ -114,6 +161,8 @@ public:
         if(!valid(src)||src.Format!=dst.Format||src.Width!=dst.Width||src.Height!=dst.Height||
            !dev||!belongs(tex.Get(),dev.Get())||!allocate(dev.Get(),src,hudSource_))return;
         c->CopyResource(hudSource_.Get(),tex.Get());sourceReady_=true;
+        if(hudFrame_==frame_&&hudOwner_.Get()==c&&hudThread_==GetCurrentThreadId())
+            for(const auto& p:hudProducers_)if(p.texture.Get()==tex.Get())sourceRoles_=p.roles;
         premultiplied_=b.SrcBlend==D3D11_BLEND_ONE;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
         UINT bytes=UINT(shaderHash_.size());
@@ -149,6 +198,11 @@ public:
         c->CopyResource(after_.Get(),backbuffer);state_=State::paired;return true;
     }
 private:
+    struct HudProducer {Ptr texture;unsigned roles{};};
+    std::array<HudProducer,8> hudProducers_{};
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> hudOwner_;
+    std::uint64_t hudFrame_{};DWORD hudThread_{};unsigned sourceRoles_{},directRoles_{};
+    void clearHudProducers() noexcept {for(auto& p:hudProducers_)p={};hudOwner_.Reset();hudFrame_=0;hudThread_=0;}
     static bool belongs(Texture* t,ID3D11Device* d) noexcept {
         Microsoft::WRL::ComPtr<ID3D11Device> owner;t->GetDevice(owner.GetAddressOf());return owner.Get()==d;
     }

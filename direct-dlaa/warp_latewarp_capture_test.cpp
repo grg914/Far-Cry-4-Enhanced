@@ -113,7 +113,7 @@ int main(){
     td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     std::array<ComPtr<ID3D11Texture2D>,4> t;
     const DXGI_FORMAT formats[]{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT};
-    for(unsigned i=0;i<4;++i){td.Format=formats[i];td.BindFlags=D3D11_BIND_SHADER_RESOURCE|(i==0?D3D11_BIND_RENDER_TARGET:0);if(i==2)td.Width=td.Height=4;
+    for(unsigned i=0;i<4;++i){td.Format=formats[i];td.BindFlags=D3D11_BIND_SHADER_RESOURCE|(i<2?D3D11_BIND_RENDER_TARGET:0);if(i==2)td.Width=td.Height=4;
         if(FAILED(d->CreateTexture2D(&td,nullptr,t[i].GetAddressOf())))return 1;}
     std::array<float,16> initialDepth{};initialDepth.fill(.5f);
     std::array<unsigned,16> initialMotion{};
@@ -227,6 +227,27 @@ int main(){
     bool finalGood=true;
     for(unsigned y=0;y<8;++y)finalGood&=std::memcmp(static_cast<unsigned char*>(out.pData)+y*out.RowPitch,finalPixels.data()+y*8,32)==0;
     c->Unmap(stage.Get(),0);if(!finalGood)return 31;
+    // Exact historical digest/length mapping, synthetic producer bindings.
+    for(unsigned i=0;i<4;++i)if(fc4direct::warpHudVertexRole(fc4direct::kWarpHudVertexHashes[i],fc4direct::kWarpHudVertexBytes[i])!=(1u<<i)||
+        fc4direct::warpHudVertexRole(fc4direct::kWarpHudVertexHashes[i],fc4direct::kWarpHudVertexBytes[i]+1))return 32;
+    unsigned char altered[32]{};std::memcpy(altered,fc4direct::kWarpHudVertexHashes[0],32);altered[31]^=1;
+    if(fc4direct::warpHudVertexRole(altered,fc4direct::kWarpHudVertexBytes[0]))return 33;
+    ComPtr<ID3D11RenderTargetView> uiRtv;
+    if(FAILED(d->CreateRenderTargetView(t[1].Get(),nullptr,uiRtv.GetAddressOf())))return 34;
+    for(unsigned mode=0;mode<4;++mode){
+        c->ClearState();cap.invalidate();const unsigned f=30+mode;
+        c->OMSetRenderTargets(1,uiRtv.GetAddressOf(),nullptr);
+        cap.noteHudProducer(c.Get(),mode==1?f-1:f,1,desc);
+        cap.noteHudProducer(c.Get(),mode==1?f-1:f,4,desc);
+        if(mode==2)cap.noteWrite(t[1].Get());
+        if(mode==3)cap.noteOpaque();
+        c->ClearState();if(!capture(f))return 35;
+        c->OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);c->OMSetBlendState(blend.Get(),nullptr,0xffffffffu);
+        c->RSSetViewports(1,&vp);c->PSSetShaderResources(0,1,srv.GetAddressOf());
+        cap.noteDraw(c.Get(),true,desc);
+        if(!cap.finish(c.Get(),t[0].Get(),f,desc)||!cap.hudSourceCandidate()||
+           cap.sourceHudRoleLeads()!=(mode==0?5u:0u)||cap.directHudRoleLeads())return 36;
+    }
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     if(!compositeTest(d.Get(),c.Get()))return 15;
     if(!queryBoundaryTest(d.Get(),c.Get()))return 18;

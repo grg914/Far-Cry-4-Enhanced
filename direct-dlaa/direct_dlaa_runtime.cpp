@@ -401,7 +401,7 @@ struct Render {
     LatewarpHudWitness warpHud;unsigned warpHudAttempts{};
     LatewarpCameraCapture warpCamera;
     unsigned warpCameraLogs{},warpCameraAttempts{};
-    unsigned warpCaptureLogs{};
+    unsigned warpCaptureLogs{},warpHudProducerFrames{};std::uint64_t warpHudProducerFrame{};
     bool warpComposePending{},warpBoundaryRefused{};
     unsigned warpBoundaryLogs{};
     // Pass 251: what an armed frame without publication drew (owner: the
@@ -990,8 +990,10 @@ void tagWarpCamera(ID3D11VertexShader* shader,const void* code,SIZE_T bytes) noe
     if(!gCfg.latewarpCapture||!shader||!code||!bytes||bytes>ULONG_MAX||!gSha)return;
     constexpr unsigned char expected[32]={0x79,0xdf,0x77,0xa9,0x6a,0xb8,0x0b,0x1a,0xf5,0xb9,0xdf,0x89,0xc9,0x60,0x79,0xa8,0x04,0x7d,0xea,0x9b,0x46,0xcc,0x7d,0xd6,0xe3,0x08,0x48,0xf2,0x55,0x39,0x65,0x86};
     unsigned char hash[32]{};
-    if(BCryptHash(gSha,nullptr,0,static_cast<PUCHAR>(const_cast<void*>(code)),ULONG(bytes),hash,32)!=0||
-       std::memcmp(hash,expected,32))return;
+    if(BCryptHash(gSha,nullptr,0,static_cast<PUCHAR>(const_cast<void*>(code)),ULONG(bytes),hash,32)!=0)return;
+    const UINT hudRole=warpHudVertexRole(hash,bytes);
+    if(hudRole)shader->SetPrivateData(kWarpHudVertexTag,sizeof(hudRole),&hudRole);
+    if(std::memcmp(hash,expected,32))return;
     // Match the reflected exact layout as well as the SHA-256.
     for(const auto& field:{std::pair<const char*,unsigned>{"_ViewMatrix",560},{"_InvViewMatrix",416},{"_ProjectionMatrix",480},{"_ViewRotProjectionMatrix",704}}){
         CbVariable v{};
@@ -2653,8 +2655,9 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
             "latewarp_capture_pair compose candidate_only no_camera_or_ui_alpha":
             "latewarp_capture_pair engine_enlarge candidate_only no_camera_or_ui_alpha");
     if(paired&&gR->warpCaptureLogs<=8){
-        char line[192];std::snprintf(line,sizeof(line),"latewarp_tail draws=%u opaque=%d alpha_source_candidate=%d no_hud_proof\r\n",
-            gR->warpCapture.tailDraws(),gR->warpCapture.tailOpaque()?1:0,gR->warpCapture.hudSourceCandidate()?1:0);logRaw(line);
+        char line[256];std::snprintf(line,sizeof(line),"latewarp_tail draws=%u opaque=%d alpha_source_candidate=%d source_hud_role_leads=%u direct_hud_role_leads=%u no_hud_proof\r\n",
+            gR->warpCapture.tailDraws(),gR->warpCapture.tailOpaque()?1:0,gR->warpCapture.hudSourceCandidate()?1:0,
+            gR->warpCapture.sourceHudRoleLeads(),gR->warpCapture.directHudRoleLeads());logRaw(line);
     }
     // At most two attempts per process: actual captured guides and private
     // T41 GPU recomposition, asynchronous comparison to native final. No
@@ -3754,10 +3757,22 @@ void swapPublishedScene() noexcept {
 }
 void restoreConstants() noexcept;
 void observeWarpTail() noexcept {
-    if(!gCfg.latewarpCapture||gR->warpCapture.state()!=LatewarpCapture::State::candidate)return;
+    if(!gCfg.latewarpCapture)return;
+    const bool tail=gR->warpCapture.state()==LatewarpCapture::State::candidate;
+    if((gR->mainBound||gR->published||tail)&&gR->warpHudProducerFrames<24&&gR->warpHudProducerFrame!=gR->frameNo){
+        gR->warpHudProducerFrame=gR->frameNo;++gR->warpHudProducerFrames;
+    }
+    UINT role=0;
+    if(gR->warpHudProducerFrame==gR->frameNo&&gR->warpHudProducerFrames){
+        ComPtr<ID3D11VertexShader> vs;gR->ctx->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+        UINT bytes=sizeof(role);
+        if(!vs||FAILED(vs->GetPrivateData(kWarpHudVertexTag,&bytes,&role))||bytes!=sizeof(role))role=0;
+    }
+    if(!tail&&!role)return;
     Inside inside;std::uint64_t epoch=0;
     if(!warpQueryReady(epoch)){rejectWarpBoundary();return;}
-    gR->warpCapture.noteDraw(gR->ctx.Get(),gR->fsDraw,realDesc);
+    if(role)gR->warpCapture.noteHudProducer(gR->ctx.Get(),gR->frameNo,role,realDesc);
+    if(tail)gR->warpCapture.noteDraw(gR->ctx.Get(),gR->fsDraw,realDesc);
     if(!gWarpQueries.clearSince(epoch))rejectWarpBoundary();
 }
 void afterDraw() noexcept {
