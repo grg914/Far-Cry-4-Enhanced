@@ -33,5 +33,10 @@ int main(){
     in.output=&o;in.frame=0;if(fc4warp::writeEvaluation(p,in)||!p.values.empty())return 8;
     in.frame=1;in.targetView=nullptr;if(fc4warp::writeEvaluation(p,in)||!p.values.empty())return 9;
     if(fc4warp::writeCreation(p,0,720)||!p.values.empty())return 10;
+    in.targetView=target;in.depthConvention=fc4warp::DepthConvention::reverseZ;
+    if(!fc4warp::writeEvaluation(p,in)||p.values.size()!=33||p.values.at("Latewarp.DepthInverted")!=1||
+       p.values.at("Latewarp.FrameID")!=1||p.pointers.at("Latewarp.ViewToClipMatrix")!=projection)return 11;
+    p={};in.depthConvention=static_cast<fc4warp::DepthConvention>(99);
+    if(fc4warp::writeEvaluation(p,in)||!p.resources.empty()||!p.values.empty())return 12;
     std::puts("Latewarp original D3D11 parameter recipe: exact keys, values, roles and refusal passed.");return 0;
 }

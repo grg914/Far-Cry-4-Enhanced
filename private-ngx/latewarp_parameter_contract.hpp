@@ -7,14 +7,17 @@ namespace fc4warp {
 // Extracted from the exact native D3D11 standalone RTX candidate. This
 // recipe is only proven for that isolated full-size, LH forward-Z, transparent
 // UI case. Changing the flags or formats is NOT covered by that evidence.
+enum class DepthConvention {forwardZ,reverseZ};
 template<class Resource> struct Inputs {
     Resource* scene{},*ui{},*depth{},*motion{},*output{};
     void* targetView{},*targetProjection{},*renderedView{},*renderedProjection{};
     unsigned width{},height{},frame{};
+    DepthConvention depthConvention{DepthConvention::forwardZ};
 };
 template<class Sink,class Resource> bool writeEvaluation(Sink& p,const Inputs<Resource>& in) noexcept {
     if(!in.scene||!in.ui||!in.depth||!in.motion||!in.output||!in.targetView||!in.targetProjection||
        !in.renderedView||!in.renderedProjection||!in.width||!in.height||in.width>16384||in.height>16384||!in.frame)return false;
+    if(in.depthConvention!=DepthConvention::forwardZ&&in.depthConvention!=DepthConvention::reverseZ)return false;
     const std::array<Resource*,5> resources{in.scene,in.ui,in.depth,in.motion,in.output};
     for(unsigned i=0;i<resources.size();++i)for(unsigned j=0;j<i;++j)if(resources[i]==resources[j])return false;
     const char* names[]{"Latewarp.HudlessColor","Latewarp.UIColorAlpha","Depth","MotionVectors","Output"};
@@ -37,7 +40,7 @@ template<class Sink,class Resource> bool writeEvaluation(Sink& p,const Inputs<Re
     p.pointer("Latewarp.ViewToClipMatrix",in.targetProjection);
     p.pointer("Latewarp.PrevRenderedWorldToViewMatrix",in.renderedView);
     p.pointer("Latewarp.PrevRenderedViewToClipMatrix",in.renderedProjection);
-    p.ui("Latewarp.DepthInverted",0u);
+    p.ui("Latewarp.DepthInverted",in.depthConvention==DepthConvention::reverseZ?1u:0u);
     p.ui("Latewarp.EvalFlags",0u);
     p.ui("Latewarp.UsePremultiplyUIAlpha",0u);
     p.ui("Latewarp.IsRenderedFrame",0u);

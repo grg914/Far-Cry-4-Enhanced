@@ -42,7 +42,8 @@ public:
     }
     // Caller must establish matching device, same-frame guides, verified
     // matrices/SDK ABI and trusted modules before calling. Only the unchanged
-    // standalone recipe is exposed; no reverse-Z or hybrid claim.
+    // standalone recipe and explicit reverse-Z candidate are exposed; no
+    // reverse-Z qualification or hybrid claim. No live caller is enabled.
     bool evaluate(ID3D11DeviceContext* c,const Input& in,bool exactModules,NVSDK_NGX_Result& result) noexcept {
         if(!owns(c)||!exactModules||state_!=State::ready||in.width!=width_||in.height!=height_||in.frame<=lastFrame_)return false;
         if(!validSurface(c,in.scene,DXGI_FORMAT_R8G8B8A8_UNORM,false)||

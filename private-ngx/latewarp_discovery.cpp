@@ -234,7 +234,33 @@ bool rgbNear(uint32_t a,uint32_t b) {
     }
     return true;
 }
-bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const fs::path& warp) {
+// Independent analytical reference for pure rotation at fixed camera position.
+// Invert target view rotation, project ray into rendered identity camera.
+// Score only stable four-neighbor regions where identity is wrong.
+struct RotationScore {size_t eligible{},matched{};};
+RotationScore rotationScore(const std::vector<uint32_t>& scene,const std::vector<uint32_t>& output,
+                            const DirectX::XMFLOAT4X4& view,const DirectX::XMFLOAT4X4& projection) {
+    using namespace DirectX;
+    RotationScore score{};
+    const auto inv=XMMatrixTranspose(XMLoadFloat4x4(&view));
+    for(UINT y=8;y+8<testH;++y)for(UINT x=8;x+8<testW;++x){
+        const float nx=2.f*(float(x)+.5f)/float(testW)-1.f,ny=1.f-2.f*(float(y)+.5f)/float(testH);
+        const auto ray=XMVector3TransformNormal(XMVectorSet(nx/projection._11,ny/projection._22,-1.f,0.f),inv);
+        const float z=-XMVectorGetZ(ray);if(!(z>0.f))continue;
+        const float sx=(XMVectorGetX(ray)*projection._11/z+1.f)*.5f*testW-.5f;
+        const float sy=(1.f-XMVectorGetY(ray)*projection._22/z)*.5f*testH-.5f;
+        if(!std::isfinite(sx)||!std::isfinite(sy)||sx<2||sy<2||sx>testW-3||sy>testH-3)continue;
+        const auto ix=static_cast<UINT>(sx),iy=static_cast<UINT>(sy);
+        const auto k=size_t(iy)*testW+ix;
+        const auto expected=scene[k];
+        if(!rgbNear(expected,scene[k+1])||!rgbNear(expected,scene[k+testW])||!rgbNear(expected,scene[k+testW+1]))continue;
+        const auto current=size_t(y)*testW+x;
+        if(rgbNear(expected,scene[current]))continue;
+        ++score.eligible;if(rgbNear(output[current],expected))++score.matched;
+    }
+    return score;
+}
+bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const fs::path& warp,bool reverseZ) {
     // Same geometry, no HUD, static depth, a high-contrast deterministic scene.
     // Only the target camera changes between the two evaluations.
     std::array<WarpSurface,5> s{}; // scene, transparent UI, depth, motion, output
@@ -247,7 +273,8 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
     const size_t count=size_t(testW)*testH;
     constexpr uint32_t poison=0x13579bdfu;
     std::vector<uint32_t> scene(count),zero(count,0u),marker(count,poison),baseline(count),output(count),check(count);
-    std::vector<float> depth(count,0.95f);
+    std::vector<float> depth(count,reverseZ?0.05f:0.95f);
+    std::printf("latewarp_projection_candidate=%s depth_inverted=%d\n",reverseZ?"dunia_rh_reverse_z":"legacy_lh_forward_z",reverseZ?1:0);
     for(UINT y=0;y<testH;++y)for(UINT x=0;x<testW;++x) {
         const UINT stripe=((x/23u)+(y/31u))&1u;
         scene[size_t(y)*testW+x]=0xff000000u|(stripe?0x002030d0u:0x00d0a030u)|((x/16u)&15u);
@@ -271,7 +298,9 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
     using namespace DirectX;
     XMFLOAT4X4 rendered{},projection{},target{};
     XMStoreFloat4x4(&rendered,XMMatrixIdentity());
-    XMStoreFloat4x4(&projection,XMMatrixPerspectiveFovLH(XMConvertToRadians(65.f),float(testW)/float(testH),0.1f,100.f));
+    const auto fov=XMConvertToRadians(65.f),aspect=float(testW)/float(testH);
+    XMStoreFloat4x4(&projection,reverseZ?XMMatrixPerspectiveFovRH(fov,aspect,100.f,0.1f):
+        XMMatrixPerspectiveFovLH(fov,aspect,0.1f,100.f));
     bool good=true;
     for(unsigned frame=0;frame<2;++frame) {
         c->ClearState();
@@ -279,6 +308,7 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
         XMStoreFloat4x4(&target,XMMatrixRotationY(frame?XMConvertToRadians(3.f):0.f));
         fc4warp::D3D11Feature::Input input{s[0].tex.Get(),s[1].tex.Get(),s[2].tex.Get(),s[3].tex.Get(),s[4].tex.Get(),
             &target,&projection,&rendered,&projection,testW,testH,frame+1u};
+        if(reverseZ)input.depthConvention=fc4warp::DepthConvention::reverseZ;
         if(!pinned())warpAbort("latewarp_module_changed_before_eval");
         NVSDK_NGX_Result er{};
         const bool evaluated=feature.evaluate(c,input,true,er);
@@ -302,24 +332,31 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
         std::printf("latewarp_public_pixels frame=%u total=%zu same_scene=%zu changed_camera=%zu poison=%zu inputs_preserved=%d\n",
             frame,count,unchanged,changed,unwritten,inputsOk?1:0);
         good=good&&inputsOk&&!unwritten&&(frame?changed>count/100:unchanged>count*95/100);
+        if(reverseZ&&frame){
+            const auto score=rotationScore(scene,output,target,projection);
+            std::printf("latewarp_dunia_rotation_reference eligible=%zu matched=%zu\n",score.eligible,score.matched);
+            good=good&&score.eligible>count/100&&score.matched*100>=score.eligible*80;
+        }
         if(!frame)baseline=output;
         if(!good)break;
     }
     c->ClearState();
     if(!feature.releaseRetired(c,pinned(),true))warpAbort("latewarp_release_failed");
     warpRetire(d,c,q.Get());
-    std::puts(good?"latewarp_public_synthetic_camera_response_positive_only":"latewarp_public_synthetic_camera_response_inconclusive");
+    std::puts(reverseZ?(good?"latewarp_dunia_reverse_z_rotation_positive_only":"latewarp_dunia_reverse_z_rotation_inconclusive"):
+        (good?"latewarp_public_synthetic_camera_response_positive_only":"latewarp_public_synthetic_camera_response_inconclusive"));
     return good;
 }
 #endif
 int run(int argc,wchar_t** argv) {
-    const bool execute=argc==6&&std::wstring_view(argv[5])==L"--evaluate-public-d3d11";
+    const bool reverseZ=argc==6&&std::wstring_view(argv[5])==L"--evaluate-dunia-reverse-z";
+    const bool execute=reverseZ||(argc==6&&std::wstring_view(argv[5])==L"--evaluate-public-d3d11");
 #ifndef FC4_LATEWARP_PUBLIC_EXECUTION
     if(execute){std::puts("latewarp_public_execution_not_built");return 2;}
 #endif
     const bool initialized=execute||(argc==6&&std::wstring_view(argv[5])==L"--initialized-discovery");
     if((argc!=5&&!initialized)||std::wstring_view(argv[1])!=L"--confirm-authorized-latewarp-use") {
-        std::puts("Usage: fc4_private_latewarp_discovery --confirm-authorized-latewarp-use <own-project-guid> <trusted-runtime-dir> <empty-private-data-dir> [--initialized-discovery|--evaluate-public-d3d11]");
+        std::puts("Usage: fc4_private_latewarp_discovery --confirm-authorized-latewarp-use <own-project-guid> <trusted-runtime-dir> <empty-private-data-dir> [--initialized-discovery|--evaluate-public-d3d11|--evaluate-dunia-reverse-z]");
         return 2;
     }
     std::string project;
@@ -403,7 +440,7 @@ int run(int argc,wchar_t** argv) {
     bool executed=false;
 #ifdef FC4_LATEWARP_PUBLIC_EXECUTION
     if(execute&&srAfter&&srCap&&warpBefore&&warpAfter&&exactAfterDiscovery&&exact)
-        executed=warpExecute(device.Get(),context.Get(),sr,warp);
+        executed=warpExecute(device.Get(),context.Get(),sr,warp,reverseZ);
 #endif
     const bool deviceHealthy=SUCCEEDED(device->GetDeviceRemovedReason());
     const auto shutdown=NVSDK_NGX_D3D11_Shutdown1(device.Get());
