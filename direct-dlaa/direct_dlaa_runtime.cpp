@@ -2634,8 +2634,9 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
             site("draw",producer.draw);site("render_update",producer.renderUpdate);site("render_map",producer.renderMap);
             site("render_unmap",producer.renderUnmap);site("late_update",producer.lateUpdate);
             site("late_map",producer.lateMap);site("late_unmap",producer.lateUnmap);
-            char row[192];std::snprintf(row,sizeof(row),"latewarp_camera_producer_summary frame=%llu late_events=%u unknown_sites=%u budget_exceeded=%u no_input_or_abi_proof\r\n",
-                static_cast<unsigned long long>(witnessFrame),producer.lateEvents,producer.unknownSites,producer.budgetExceeded);logRaw(row);
+            char row[256];std::snprintf(row,sizeof(row),"latewarp_camera_producer_summary frame=%llu late_events=%u unknown_sites=%u budget_exceeded=%u cpu_pair=%d cpu_result=%d cpu_matches_gpu=%d no_input_or_abi_proof\r\n",
+                static_cast<unsigned long long>(witnessFrame),producer.lateEvents,producer.unknownSites,producer.budgetExceeded,
+                producer.cpuPair?1:0,int(producer.cpuResult),producer.cpuMatchesGpu?1:0);logRaw(row);
         }
     }
     ComPtr<ID3D11Texture2D> back;
@@ -2657,8 +2658,11 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     if(paired&&gWarpQueries.clearSince(epoch)&&gR->warpCapture.hudSourceCandidate()&&!gR->warpHud.pending()&&gR->warpHudAttempts<2){
         ++gR->warpHudAttempts;gR->warpHud.begin(gR->ctx.Get(),gR->warpCapture,gR->frameNo);
     }
-    // Sample the same source at the final boundary, never fabricate input.
-    gR->warpCamera.seal(gR->ctx.Get(),gR->frameNo,paired&&gWarpQueries.clearSince(epoch));
+    // Synchronous CPU candidate uses only uploads completed before this
+    // boundary. The existing asynchronous witness later checks both copies.
+    // Neither result establishes independent simulation/input or enables NGX.
+    const bool cameraPaired=paired&&gWarpQueries.clearSince(epoch);
+    gR->warpCamera.seal(gR->ctx.Get(),gR->frameNo,cameraPaired);
     if(!gWarpQueries.clearSince(epoch)){gR->warpCamera.invalidate();gR->warpHud.invalidate();}
     // No warp evaluation or publication until real late camera and HUD contract.
     gR->warpCapture.invalidate();gR->warpComposePending=false;gR->warpBoundaryRefused=false;
@@ -3295,7 +3299,11 @@ void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s
     if (gCfg.quality && gR && owner() && c == gR->ctx.Get() && !gCbMapped.empty()) {
         auto it = gCbMapped.find(r);
         if (it != gCbMapped.end()) {
-            if (it->second.real) std::memcpy(it->second.real, it->second.data, it->second.width); // the game's data reaches the driver first
+            if (it->second.real) {
+                std::memcpy(it->second.real, it->second.data, it->second.width); // the game's data reaches the driver first
+                if(gCfg.latewarpCapture&&onRender(c))
+                    gR->warpCamera.noteShadowBeforeUnmap(c,r,sub,it->second.data,it->second.width);
+            }
             if (onRender(c)) noteConstants(static_cast<ID3D11Buffer*>(r), it->second.data, it->second.width);
             gCbMapped.erase(it);
         }
@@ -3307,7 +3315,7 @@ void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resourc
     CpuHook cpu(cpuConst);
     data = vtUpdateData(r, sub, box, data);
     { CpuOrig o; oUpdateSubresource(c, r, sub, box, data, pitch, depth); }
-    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r,FC4_CALLER());else gR->warpCamera.noteOpaqueWrite(c,r);}
+    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r,FC4_CALLER(),data);else gR->warpCamera.noteOpaqueWrite(c,r);}
     if (!box && data && gCfg.quality && onRender(c)) {
         UINT w = 0;
         if (auto* b = constantBuffer(r, &w)) noteConstants(b, data, w);

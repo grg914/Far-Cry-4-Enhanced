@@ -66,5 +66,43 @@ int main(){
     if(!cap.begin(c.Get(),dyn.Get(),9,64,36))return 20;
     cap.noteMap(c.Get(),dyn.Get(),0,D3D11_MAP_WRITE_DISCARD);
     if(cap.seal(c.Get(),9,true))return 21;
-    std::puts("Latewarp GPU camera snapshots: changed view, stale/ambiguous refusal, nonblocking poll passed.");return 0;
+    // A current CPU candidate needs two full uploads separated by a
+    // recognized draw, not the first (GPU-only) render snapshot.
+    c->UpdateSubresource(buffer.Get(),0,nullptr,a.data(),0,0);
+    if(!cap.begin(c.Get(),buffer.Get(),10,64,36))return 24;
+    c->UpdateSubresource(buffer.Get(),0,nullptr,a.data(),0,0);
+    cap.noteFullUpdate(c.Get(),buffer.Get(),nullptr,a.data());
+    if(cap.currentCpuResult(c.Get(),10,true)!=WarpCameraResult::none||
+       !cap.begin(c.Get(),buffer.Get(),10,64,36))return 25;
+    c->UpdateSubresource(buffer.Get(),0,nullptr,b.data(),0,0);
+    cap.noteFullUpdate(c.Get(),buffer.Get(),nullptr,b.data());
+    if(cap.currentCpuResult(c.Get(),10,true)!=WarpCameraResult::viewChanged||
+       cap.currentCpuResult(c.Get(),11,true)!=WarpCameraResult::none||
+       cap.currentCpuResult(c.Get(),10,false)!=WarpCameraResult::none||
+       !cap.seal(c.Get(),10,true))return 26;
+    if(poll(obs,discards)!=WarpCameraResult::viewChanged||!producer.cpuPair||!producer.cpuMatchesGpu)return 27;
+    // Negative control: mismatched CPU source cannot be promoted by a
+    // successful asynchronous GPU readback.
+    if(!cap.begin(c.Get(),buffer.Get(),11,64,36))return 28;
+    c->UpdateSubresource(buffer.Get(),0,nullptr,a.data(),0,0);cap.noteFullUpdate(c.Get(),buffer.Get(),nullptr,a.data());
+    if(!cap.begin(c.Get(),buffer.Get(),11,64,36))return 29;
+    c->UpdateSubresource(buffer.Get(),0,nullptr,a.data(),0,0);cap.noteFullUpdate(c.Get(),buffer.Get(),nullptr,b.data());
+    if(!cap.seal(c.Get(),11,true)||poll(obs,discards)!=WarpCameraResult::same||
+       !producer.cpuPair||producer.cpuMatchesGpu)return 30;
+    // Existing RAM-shadow path: stage only ordinary RAM, publish after
+    // real Unmap; never inspect the write-only driver mapping.
+    auto shadowUpload=[&](const WarpCameraWords& words){
+        D3D11_MAPPED_SUBRESOURCE mp{};
+        if(FAILED(c->Map(dyn.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mp)))return false;
+        cap.noteMap(c.Get(),dyn.Get(),0,D3D11_MAP_WRITE_DISCARD);
+        std::memcpy(mp.pData,words.data(),sizeof(words));
+        cap.noteShadowBeforeUnmap(c.Get(),dyn.Get(),0,words.data(),sizeof(words));
+        if(cap.currentCpuResult(c.Get(),12,true)!=WarpCameraResult::none){c->Unmap(dyn.Get(),0);return false;}
+        c->Unmap(dyn.Get(),0);cap.noteUnmap(c.Get(),dyn.Get(),0);return true;
+    };
+    if(!cap.begin(c.Get(),dyn.Get(),12,64,36)||!shadowUpload(a)||
+       !cap.begin(c.Get(),dyn.Get(),12,64,36)||!shadowUpload(b)||
+       cap.currentCpuResult(c.Get(),12,true)!=WarpCameraResult::viewChanged||!cap.seal(c.Get(),12,true))return 31;
+    if(poll(obs,discards)!=WarpCameraResult::viewChanged||!producer.cpuPair||!producer.cpuMatchesGpu||discards!=1)return 32;
+    std::puts("Latewarp GPU/CPU camera snapshots: current pair, mismatch, stale/ambiguous refusal, nonblocking poll passed.");return 0;
 }

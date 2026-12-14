@@ -18,6 +18,8 @@ public:
     struct ProducerWitness {
         fc4native::StartupCaller draw{},renderUpdate{},renderMap{},renderUnmap{},lateUpdate{},lateMap{},lateUnmap{};
         unsigned unknownSites{},budgetExceeded{},lateEvents{};
+        bool cpuPair{},cpuMatchesGpu{};
+        WarpCameraResult cpuResult{WarpCameraResult::none};
     };
     bool tracks(ID3D11DeviceContext* c,ID3D11Resource* r)const noexcept{return matches(c,r);}
     bool pending() const noexcept{return pending_;}
@@ -25,6 +27,7 @@ public:
     void invalidate() noexcept {
         source_.Reset();owner_.Reset();staging_[0].Reset();staging_[1].Reset();
         pending_=ambiguous_=false;read_[0]=read_[1]=false;updatesAfterDraw_=discardsAfterDraw_=0;mapOpen_=false;dynamic_=false;provenance_={};sites_={};
+        cpuRenderValid_=cpuLateValid_=false;
     }
     bool begin(ID3D11DeviceContext* c,Buffer* source,std::uint64_t frame,unsigned w,unsigned h,const void* caller=nullptr) noexcept {
         if(pending_||ambiguous_||!c||!source||!w||!h||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
@@ -32,7 +35,14 @@ public:
             if(source_.Get()==source&&frame_==frame&&owner_.Get()==c&&width_==w&&height_==h&&!mapOpen_){
                 // Refresh render snapshot only when a recognized write occurred
                 // before this recognized draw. Not proof of all draw/writer coverage.
-                if(updatesAfterDraw_||discardsAfterDraw_)c->CopyResource(staging_[0].Get(),source);
+                if(updatesAfterDraw_||discardsAfterDraw_){
+                    c->CopyResource(staging_[0].Get(),source);
+                    // CPU bytes belong to this recognized consumer only after
+                    // a completed full upload. No prior-frame reuse.
+                    cpuRenderValid_=cpuLateValid_;
+                    if(cpuRenderValid_)cpuRender_=cpuLate_;
+                    cpuLateValid_=false;
+                }
                 // Fold the observed upload into the render phase. Keep
                 // the last completed writer per API, not a guessed origin.
                 if(updatesAfterDraw_)provenance_.renderUpdate=provenance_.lateUpdate;
@@ -62,16 +72,31 @@ public:
     void noteMap(ID3D11DeviceContext* c,ID3D11Resource* res,UINT sub,D3D11_MAP type,const void* caller=nullptr) noexcept {
         if(!matches(c,res))return;
         if(!dynamic_||sub||type!=D3D11_MAP_WRITE_DISCARD||mapOpen_){ambiguous_=true;return;}
-        mapOpen_=true;provenance_.lateMap=site(caller);
+        mapOpen_=true;cpuLateValid_=false;provenance_.lateMap=site(caller);
+    }
+    // Only an ordinary cached CPU shadow already supplied by Enhanced's
+    // existing Map path may enter here. NEVER pass driver's mapped pData.
+    // Stage before original Unmap; mapOpen_ prevents use until completion.
+    void noteShadowBeforeUnmap(ID3D11DeviceContext* c,ID3D11Resource* res,UINT sub,
+                               const void* shadow,UINT bytes) noexcept {
+        if(!matches(c,res)||!mapOpen_||ambiguous_||sub||!shadow||!dynamic_||
+           (bytes!=928&&bytes!=960))return;
+        D3D11_BUFFER_DESC d{};source_->GetDesc(&d);
+        if(d.ByteWidth!=bytes)return;
+        std::memcpy(cpuLate_.data(),shadow,sizeof(cpuLate_));
+        cpuLateValid_=true;
     }
     void noteUnmap(ID3D11DeviceContext* c,ID3D11Resource* res,UINT sub,const void* caller=nullptr) noexcept {
         if(!matches(c,res))return;
         if(!mapOpen_||sub){ambiguous_=true;return;}
         mapOpen_=false;provenance_.lateUnmap=site(caller);countLate();if(discardsAfterDraw_!=0xffffffffu)++discardsAfterDraw_;
     }
-    void noteFullUpdate(ID3D11DeviceContext* c,ID3D11Resource* res,const void* caller=nullptr) noexcept {
+    void noteFullUpdate(ID3D11DeviceContext* c,ID3D11Resource* res,const void* caller=nullptr,
+                        const void* data=nullptr) noexcept {
         if(!matches(c,res))return;
         if(dynamic_||mapOpen_){ambiguous_=true;return;}
+        cpuLateValid_=data!=nullptr;
+        if(cpuLateValid_)std::memcpy(cpuLate_.data(),data,sizeof(cpuLate_));
         provenance_.lateUpdate=site(caller);countLate();if(updatesAfterDraw_!=0xffffffffu)++updatesAfterDraw_;
     }
     void noteOpaqueWrite(ID3D11DeviceContext* c,ID3D11Resource* res) noexcept {
@@ -80,9 +105,19 @@ public:
     void noteCommandList(ID3D11DeviceContext* c) noexcept {
         if(source_&&owner_.Get()==c)ambiguous_=true;
     }
+    // A synchronous same-frame candidate, not independent late input
+    // proof and not a live NGX input. The first recognized draw cannot
+    // manufacture CPU bytes; both phases require observed full uploads.
+    WarpCameraResult currentCpuResult(ID3D11DeviceContext* c,std::uint64_t frame,bool colorPaired)const noexcept {
+        if(!colorPaired||pending_||ambiguous_||mapOpen_||!source_||owner_.Get()!=c||frame!=frame_||
+           !cpuRenderValid_||!cpuLateValid_||(!updatesAfterDraw_&&!discardsAfterDraw_))return WarpCameraResult::none;
+        return compareWarpCamera(cpuRender_,cpuLate_,width_,height_);
+    }
     bool seal(ID3D11DeviceContext* c,std::uint64_t frame,bool colorPaired) noexcept {
         if(pending_)return false;
         if(!colorPaired||ambiguous_||mapOpen_||!source_||owner_.Get()!=c||frame!=frame_){invalidate();return false;}
+        provenance_.cpuResult=currentCpuResult(c,frame,colorPaired);
+        provenance_.cpuPair=provenance_.cpuResult!=WarpCameraResult::none&&provenance_.cpuResult!=WarpCameraResult::invalid;
         c->CopyResource(staging_[1].Get(),source_.Get());
         source_.Reset();pending_=true;read_[0]=read_[1]=false;return true;
     }
@@ -100,6 +135,10 @@ public:
         }
         frame=frame_;if(updates)*updates=updatesAfterDraw_;if(discards)*discards=discardsAfterDraw_;const auto result=compareWarpCamera(words_[0],words_[1],width_,height_);
         if(observation&&result!=WarpCameraResult::invalid)*observation={words_[0],words_[1],width_,height_};
+        if(provenance_.cpuPair)
+            provenance_.cpuMatchesGpu=result==provenance_.cpuResult&&
+                std::memcmp(cpuRender_.data(),words_[0].data(),sizeof(cpuRender_))==0&&
+                std::memcmp(cpuLate_.data(),words_[1].data(),sizeof(cpuLate_))==0;
         if(producer)*producer=provenance_;
         invalidate();return result;
     }
@@ -125,6 +164,8 @@ private:
     bool matches(ID3D11DeviceContext* c,ID3D11Resource* res)const noexcept{return source_&&owner_.Get()==c&&res==source_.Get();}
     Ptr source_,staging_[2];Microsoft::WRL::ComPtr<ID3D11DeviceContext> owner_;
     WarpCameraWords words_[2]{};std::uint64_t frame_{};unsigned width_{},height_{},updatesAfterDraw_{},discardsAfterDraw_{};
+    WarpCameraWords cpuRender_{},cpuLate_{};
+    bool cpuRenderValid_{},cpuLateValid_{};
     bool pending_{},ambiguous_{},read_[2]{},mapOpen_{},dynamic_{};
 };
 }
