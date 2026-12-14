@@ -11,6 +11,9 @@
 #include <cmath>
 
 namespace fc4direct {
+// Conservative discontinuity heuristic, not proof of a camera cut.
+constexpr bool historyGap(float ms) noexcept {return !(ms>0.f && ms<250.f);}
+
 
 struct Jitter { float x{}, y{}; };
 

@@ -12,6 +12,11 @@ int main(){
             prev=p;
         }
     }
+    for(unsigned n=1;n<128;++n)for(unsigned x=0;x<2*n;++x){
+        if(rasterGuideSource(x,n,2*n,0)!=x/2||
+           rasterGuideSource(x,n,2*n,.5f)!=(std::min)(n-1,(x+1)/2)||
+           rasterGuideSource(x,n,2*n,-.5f)!=(x?x-1:0)/2)return 11;
+    }
     if(guideSource(1919,1280,1920)!=1279||guideSource(1079,720,1080)!=719||
        guideSource(16383,16383,16384)!=16382||guideScale(1280,1280,1920)!=1920||
        guideScale(720,720,1080)!=1080||guideScale(0,0,1080)!=0||
@@ -33,6 +38,8 @@ int main(){
         if(p.strength!=a*.25f||p.fadeEnd<=p.fadeStart)return 6;
         setNrGuardPreferences(a,b,c);if(nrGuardSnapshot()!=code)return 7;
         const auto v=guardedNrPixel(dark,wild,p);
+        if(guardedNrPixel(dark,wild,p,p.fadeEnd)!=dark ||
+           guardedNrPixel(dark,wild,p,4.f)!=dark)return 12;
         if(v[3]!=dark[3]||(!a&&v!=dark))return 8;
         for(unsigned k=0;k<3;++k)if(std::abs(v[k]-dark[k])>std::abs(dark[k])*(p.limit*p.strength+.00001f))return 9;
     }

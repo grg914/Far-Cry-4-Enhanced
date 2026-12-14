@@ -2467,7 +2467,7 @@ void applyPost(ID3D11DeviceContext* c) noexcept {
     const float sharpen = gPostSharpen.load(std::memory_order_relaxed), vibrance = gPostVibrance.load(std::memory_order_relaxed);
     const float contrast = gPostContrast.load(std::memory_order_relaxed), saturation = gPostSaturation.load(std::memory_order_relaxed);
     const float exposure = gPostExposure.load(std::memory_order_relaxed);
-    if (!postActive() || gPostFinal.load(std::memory_order_relaxed) || !gR->output || !ensurePost()) return;
+    if (!postActive() || (gPostFinal.load(std::memory_order_relaxed) && !gHdrCapture) || !gR->output || !ensurePost()) return;
     D3D11_TEXTURE2D_DESC d{}; gR->output->GetDesc(&d);
     struct alignas(16) Params { float sharpen, vibrance; UINT w, h; float contrast, saturation, gain, pad; } p{sharpen, vibrance, d.Width, d.Height,
         contrast, saturation, std::exp2(exposure), gCfg.subres ? 1.f : 0.f};
@@ -2819,7 +2819,10 @@ void onAnchor() noexcept {
     in.color = color; in.depth = gR->depth.Get(); in.motion = gR->motion.Get(); in.output = gR->output.Get();
     in.width = gR->width; in.height = gR->height;
     in.physicalDesc = realDesc;
-    if (gCfg.jitter) { in.jitterX = gR->decision.offset.x * gCfg.jitterSignX; in.jitterY = gR->decision.offset.y * gCfg.jitterSignY; }
+    if (gCfg.jitter) {
+        in.rasterX=gR->decision.offset.x; in.rasterY=gR->decision.offset.y;
+        in.jitterX=in.rasterX*gCfg.jitterSignX; in.jitterY=in.rasterY*gCfg.jitterSignY;
+    }
     else { in.jitterX = in.jitterY = 0.f; } // A/B trial: DLAA without jitter
     in.mvScaleX = float(gR->width); in.mvScaleY = float(gR->height);
     in.reset = gR->decision.reset; in.frameTimeMs = gR->frameMs;
@@ -3096,7 +3099,10 @@ void subresRun(const char* why) noexcept {
     in.color = gR->colorCopy.Get(); in.depth = gR->depth.Get(); in.motion = gR->motion.Get(); in.output = gR->output.Get();
     in.width = gR->width; in.height = gR->height;
     in.physicalDesc = realDesc;
-    if (gCfg.jitter) { in.jitterX = gR->decision.offset.x * gCfg.jitterSignX; in.jitterY = gR->decision.offset.y * gCfg.jitterSignY; }
+    if (gCfg.jitter) {
+        in.rasterX=gR->decision.offset.x; in.rasterY=gR->decision.offset.y;
+        in.jitterX=in.rasterX*gCfg.jitterSignX; in.jitterY=in.rasterY*gCfg.jitterSignY;
+    }
     in.mvScaleX = float(gR->width); in.mvScaleY = float(gR->height);
     in.reset = gR->decision.reset; in.frameTimeMs = gR->frameMs;
     ++gR->st.evaluations;
@@ -4347,15 +4353,20 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if(!gDx12.load(std::memory_order_relaxed)||!gHdrOn.load(std::memory_order_relaxed)){
         gHdrCap.invalidate();gHdrCapture=false;
     }
+    bool gap=false;
     LARGE_INTEGER now{}; QueryPerformanceCounter(&now);
     if (gR->frequency.QuadPart) {
         const float ms = float(double(now.QuadPart - gR->lastPresent.QuadPart) * 1000.0 / double(gR->frequency.QuadPart));
+        gap=historyGap(ms);
         if (ms > 0.f && ms < 1000.f) {
             gR->frameMs = ms; gR->msSum += ms; ++gR->msCount;
             if (ms > gR->msMax) gR->msMax = ms;
         }
     }
     gR->lastPresent = now;
+    // A menu/load stall may preserve all texture identities. Invalidate
+    // both a pending engine fallback and the following armed evaluation.
+    if (gap) gR->decision.reset=true;
     if (gCfg.subres && gR->subresLarge && !gR->subresRan) subresRun("present"); // Pass 271
     finishWarpCandidate(chain); // before overlays, state reset and Present
     FrameReport report{};
@@ -4470,6 +4481,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         logLine(SUCCEEDED(hr) ? "menu_feature_recreated" : "menu_feature_recreate_failed");
         if (FAILED(hr)) { gR->controller.setBackendReady(false); gR->controller.restart(); gR->decision = gR->controller.decision(); }
     }
+    if (gap) gR->decision.reset=true;
     if (gR->controller.mode() == Mode::dead) { die(report.deviceLost ? "device_removed" : "backend_broken"); return; }
     if (gCfg.subres) subresApply(); // never reassert SubResolution after terminal failure
     if (gProbeOpen.load(std::memory_order_relaxed) && gR->controller.mode() == Mode::armed &&
@@ -4734,8 +4746,8 @@ bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c,
     HRESULT r;
     { Inside inside; r = gPresenter->present(chain, d, c, sync, flags, o, have ? &s : nullptr); }
     const bool used = r != S_FALSE;
-    gHdrCapture = used && o.hdr && !gLite.load(std::memory_order_relaxed);
-    char line[320];
+    gHdrCapture = r==S_OK && gPresenter->hdrActive() && o.hdr && !gLite.load(std::memory_order_relaxed);
+    char line[512];
     if (!used) {
         const char* why = gPresenter->reason();
         if (why && why[0] && why != gDx12Why) { gDx12Why = why; std::snprintf(line, sizeof(line), "dx12_not_used why=%s hr=0x%08lx initial_swap_chain_hr=0x%08lx\r\n", why, (unsigned long)gPresenter->failureResult(), (unsigned long)gPresenter->initialSwapChainResult()); logRaw(line); }
@@ -4744,9 +4756,9 @@ bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c,
     if (FAILED(r) && gDx12Fails < 4) { ++gDx12Fails; std::snprintf(line, sizeof(line), "dx12_present_failed hr=0x%08lx\r\n", (unsigned long)r); logRaw(line); }
     if (gDx12Presents++ % 1200 == 0) {
         const auto st = gPresenter->stats();
-        std::snprintf(line, sizeof(line), "dx12 frames=%llu size=%ux%u format=%d tearing=%d display_hdr=%d hdr=%d paper=%.0f peak=%.0f max_lum=%.0f hdr_frames=%llu expanded=%llu sources=%d present_ms=%.2f lite=%d composition=%d\r\n",
+        std::snprintf(line, sizeof(line), "dx12 frames=%llu size=%ux%u format=%d tearing=%d display_hdr=%d hdr=%d paper=%.0f peak=%.0f max_lum=%.0f hdr_frames=%llu expanded=%llu sources=%d present_ms=%.2f lite=%d composition=%d samples=%u wait_cpu_ms=%.3f swap_cpu_ms=%.3f max_cpu_ms=%.3f\r\n",
             st.frames, st.width, st.height, st.format, st.tearing ? 1 : 0, st.displayHdr ? 1 : 0, o.hdr ? 1 : 0, double(st.paperNits), double(st.peakNits),
-            double(st.maxLuminance), st.hdrFrames, st.expandedFrames, have ? 1 : 0, st.copyMs, gLite.load() ? 1 : 0,st.composition?1:0);
+            double(st.maxLuminance), st.hdrFrames, st.expandedFrames, have ? 1 : 0, st.copyMs, gLite.load() ? 1 : 0,st.composition?1:0,st.samples,st.waitMs,st.swapMs,st.maxMs);
         logRaw(line);
     }
     hr = r;

@@ -180,6 +180,8 @@ static void rdef_variable() {
 }
 
 int main() {
+    static_assert(fc4direct::historyGap(0.f)&&fc4direct::historyGap(250.f)&&
+                  fc4direct::historyGap(1500.f)&&!fc4direct::historyGap(16.f));
     rdef_variable();
     halton_sequence();
     viewport_policy();

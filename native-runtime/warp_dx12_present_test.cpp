@@ -14,6 +14,8 @@ int curveChecks() {
     using namespace fc4native;
     if(!dx12CompositionFallback(E_ACCESSDENIED,false)||dx12CompositionFallback(E_ACCESSDENIED,true)||
        dx12CompositionFallback(E_INVALIDARG,false)||dx12CompositionFallback(S_OK,false))return 39;
+    if(presenterFenceReached(UINT64_MAX,1)||presenterFenceReached(4,5)||
+       !presenterFenceReached(5,5)||!presenterFenceReached(6,5))return 40;
     // Test exact producer stamp before any optional WARP interop skip.
     HdrSourceStamp stamp;int a{},b{};
     if(stamp.matches(&a,0)||stamp.finish(&a,0,true))return 29;
@@ -87,7 +89,9 @@ int run(ID3D11Device* d, ID3D11DeviceContext* c, HWND window) {
     if (FAILED(hr) || !presenter.running()) return 6;
     for (int i = 0; i < 3; ++i) if (FAILED(presenter.present(game.Get(), d, c, 1, 0, sdr, nullptr))) return 7;
     auto st = presenter.stats();
-    if (st.frames != 4 || st.width != 64 || st.height != 32 || st.format != DXGI_FORMAT_B8G8R8A8_UNORM || st.hdrFrames) return 8;
+    if(st.samples && (st.maxMs+1e-6<st.copyMs || st.waitMs+st.swapMs>st.copyMs+1e-6))return 41;
+    if(presenter.stats().samples)return 42;
+    if (presenter.hdrActive() || st.frames != 4 || st.width != 64 || st.height != 32 || st.format != DXGI_FORMAT_B8G8R8A8_UNORM || st.hdrFrames) return 8;
     D3D11_PRIMITIVE_TOPOLOGY topology{}; c->IAGetPrimitiveTopology(&topology);
     ComPtr<ID3D11RenderTargetView> restored; c->OMGetRenderTargets(1, restored.GetAddressOf(), nullptr);
     if (topology != D3D11_PRIMITIVE_TOPOLOGY_POINTLIST || restored.Get() != target.Get()) return 9;
@@ -100,7 +104,7 @@ int run(ID3D11Device* d, ID3D11DeviceContext* c, HWND window) {
     fc4native::HdrSources src{scene.Get(), bloom.Get(), sdrRef.Get()};
     if (FAILED(presenter.present(game.Get(), d, c, 0, 0, hdr, &src)) || FAILED(presenter.present(game.Get(), d, c, 0, 0, hdr, nullptr))) return 11;
     st = presenter.stats();
-    if (st.format != DXGI_FORMAT_R16G16B16A16_FLOAT || st.hdrFrames != 2 || st.expandedFrames != 1 || st.paperNits != 200.f || st.peakNits != 400.f) return 12;
+    if (!presenter.hdrActive() || st.format != DXGI_FORMAT_R16G16B16A16_FLOAT || st.hdrFrames != 2 || st.expandedFrames != 1 || st.paperNits != 200.f || st.peakNits != 400.f) return 12;
     c->IAGetPrimitiveTopology(&topology); restored.Reset(); c->OMGetRenderTargets(1, restored.GetAddressOf(), nullptr);
     if (topology != D3D11_PRIMITIVE_TOPOLOGY_POINTLIST || restored.Get() != target.Get()) return 13;
     // Engine-sized SDR compose cannot serve as an output-sized HUD reference.

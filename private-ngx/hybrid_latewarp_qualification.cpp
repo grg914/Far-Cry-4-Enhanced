@@ -166,17 +166,36 @@ int wmain(int argc,wchar_t** argv) {
     const std::vector<uint16_t> srPoison(size_t(ow)*oh*4,0x7e00u);
     if(temporal){
         std::printf("hybrid_nr_temporal_mode route=%s policy=%s\n",pre?"pre":"post",continuous?"continuous":"reset");
-        for(unsigned frame=0;frame<6;++frame){
-            if(frame==0||frame==3){
+        for(unsigned frame=0;frame<12;++frame){
+            // Preserve T92's two static triples, then isolate raster offsets
+            // and motion in separate triples, each starting with a hard reset.
+            const int quarter=frame>=6&&frame<9?int(frame)-7:0;
+            const unsigned shift=frame>=9?(frame-9)*10:0;
+            si.jitterX=si.rasterX=float(quarter)*.25f;
+            si.jitterY=si.rasterY=-si.rasterX;
+            if(frame==0||frame==3||frame>=6){
                 for(UINT y=0;y<rh;++y)for(UINT x=0;x<rw;++x){
                     const size_t k=(size_t(y)*rw+x)*4;
                     const bool stripe=(((x/23)+(y/31))&1)!=(frame==3);
                     sc[k]=stripe?0x4400:0x3400;sc[k+1]=stripe?0x3600:0x3800;
                     sc[k+2]=stripe?0x3400:0x4000;sc[k+3]=0x3c00;
+                    if(frame>=6){
+                        // Periodic 32-pixel ramps. Binary16 exact. Sample the
+                        // continuous signal at pixel center minus jitter.
+                        const unsigned u=(x+rw-shift)%32;
+                        sc[k]=uint16_t(0x3800+(4*int(u)+2-quarter)*8);
+                        sc[k+1]=uint16_t(0x3800+(4*int(y%32)+2+quarter)*8);
+                        sc[k+2]=u<16?0x4400:0x3400;
+                        // previous - current: -10/1280 = -1/128 in RG16F.
+                        sm[size_t(y)*rw+x]=shift?0xa000u:0u;
+                    }
                 }
                 c->UpdateSubresource(t[0].Get(),0,nullptr,sc.data(),rw*8,0);
             }
-            si.reset=frame==0||frame==3;
+            if(frame>=6)c->UpdateSubresource(t[2].Get(),0,nullptr,sm.data(),rw*4,0);
+            si.reset=frame%3==0;
+            std::printf("hybrid_nr_stimulus frame=%u jitter_quarters=%d,%d motion_x=%d cut=%u\n",
+                frame,quarter,-quarter,shift?-10:0,si.reset?1u:0u);
             c->UpdateSubresource(t[3].Get(),0,nullptr,srPoison.data(),ow*8,0);
             if(backend->evaluate(c.Get(),si)!=S_OK)fail("nr_temporal_evaluate");
             char phase[20];std::snprintf(phase,sizeof(phase),"temporal_%u",frame);

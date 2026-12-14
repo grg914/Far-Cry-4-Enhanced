@@ -33,7 +33,10 @@
 //              Two such objects in the dump (both written here).
 #include "enhanced_menu.hpp"
 #include "nr_hdr_guard_policy.hpp"
+#ifdef _WIN32
 #include "direct_dlaa_runtime.hpp"
+#include <shlobj.h>
+#endif
 #include "../neural-rendering/nr_menu_selection.hpp"
 #include <atomic>
 #include <cmath>
@@ -42,7 +45,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
-#include <shlobj.h>
 #include <mutex>
 
 namespace fc4menu {
@@ -225,6 +227,8 @@ float groupFactor(Group g, int value, int field) noexcept {
 
 } // namespace detail
 
+#ifdef _WIN32
+
 namespace {
 using namespace detail;
 
@@ -324,7 +328,14 @@ unsigned char* gBase{};
 AssignFn gAssign{}; CopyFn gCopy{}; InsertFn gInsert{}; FreeFn gFree{}; AddRowFn gAddRow{};
 BuildFn oBuild{}; ApplyFn oApply{};
 void* gTable[kVtableSlots]{};  // the pages' new vtable (never freed)
-Settings gShown{};            // values shown in the rows and saved
+Settings gShown{}; // owned by the menu thread after installation
+// Snapshot once per scan. Never hold this lock during engine calls, IO or SEH.
+std::mutex gScanLock;
+Settings gPublished{}, gScanSettings{};
+void publishScanSettings(const Settings& settings) noexcept {
+    std::lock_guard<std::mutex> lock(gScanLock);
+    gPublished = settings;
+}
 std::atomic<bool> gSettingsDirty{false}; // UI writes; restart worker checks before relaunch
 bool gRestartPending{};       // UI thread, process the whole Apply batch before offering restart
 ULONGLONG gNextSaveRetry{};    // bounded retry on UI update
@@ -623,6 +634,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     if(next.nrStrength!=gShown.nrStrength||next.nrLimit!=gShown.nrLimit||next.nrHighlights!=gShown.nrHighlights)
         fc4direct::setNrGuardPreferences(next.nrStrength,next.nrLimit,next.nrHighlights);
     gShown = next;
+    publishScanSettings(next);
     const bool saved = save(next);
     gSettingsDirty = !saved;
     if (!saved) logLine("menu_settings_pending retry_on_apply");
@@ -649,7 +661,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row >= 9) logLine("menu_apply_distances lod=%d vegetation=%d shadows=%d", next.lod, next.vegetation, next.shadows);
     if ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
         (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.dx12 != gLaunchDx12) ||
-        (row == 29 && next.route != gLaunchRoute) || (row == 34 && next.lighting != gLaunchLighting) ||
+        (row == 29 && gLaunchMode >= 1 && gLaunchMode <= 4 && next.route != gLaunchRoute) || (row == 34 && next.lighting != gLaunchLighting) ||
         (row == 35 && next.waterColor != gLaunchWaterColor) ||
         (gLaunchMenuHybrid && (row == 36 || row == 37 || row == 40) &&
          fc4nr::methodPreference(gLaunchMode,gLaunchRoute,{next.nrEnhanced,next.nrMotor,next.nrHybrid}) != gLaunchNr)) gRestartPending = true;
@@ -731,7 +743,7 @@ void __fastcall hkUpdate(void* self) {
     if (gRestartPending && !gSettingsDirty.load()) {
         gRestartPending = false;
         if (gShown.mode != gLaunchMode || gShown.af != gLaunchAf || gShown.mip0 != gLaunchMip0 ||
-            gShown.hdTextures != gLaunchHd || gShown.dx12 != gLaunchDx12 || gShown.route != gLaunchRoute ||
+            gShown.hdTextures != gLaunchHd || gShown.dx12 != gLaunchDx12 || (gLaunchMode >= 1 && gLaunchMode <= 4 && gShown.route != gLaunchRoute) ||
             gShown.lighting != gLaunchLighting || gShown.waterColor != gLaunchWaterColor ||
             (gLaunchMenuHybrid && fc4nr::methodPreference(gLaunchMode,gLaunchRoute,{gShown.nrEnhanced,gShown.nrMotor,gShown.nrHybrid}) != gLaunchNr)) offerRestart();
     }
@@ -893,7 +905,7 @@ bool tweakVtables(const unsigned char* at) noexcept {
 float gFovWritten = 0.f;
 unsigned gFovLogs = 0;
 float fovScaleFor(float gameScale) noexcept {
-    const float targetH = horizontalFovDegrees(gShown.fov);
+    const float targetH = horizontalFovDegrees(gScanSettings.fov);
     if (targetH <= 0.f) return gameScale;
     float aspect = fc4direct::displayAspect();
     if (!(aspect > 0.5f && aspect < 5.f)) aspect = 16.f / 9.f;
@@ -907,7 +919,7 @@ float fovScaleFor(float gameScale) noexcept {
     return scale;
 }
 int groupValue(Group g) noexcept {
-    return g == Group::Lod ? gShown.lod : g == Group::Vegetation ? gShown.vegetation : gShown.shadows;
+    return g == Group::Lod ? gScanSettings.lod : g == Group::Vegetation ? gScanSettings.vegetation : gScanSettings.shadows;
 }
 // Our distances for one config: the game's own values times our factors.
 bool applyTweaks(StreamConfig& c) noexcept {
@@ -918,7 +930,7 @@ bool applyTweaks(StreamConfig& c) noexcept {
         auto* a = reinterpret_cast<volatile int32_t*>(c.at + kCfgA2c);
         const int32_t now = *a;
         if (now != c.a2c && now >= 0 && now <= 2) c.gameA2c = now; // set in the game's own settings since
-        const int32_t t = gShown.a2c ? 2 : c.gameA2c;
+        const int32_t t = gScanSettings.a2c ? 2 : c.gameA2c;
         if (now != t) { *a = t; changed = true; }
         c.a2c = t;
     }
@@ -926,7 +938,7 @@ bool applyTweaks(StreamConfig& c) noexcept {
         auto* f = reinterpret_cast<volatile float*>(c.at + kCfgFov);
         const float now = *f;
         if (now != c.fov && now > 0.1f && now < 10.f) c.gameFov = now; // the game's slider moved
-        const float t = gShown.fov ? fovScaleFor(c.gameFov) : c.gameFov;
+        const float t = gScanSettings.fov ? fovScaleFor(c.gameFov) : c.gameFov;
         if (now != t) { *f = t; changed = true; }
         c.fov = t;
     }
@@ -974,7 +986,7 @@ void noteConfig(uintptr_t* p) noexcept {
 void applyStream() noexcept {
     const uintptr_t vtable = uintptr_t(gBase + kRvaConfigVtable), texRes = uintptr_t(gBase + kRvaTexResVtable),
         terrainVt = uintptr_t(gBase + kRvaTerrainVtable);
-    const float wanted = streamBudget(gShown.stream), scale = float(detailScale(gShown.detail));
+    const float wanted = streamBudget(gScanSettings.stream), scale = float(detailScale(gScanSettings.detail));
     for (unsigned i = 0, n = gConfigCount.load(); i < n; ++i) {
         StreamConfig& c = gConfigs[i];
         if (!c.at) continue;
@@ -989,7 +1001,7 @@ void applyStream() noexcept {
         if (*mip0 != c.mip0 && *mip0 <= 1) c.gameMip0 = *mip0;
         bool changed = false;
         const float b = wanted > 0.f ? wanted : c.gameBudget;
-        const uint32_t m = gShown.mip0 ? 1u : c.gameMip0;
+        const uint32_t m = gScanSettings.mip0 ? 1u : c.gameMip0;
         if (*budget != b) { *budget = b; changed = true; }
         if (*mip0 != m) { *mip0 = m; changed = true; }
         c.budget = b; c.mip0 = m;
@@ -1061,7 +1073,7 @@ void noteEngine(uintptr_t* p) noexcept {
 }
 void applyEngine() noexcept {
     const uintptr_t vt = uintptr_t(gBase + kRvaEngineVtable), worldVt = uintptr_t(gBase + kRvaWorldVtable), zoneVt = uintptr_t(gBase + kRvaZoneVtable);
-    const float df = densityFactor(gShown.density), wf = worldFactor(gShown.world);
+    const float df = densityFactor(gScanSettings.density), wf = worldFactor(gScanSettings.world);
     for (unsigned i = 0, n = gEngineCount.load(); i < n; ++i) {
         EngineConfig& e = gEngines[i];
         if (!e.at) continue;
@@ -1127,7 +1139,7 @@ void noteBlood(uintptr_t* p) noexcept {
 }
 void applyBlood() noexcept {
     const uintptr_t vt = uintptr_t(gBase + kRvaDecalVtable);
-    const float sf = bloodSize(gShown.blood), lf = bloodLife(gShown.blood);
+    const float sf = bloodSize(gScanSettings.blood), lf = bloodLife(gScanSettings.blood);
     for (unsigned i = 0, n = gBloodCount.load(); i < n; ++i) {
         BloodDecal& b = gBlood[i];
         if (!b.at) continue;
@@ -1213,7 +1225,7 @@ float follow(volatile float* v, float& game, float last, float lo, float hi) noe
 }
 void applyWeapons() noexcept {
     const uintptr_t vt = uintptr_t(gBase + kRvaWeaponVtable);
-    const float fovDeg = weaponFovDegrees(gShown.weaponFov), sensF = adsSensFactor(gShown.adsSens), zoom = adsZoomFactor(gShown.adsZoom);
+    const float fovDeg = weaponFovDegrees(gScanSettings.weaponFov), sensF = adsSensFactor(gScanSettings.adsSens), zoom = adsZoomFactor(gScanSettings.adsZoom);
     unsigned changedCount = 0;
     for (unsigned i = 0, n = gWeaponCount.load(); i < n; ++i) {
         WeaponProps& w = gWeapons[i];
@@ -1272,7 +1284,7 @@ void noteWater(unsigned char* at) noexcept {
 }
 void applyWater() noexcept {
     const uintptr_t vt = uintptr_t(gBase + kRvaWaterVtable);
-    const int scale = waterScale(gShown.water);
+    const int scale = waterScale(gScanSettings.water);
     for (unsigned i = 0, n = gWaterCount.load(); i < n; ++i) {
         WaterConfig& w = gWaters[i];
         if (!w.at) continue;
@@ -1365,6 +1377,10 @@ DWORD WINAPI scanThread(void*) {
         const unsigned hits = scanOnce(!full);
         QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f);
         if (hits) gPages += hits;
+        {
+            std::lock_guard<std::mutex> lock(gScanLock);
+            gScanSettings = gPublished;
+        }
         guardedApplyStream();
         if ((hits || round < 3 || (full && round < 180)) && logged < 120) {
             ++logged;
@@ -1477,6 +1493,7 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
     static std::atomic<bool> once{false};
     if (once.exchange(true)) return S_FALSE;
     gShown = active;
+    publishScanSettings(active);
     fc4direct::setNrGuardPreferences(active.nrStrength,active.nrLimit,active.nrHighlights);
     gLaunchMode = active.mode;
     gLaunchAf = active.af;
@@ -1485,7 +1502,7 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
     gLaunchRoute = active.route;
     gLaunchNr = fc4nr::methodPreference(active.mode,active.route,{active.nrEnhanced,active.nrMotor,active.nrHybrid});
     wchar_t hybridMode[16]{};
-    gLaunchMenuHybrid = GetEnvironmentVariableW(L"FC4_DIRECT_HYBRID",hybridMode,16)==4 && !_wcsicmp(hybridMode,L"menu");
+    gLaunchMenuHybrid = active.mode == 1 && !diagnostic && GetEnvironmentVariableW(L"FC4_DIRECT_HYBRID",hybridMode,16)==4 && !_wcsicmp(hybridMode,L"menu");
     gLaunchDiagnostic = diagnostic;
     gLaunchLighting = active.lighting;
     gLaunchWaterColor = active.waterColor;
@@ -1553,4 +1570,5 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
     return S_OK;
 }
 
+#endif
 } // namespace fc4menu

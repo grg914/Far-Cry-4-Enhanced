@@ -9,7 +9,10 @@
 // Every address belongs to the one FC64.dll build accepted by
 // game_build_guard.hpp; the bytes used are compared with that build first.
 #include <cstdint>
+#include <cstddef>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace fc4menu {
 
@@ -61,6 +64,7 @@ struct Settings {
     int waterColor{0}; // Pass 273: vibrant water package of the owner's Golden Path file: 0 game, 1 on (next launch, fc4e_mods.ps1)
 };
 
+#ifdef _WIN32
 // %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini. False: no file or no valid key.
 bool loadSaved(Settings& inOut) noexcept;
 bool save(const Settings&) noexcept;
@@ -74,11 +78,13 @@ void applyPresetEnvironment(int preset) noexcept;
 // S_FALSE: unknown FC64.dll bytes, nothing done.
 HRESULT install(const Settings& active, bool diagnostic = false) noexcept;
 
+#endif
+
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
 constexpr int kRows = 45;
-// Row 0..15 of an entry index, false for the game's own entries.
+// Row 0..44 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
 Settings withValue(Settings s, int row, int value) noexcept;

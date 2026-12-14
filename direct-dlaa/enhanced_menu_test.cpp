@@ -12,6 +12,22 @@ void check(bool ok, const char* what) { if (!ok) { std::printf("FAIL %s\n", what
 int main() {
     using namespace fc4menu::detail;
     using fc4menu::detail::Group;
+    // Exercise every pair of persisted controls, including nonzero defaults.
+    constexpr int maxValue[]{5,3,2,3,1,2,1,2,2,2,2,2,2,2,4,1,1,1,2,2,2,1,5,
+                             5,3,1,1,1,5,2,3,3,4,1,1,1,2,2,1,1,2,1,4,3,2};
+    static_assert(sizeof(maxValue)/sizeof(int)==kRows && kRows<=64);
+    for(int a=0;a<kRows;++a) for(int b=a+1;b<kRows;++b) {
+        for(int x=0;x<=maxValue[a];++x) for(int y=0;y<=maxValue[b];++y) {
+            const auto pair=withValue(withValue({},a,x),b,y);
+            char data[2048]{};
+            const size_t n=formatSettings(pair,data,sizeof(data));
+            fc4menu::Settings parsed{};
+            check(n && parseSettings(data,n,parsed)==kRows && sameSettings(parsed,pair),"pair roundtrip");
+            check(sameSettings(pair,withValue(withValue({},b,y),a,x)),"independent rows");
+            check(sameSettings(pair,withValue(pair,a,-1)) && sameSettings(pair,withValue(pair,b,maxValue[b]+1)),"pair bounds");
+            check(!sameSettings(pair,withValue(pair,a,x?0:1)) && !sameSettings(pair,withValue(pair,b,y?0:1)),"distinct rows");
+        }
+    }
     int row = -1;
     check(ourRow(0x7E01, &row) && row == 0, "first row");
     check(ourRow(0x7E04, &row) && row == 3, "counter row");

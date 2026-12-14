@@ -189,11 +189,15 @@ struct PostGuides12 {
         ranges[1].OffsetInDescriptorsFromTableStart=2;
         D3D12_ROOT_PARAMETER param{};param.ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         param.DescriptorTable={2,ranges};param.ShaderVisibility=D3D12_SHADER_VISIBILITY_ALL;
-        D3D12_ROOT_SIGNATURE_DESC desc{};desc.NumParameters=1;desc.pParameters=&param;
+        D3D12_ROOT_PARAMETER params[2]{param,{}};
+        params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[1].Constants={0,0,2};params[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_ALL;
+        D3D12_ROOT_SIGNATURE_DESC desc{};desc.NumParameters=2;desc.pParameters=params;
+        const D3D_SHADER_MACRO defines[]={{"POST_RASTER","1"},{nullptr,nullptr}};
         ComPtr<ID3DBlob> sig,shader;
         if(FAILED(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,sig.GetAddressOf(),nullptr))||!sig||
            FAILED(d->CreateRootSignature(1,sig->GetBufferPointer(),sig->GetBufferSize(),IID_PPV_ARGS(root.GetAddressOf())))||
-           FAILED(D3DCompile(postGuideShader,sizeof(postGuideShader)-1,nullptr,nullptr,nullptr,"main","cs_5_0",
+           FAILED(D3DCompile(postGuideShader,sizeof(postGuideShader)-1,nullptr,defines,nullptr,"main","cs_5_0",
                D3DCOMPILE_OPTIMIZATION_LEVEL3,0,shader.GetAddressOf(),nullptr))||!shader)return false;
         D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};pso.pRootSignature=root.Get();pso.NodeMask=1;
         pso.CS={shader->GetBufferPointer(),shader->GetBufferSize()};
@@ -211,13 +215,14 @@ struct PostGuides12 {
         uv.Format=e.Format;d->CreateUnorderedAccessView(outMotion,nullptr,&uv,cpu);
         return true;
     }
-    bool record(ID3D12GraphicsCommandList* l,ID3D12Resource* depth,ID3D12Resource* motion,UINT w,UINT h) noexcept {
+    bool record(ID3D12GraphicsCommandList* l,ID3D12Resource* depth,ID3D12Resource* motion,UINT w,UINT h,float x,float y) noexcept {
         if(!l||!depth||!motion||!heap||!root||!pipeline)return false;
         transition(l,depth,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         transition(l,motion,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         ID3D12DescriptorHeap* heaps[]{heap.Get()};l->SetDescriptorHeaps(1,heaps);
         l->SetComputeRootSignature(root.Get());l->SetPipelineState(pipeline.Get());
         l->SetComputeRootDescriptorTable(0,heap->GetGPUDescriptorHandleForHeapStart());
+        const float offsets[]{x,y};l->SetComputeRoot32BitConstants(1,2,offsets,0);
         l->Dispatch((w+7)/8,(h+7)/8,1);
         transition(l,depth,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         transition(l,motion,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -343,7 +348,10 @@ public:
             }
             current_=&effective;
             const bool audit=first_||effective.reset;
-            const auto hr=transport_->run(c,effective,&recordFirst,this,nrEnabled_?&recordSecond:nullptr,audit);
+            // A zero mix is exactly SR-only, even for the post route. Keep
+            // features allocated for live re-enable but skip the second
+            // submission, guide expansion, copy and intermediate fence.
+            const auto hr=transport_->run(c,effective,&recordFirst,this,runNr()?&recordSecond:nullptr,audit);
             current_=nullptr;
             if(FAILED(hr)||!modules(true))return stop(FAILED(hr)?hr:E_FAIL);
             // The existing SR roundtrip follows the queued warp return.
@@ -675,7 +683,7 @@ private:
         return v&0x8000u?-value:value;
     }
     bool auditRawNr(bool reset) {
-        if(!nrReadback_||!nrRaw_||nrAuditFrame_>=6)return false;
+        if(!nrReadback_||!nrRaw_||nrAuditFrame_>=12)return false;
         const auto desc=nrRaw_->GetDesc();const size_t count=size_t(desc.Width)*desc.Height;
         std::vector<std::uint16_t> current(count*4);
         void* mapped=nullptr;D3D12_RANGE read{0,SIZE_T(nrReadbackBytes_)},written{0,0};
@@ -685,6 +693,10 @@ private:
             static_cast<const unsigned char*>(mapped)+nrLayout_.Offset+size_t(y)*nrLayout_.Footprint.RowPitch,size_t(desc.Width)*8);
         nrReadback_->Unmap(0,&written);
         const bool compare=nrAuditFrame_%3!=0&&nrPrior_.size()==current.size();
+        // Motion is a periodic translation of exactly ten input pixels.
+        // Compare only pixels with a valid previous in-frame correspondence.
+        const size_t shift=nrAuditFrame_>=10?(post_?15u:10u):0u;
+        const size_t eligible=count-shift*desc.Height;
         size_t invalid=0,nonzero=0,bright=0,changed=0;
         double sum=0,maximum=0;
         for(size_t i=0;i<count;++i){
@@ -695,15 +707,15 @@ private:
             }
             if(!good){++invalid;continue;}
             nonzero+=lit;bright+=highlight;
-            if(compare)for(unsigned k=0;k<3;++k){
-                const double delta=std::abs(halfValue(current[4*i+k])-halfValue(nrPrior_[4*i+k]));
+            if(compare&&i%desc.Width>=shift)for(unsigned k=0;k<3;++k){
+                const double delta=std::abs(halfValue(current[4*i+k])-halfValue(nrPrior_[4*(i-shift)+k]));
                 diff|=delta!=0;sum+=delta;if(delta>maximum)maximum=delta;
             }
             changed+=diff;
         }
         std::printf("hybrid_nr_temporal_raw frame=%u reset=%u pixels=%zu invalid=%zu nonzero=%zu bright=%zu compare=%u changed=%zu mean_micro=%llu max_micro=%llu\n",
             nrAuditFrame_,(!continuousNr_||reset)?1u:0u,count,invalid,nonzero,bright,compare?1u:0u,changed,
-            static_cast<unsigned long long>(std::llround(sum*1000000.0/double(count*3))),
+            static_cast<unsigned long long>(std::llround(sum*1000000.0/double(eligible*3))),
             static_cast<unsigned long long>(std::llround(maximum*1000000.0)));
         if(invalid||!nonzero)return false;
         nrPrior_.swap(current);++nrAuditFrame_;return true;
@@ -719,19 +731,7 @@ private:
         NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.MVec",motion_.Get());
         // Keep raw NR pixels out of the SR history / presented image.
         const auto settings=nrGuardParameters(guardSnapshot_);
-        if(settings.strength==0.f){
-            // Same-size private resources; output is UAV at entry and exit.
-            if(!color||!out||color==out)return false;
-            const auto a=color->GetDesc(),b=out->GetDesc();
-            if(a.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||a.Format!=b.Format||a.Width!=b.Width||a.Height!=b.Height||
-               a.MipLevels!=b.MipLevels||a.DepthOrArraySize!=b.DepthOrArraySize||a.SampleDesc.Count!=b.SampleDesc.Count)return false;
-            transition(list,color,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_SOURCE);
-            transition(list,out,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_DEST);
-            list->CopyResource(out,color);
-            transition(list,out,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            transition(list,color,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-            return true;
-        }
+        if(!runNr())return false;
         auto* raw=nrRaw_.Get();
         auto* device=transport_->device12();
         if(!raw||raw==color||raw==out)return false;
@@ -749,12 +749,15 @@ private:
         transition(list,raw,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         return copyRawNr(list,raw)&&nrGuard_.record(device,list,color,raw,out,settings);
     }
+    bool runNr() const noexcept {
+        return nrEnabled_ && nrGuardParameters(guardSnapshot_).strength>0.f;
+    }
     static HRESULT recordFirst(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
         auto& b=*static_cast<HybridPreBackend*>(self);
         try {
             if(!b.current_||(b.nrEnabled_&&!b.nr_)||!b.sr_||!b.modules(true))return E_FAIL;
             const auto& in=*b.current_;
-            if(!b.nrEnabled_)return b.recordSR(list,r,r.color,r.output,in)?S_OK:E_FAIL;
+            if(!b.runNr())return b.recordSR(list,r,r.color,r.output,in)?S_OK:E_FAIL;
             auto* mid=b.intermediate_.Get();
             transition(list,mid,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             const bool good=b.post_?b.recordSR(list,r,r.color,mid,in):
@@ -769,7 +772,7 @@ private:
         try {
             if(!b.current_||!b.nr_||!b.sr_||!b.modules(true))return E_FAIL;
             const auto& in=*b.current_;auto* mid=b.intermediate_.Get();
-            if(b.post_)return b.postGuides_.record(list,b.postDepth_.Get(),b.motion_.Get(),b.ow_,b.oh_)&&
+            if(b.post_)return b.postGuides_.record(list,b.postDepth_.Get(),b.motion_.Get(),b.ow_,b.oh_,in.rasterX,in.rasterY)&&
                 b.recordNR(list,mid,b.postDepth_.Get(),r.output,in)?S_OK:E_FAIL;
             return b.recordSR(list,r,mid,r.output,in)?S_OK:E_FAIL;
         }catch(...){return E_FAIL;}

@@ -167,7 +167,8 @@ struct Dx12Presenter::Impl {
     // display
     bool displayHdr{}; float maxLum{}, sdrWhite{}; unsigned displayCheck{};
     PresenterStats st{};
-    double copyAcc{}; unsigned copyN{};
+    double copyAcc{}, waitAcc{}, swapAcc{}, maxMs{}; unsigned copyN{};
+    bool untrackedSubmission{};
     LARGE_INTEGER qpf{};
 
     void detachComposition() noexcept {
@@ -217,11 +218,16 @@ struct Dx12Presenter::Impl {
         return true;
     }
 
-    void waitFor(UINT64 value) noexcept {
-        if (!value || d12Done.d12->GetCompletedValue() >= value) return;
-        if (SUCCEEDED(d12Done.d12->SetEventOnCompletion(value, event))) WaitForSingleObject(event, 2000);
+    bool waitFor(UINT64 value) noexcept {
+        if (!value) return true;
+        const auto done = d12Done.d12->GetCompletedValue();
+        if (done == UINT64_MAX) return false; // device removal
+        if (presenterFenceReached(done,value)) return true;
+        return ResetEvent(event) && SUCCEEDED(d12Done.d12->SetEventOnCompletion(value,event)) &&
+            WaitForSingleObject(event,2000)==WAIT_OBJECT_0 &&
+            presenterFenceReached(d12Done.d12->GetCompletedValue(),value);
     }
-    void idle() noexcept { if (frame) waitFor(frame); }
+    bool idle() noexcept { return !untrackedSubmission && waitFor(frame); }
 
     bool makeShared(UINT tw, UINT th, DXGI_FORMAT f) noexcept {
         if (shared.d11 && shared.w == tw && shared.h == th && shared.f == f) return true;
@@ -257,7 +263,7 @@ struct Dx12Presenter::Impl {
     }
     // Same size as the game's back buffer; format FP16 for HDR, the game's otherwise.
     bool reshape(UINT nw, UINT nh, DXGI_FORMAT nf) noexcept {
-        idle();
+        if (!idle()) return false;
         for (auto& p : pics) { p.tex.Reset(); p.usedBy = frame; }
         if (FAILED(chain->ResizeBuffers(kBuffers, nw, nh, nf, tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0))) return false;
         w = nw; h = nh; format = nf;
@@ -288,7 +294,7 @@ struct Dx12Presenter::Impl {
         for (auto& p : pics) {
             if (FAILED(d12->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(p.alloc.GetAddressOf()))) ||
                 FAILED(d12->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, p.alloc.Get(), nullptr, IID_PPV_ARGS(p.list.GetAddressOf())))) return fail("command_list");
-            p.list->Close();
+            if (FAILED(p.list->Close())) return fail("command_close");
         }
         BOOL allow = FALSE;
         tearing = SUCCEEDED(factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof(allow))) && allow;
@@ -398,6 +404,7 @@ struct Dx12Presenter::Impl {
         LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
         DXGI_SWAP_CHAIN_DESC gd{};
         if (FAILED(game->GetDesc(&gd)) || gd.OutputWindow != window) {detachComposition();return S_FALSE;}
+        if(gd.SampleDesc.Count!=1 || !convertibleSdr(gd.BufferDesc.Format))return S_FALSE;
         if(composition){
             BOOL full=FALSE;
             if(FAILED(game->GetFullscreenState(&full,nullptr))||full||!compositionGrid(gd.BufferDesc.Width,gd.BufferDesc.Height)){
@@ -415,19 +422,30 @@ struct Dx12Presenter::Impl {
         ComPtr<ID3D11Texture2D> back;
         if (FAILED(game->GetBuffer(0, IID_PPV_ARGS(back.GetAddressOf())))) return S_FALSE;
         // The GPU, not the CPU, waits until Direct3D 12 has copied the previous picture.
-        if (frame) c11->Wait(d12Done.d11.Get(), frame);
-        const float paper = o.paperNits > 0.f ? o.paperNits : sdrWhite > 0.f ? sdrWhite : 200.f;
+        HRESULT step = S_OK;
+        if (frame >= UINT64_MAX-1 || (frame && FAILED(step=c11->Wait(d12Done.d11.Get(), frame)))) {
+            fail("previous_copy",FAILED(step)?step:E_FAIL); return S_FALSE;
+        }
+        const float requestedPaper = o.paperNits > 0.f ? o.paperNits : sdrWhite > 0.f ? sdrWhite : 200.f;
         const float peak = o.peakNits > 0.f ? o.peakNits : maxLum >= 200.f ? maxLum : 400.f;
+        const float paper = requestedPaper < peak ? requestedPaper : peak;
         if (hdr) { if (!hdrPass(back.Get(), o, s, paper, peak)) { fail("hdr_pass"); return S_FALSE; } }
         else c11->CopyResource(shared.d11.Get(), back.Get());
-        const UINT64 n = ++frame;
-        c11->Signal(d11Done.d11.Get(), n);
+        const UINT64 n = frame+1;
+        if (FAILED(step=c11->Signal(d11Done.d11.Get(),n))) {fail("producer_signal",step);return S_FALSE;}
         c11->Flush();
-        Picture& pic = pics[chain->GetCurrentBackBufferIndex()];
-        waitFor(pic.usedBy);
-        if (n > 2) waitFor(n - 2); // at most two pictures queued: short input delay
-        pic.alloc->Reset();
-        pic.list->Reset(pic.alloc.Get(), nullptr);
+        const auto index=chain->GetCurrentBackBufferIndex();
+        if(index>=kBuffers){fail("buffer_index");return S_FALSE;}
+        Picture& pic = pics[index];
+        // One monotonic fence covers allocator reuse AND the two-frame limit.
+        const UINT64 limit=n>2?n-2:0;
+        LARGE_INTEGER beforeWait{},afterWait{},beforeSwap{},afterSwap{};
+        QueryPerformanceCounter(&beforeWait);
+        if (!waitFor(pic.usedBy>limit?pic.usedBy:limit)) {fail("copy_retirement");return S_FALSE;}
+        QueryPerformanceCounter(&afterWait);
+        if (FAILED(step=pic.alloc->Reset()) || FAILED(step=pic.list->Reset(pic.alloc.Get(),nullptr))) {
+            fail("command_reset",step);return S_FALSE;
+        }
         D3D12_RESOURCE_BARRIER b{}; b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; b.Transition.pResource = pic.tex.Get();
         b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
         b.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT; b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
@@ -435,20 +453,35 @@ struct Dx12Presenter::Impl {
         pic.list->CopyResource(pic.tex.Get(), shared.d12.Get());
         b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST; b.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
         pic.list->ResourceBarrier(1, &b);
-        pic.list->Close();
-        queue->Wait(d11Done.d12.Get(), n);
+        if (FAILED(step=pic.list->Close()) || FAILED(step=queue->Wait(d11Done.d12.Get(),n))) {
+            fail("copy_submit",step);return S_FALSE;
+        }
         ID3D12CommandList* lists[]{pic.list.Get()};
         queue->ExecuteCommandLists(1, lists);
+        QueryPerformanceCounter(&beforeSwap);
         const HRESULT hr = chain->Present(sync, sync == 0 && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
-        queue->Signal(d12Done.d12.Get(), n);
-        pic.usedBy = n;
+        QueryPerformanceCounter(&afterSwap);
+        if (FAILED(step=queue->Signal(d12Done.d12.Get(),n))) {
+            // Executed work with no fence: never recycle the allocator or resources.
+            untrackedSubmission=true;fail("copy_signal",step);
+            return composition ? S_FALSE : hr; // avoid double Present on HWND
+        }
+        pic.usedBy = frame = n;
+        if(FAILED(hr)){fail("present",hr);return S_FALSE;}
         if(composition){
             if(hr!=S_OK){detachComposition();return S_FALSE;}
             if(!attachComposition()){fail("composition_attach",compositionHr);return S_FALSE;}
         }
         ++st.frames;
         LARGE_INTEGER t1; QueryPerformanceCounter(&t1);
-        if (qpf.QuadPart) { copyAcc += double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(qpf.QuadPart); ++copyN; }
+        if (qpf.QuadPart && hr==S_OK) {
+            const double ms=1000.0/double(qpf.QuadPart);
+            const double total=double(t1.QuadPart-t0.QuadPart)*ms;
+            waitAcc+=double(afterWait.QuadPart-beforeWait.QuadPart)*ms;
+            swapAcc+=double(afterSwap.QuadPart-beforeSwap.QuadPart)*ms;
+            if(total>maxMs)maxMs=total;
+            copyAcc+=total; ++copyN;
+        }
         st.width = w; st.height = h; st.format = int(format); st.tearing = tearing; st.displayHdr = displayHdr;st.composition=composition;
         st.paperNits = paper; st.peakNits = peak; st.maxLuminance = maxLum;
         return hr;
@@ -456,9 +489,16 @@ struct Dx12Presenter::Impl {
 };
 
 Dx12Presenter::~Dx12Presenter() {
-    if (impl_) { impl_->detachComposition();if (impl_->state == Impl::State::running) impl_->idle(); if (impl_->event) CloseHandle(impl_->event); delete impl_; }
+    if (!impl_) return;
+    impl_->detachComposition();
+    if (!impl_->idle()) return; // quarantine until process exit
+    if (impl_->event) CloseHandle(impl_->event);
+    delete impl_;
 }
 void Dx12Presenter::suspend() noexcept {if(impl_)impl_->detachComposition();}
+bool Dx12Presenter::hdrActive() const noexcept {
+    return running() && impl_->format==DXGI_FORMAT_R16G16B16A16_FLOAT;
+}
 bool Dx12Presenter::running() const noexcept { return impl_ && impl_->state == Impl::State::running; }
 const char* Dx12Presenter::reason() const noexcept { return impl_ ? impl_->why : ""; }
 HRESULT Dx12Presenter::failureResult() const noexcept { return impl_ ? impl_->failureHr : S_OK; }
@@ -467,7 +507,12 @@ PresenterStats Dx12Presenter::stats() noexcept {
     if (!impl_) return {};
     PresenterStats s = impl_->st;
     s.copyMs = impl_->copyN ? impl_->copyAcc / impl_->copyN : 0.0;
-    impl_->copyAcc = 0; impl_->copyN = 0;
+    s.samples=impl_->copyN;
+    s.waitMs=s.samples?impl_->waitAcc/s.samples:0.;
+    s.swapMs=s.samples?impl_->swapAcc/s.samples:0.;
+    s.maxMs=impl_->maxMs;
+    impl_->maxMs=impl_->waitAcc=impl_->swapAcc=impl_->copyAcc=0.;
+    impl_->copyN=0;
     return s;
 }
 HRESULT Dx12Presenter::present(IDXGISwapChain* game, ID3D11Device* device, ID3D11DeviceContext* context, UINT sync, UINT flags,
@@ -478,7 +523,8 @@ HRESULT Dx12Presenter::present(IDXGISwapChain* game, ID3D11Device* device, ID3D1
     if (m.state == Impl::State::off) return S_FALSE;
     if (m.state == Impl::State::undecided && !m.start(game, device, context)) return S_FALSE;
     ComPtr<ID3D11Device> owner; context->GetDevice(owner.GetAddressOf());
-    if (owner.Get() != device) return S_FALSE;
+    if (owner.Get()!=device || static_cast<ID3D11Device*>(m.d11.Get())!=device ||
+        static_cast<ID3D11DeviceContext*>(m.c11.Get())!=context) {m.detachComposition();return S_FALSE;}
     const HRESULT hr = m.show(game, sync, options, sources);
     if(hr==S_FALSE)m.detachComposition();
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) m.why = "device_removed";

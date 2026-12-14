@@ -59,6 +59,9 @@ struct BackendInputs {
     // Optional exact physical descriptor reader, supplied by the runtime.
     // GetDesc is virtualized for some Dunia textures; no logical sizes here.
     void (*physicalDesc)(ID3D11Texture2D*, D3D11_TEXTURE2D_DESC*) noexcept {};
+    // Actual viewport translation in render pixels. Independent of any
+    // sign calibration applied to the vendor jitter parameters.
+    float rasterX{}, rasterY{};
 };
 
 // Evaluation backend. The private build wraps NGX DLAA/DLSS (preset K by default); tests use

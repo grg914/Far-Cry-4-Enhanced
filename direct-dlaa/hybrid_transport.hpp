@@ -281,7 +281,8 @@ public:
         if(FAILED(hr=context4_->Signal(from11_.eleven.Get(),input)))return fail(hr);
         context_->Flush();
         if(FAILED(device11_->GetDeviceRemovedReason()))return fail(E_FAIL);
-        if(!bounded(from11_.eleven.Get(),input))return fail(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+        // Queue Wait orders all D3D12 work after the producer. The bounded
+        // final D3D11 fence transitively retires both GPU dependencies.
         if(FAILED(hr=queue_->Wait(from11_.twelve.Get(),input)))return fail(hr);
         ID3D12CommandList* lists[]{list_.Get()};queue_->ExecuteCommandLists(1,lists);
         if(second) {
@@ -296,13 +297,16 @@ public:
             queue_->ExecuteCommandLists(1,lists);
         }
         if(FAILED(hr=queue_->Signal(from12_.twelve.Get(),result)))return fail(hr);
-        if(!bounded(from12_.twelve.Get(),result)||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
-        if(audit&&!verifyAudit())return fail(E_FAIL);
+        // Only CPU readback needs early completion. Normal frames enqueue
+        // the return copy immediately, still behind the D3D12 result fence.
+        if(FAILED(device12_->GetDeviceRemovedReason()) ||
+           (audit && (!bounded(from12_.twelve.Get(),result)||!verifyAudit())))return fail(E_FAIL);
         if(FAILED(hr=context4_->Wait(from12_.eleven.Get(),result)))return fail(hr);
         context_->CopyResource(in.output,surfaces_[3].eleven.Get());
         if(FAILED(hr=context4_->Signal(from11_.eleven.Get(),retiredValue)))return fail(hr);
         context_->Flush();
-        if(!bounded(from11_.eleven.Get(),retiredValue)||FAILED(device11_->GetDeviceRemovedReason()))return fail(E_FAIL);
+        if(!bounded(from11_.eleven.Get(),retiredValue)||from12_.twelve->GetCompletedValue()!=result||
+           FAILED(device11_->GetDeviceRemovedReason())||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
         ++serial_;inFlight_=false;
         for(auto& p:held_)p.Reset();
         return S_OK;
@@ -383,6 +387,7 @@ private:
     }
     bool admit(const BackendInputs& in) const noexcept {
         if(!in.physicalDesc||in.width!=w_||in.height!=h_||!std::isfinite(in.jitterX)||!std::isfinite(in.jitterY)||
+           !std::isfinite(in.rasterX)||!std::isfinite(in.rasterY)||std::abs(in.rasterX)>.5f||std::abs(in.rasterY)>.5f||
            !std::isfinite(in.mvScaleX)||!std::isfinite(in.mvScaleY)||in.mvScaleX<=0||in.mvScaleY<=0||
            !std::isfinite(in.frameTimeMs)||in.frameTimeMs<0)return false;
         T11* textures[]{in.color,in.depth,in.motion,in.output};

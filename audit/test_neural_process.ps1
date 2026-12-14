@@ -122,3 +122,21 @@ foreach ($bad in @(
     ($temporal+"`nhybrid_nr_temporal_execution_positive")
 )) { if ((Get-FC4NrTemporalEvidence $bad pre continuous).all_required) { throw 'Bad temporal evidence accepted.' } }
 Write-Host 'NR temporal evidence: exact schedule, raw pixels, return audits and fail-closed report passed.'
+
+# Extended schedule, independent negative controls. Archived T92 remains readable.
+$extended=@('hybrid_nr_temporal_mode route=post policy=reset')
+foreach ($i in 0..11) {
+    $cut=[int]($i%3 -eq 0)
+    $q=@(0,0,0,0,0,0,-1,0,1,0,0,0)[$i]
+    $dx=if ($i -gt 9) {-10} else {0}
+    $extended+="hybrid_nr_stimulus frame=$i jitter_quarters=$q,$(-$q) motion_x=$dx cut=$cut"
+    $extended+="hybrid_nr_temporal_raw frame=$i reset=1 pixels=2073600 invalid=0 nonzero=2073600 bright=450000 compare=$(1-$cut) changed=0 mean_micro=0 max_micro=0"
+    $extended+="hybrid_latewarp_sr_pixels phase=temporal_$i pixels=2073600 nonzero=2073600 invalid=0 varied=100000 inputs_preserved=1"
+    $extended+="hybrid_nr_temporal_frame frame=$i returned=1 inputs_preserved=1"
+}
+$extended=($extended+@('hybrid_nr_temporal_execution_positive')) -join [Environment]::NewLine
+$checked=Get-FC4NrTemporalEvidence $extended post reset
+if (-not $checked.all_required -or -not $checked.extended -or $checked.frames[10].eligible -ne 2057400) {throw 'Extended NR schedule refused'}
+foreach ($bad in @($extended.Replace('motion_x=-10','motion_x=10'),$extended.Replace('quarters=-1,1','quarters=0,0'),$extended.Replace('frame=9 jitter','frame=8 jitter'))) {
+    if ((Get-FC4NrTemporalEvidence $bad post reset).all_required) {throw 'Invalid NR stimulus accepted'}
+}

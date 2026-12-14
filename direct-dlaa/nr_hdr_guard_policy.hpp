@@ -26,10 +26,11 @@ constexpr NrGuardParameters nrGuardParameters(std::uint32_t packed=41u) noexcept
     return {float(strength)*.25f,limits[limit],starts[highlight],ends[highlight]};
 }
 static_assert(sizeof(NrGuardParameters)==16,"four D3D12 root constants");
-inline std::array<float,4> guardedNrPixel(std::array<float,4> ref,std::array<float,4> raw,NrGuardParameters p=nrGuardParameters()) noexcept {
+inline std::array<float,4> guardedNrPixel(std::array<float,4> ref,std::array<float,4> raw,NrGuardParameters p=nrGuardParameters(),float adjacentPeak=0.f) noexcept {
     for(unsigned k=0;k<3;++k)if(!std::isfinite(ref[k])||!std::isfinite(raw[k])||raw[k]==-65504.f)return ref;
-    const float peak=(std::max)({std::abs(ref[0]),std::abs(ref[1]),std::abs(ref[2])});
-    const float weight=p.strength*std::clamp((p.fadeEnd-peak)/(p.fadeEnd-p.fadeStart),0.f,1.f);
+    const float peak=(std::max)({std::abs(ref[0]),std::abs(ref[1]),std::abs(ref[2]),adjacentPeak});
+    const float fade=std::clamp((p.fadeEnd-peak)/(p.fadeEnd-p.fadeStart),0.f,1.f);
+    const float weight=p.strength*fade*fade*(3.f-2.f*fade);
     for(unsigned k=0;k<3;++k){
         const float limit=p.limit*std::abs(ref[k]);
         ref[k]+=weight*std::clamp(raw[k]-ref[k],-limit,limit);
@@ -48,7 +49,17 @@ void main(uint3 id:SV_DispatchThreadID) {
     float4 r=Reference.Load(int3(id.xy,0)), n=Candidate.Load(int3(id.xy,0));
     if(!all(isfinite(r.rgb))||!all(isfinite(n.rgb))||any(n.rgb==-65504.0)) {Result[id.xy]=r;return;}
     float peak=max(abs(r.r),max(abs(r.g),abs(r.b)));
-    float weight=Strength*saturate((FadeEnd-peak)/(FadeEnd-FadeStart));
+    // Also protect the dark side of a one-pixel bright edge. Use only
+    // current reference samples, never feed the NR output back into itself.
+    if(peak>=FadeEnd){Result[id.xy]=r;return;}
+    int2 p=int2(id.xy);
+    float3 edge=max(abs(Reference.Load(int3(p+int2(1,0),0)).rgb),
+                    abs(Reference.Load(int3(p-int2(1,0),0)).rgb));
+    edge=max(edge,abs(Reference.Load(int3(p+int2(0,1),0)).rgb));
+    edge=max(edge,abs(Reference.Load(int3(p-int2(0,1),0)).rgb));
+    peak=max(peak,max(edge.r,max(edge.g,edge.b)));
+    float fade=saturate((FadeEnd-peak)/(FadeEnd-FadeStart));
+    float weight=Strength*fade*fade*(3.0-2.0*fade);
     float3 limit=Limit*abs(r.rgb);
     Result[id.xy]=float4(r.rgb+weight*clamp(n.rgb-r.rgb,-limit,limit),r.a);
 }

@@ -60,12 +60,15 @@ int main() {
     bad=in;bad.width=63;if(p->run(c.Get(),bad,copy,nullptr)!=E_INVALIDARG||p->terminal())return 1;
     bad=in;bad.physicalDesc=nullptr;if(p->run(c.Get(),bad,copy,nullptr)!=E_INVALIDARG||p->terminal())return 1;
     std::vector<unsigned short> pixels(64*64*4),guide(64*64*2);
-    for(unsigned frame=0;frame<3;++frame){
+    for(unsigned frame=0;frame<12;++frame){
         for(size_t i=0;i<pixels.size();++i)pixels[i]=static_cast<unsigned short>(0x3000+((i+frame*17)%1024));
         c->UpdateSubresource(in.color,0,nullptr,pixels.data(),64*8,0);
         c->UpdateSubresource(in.depth,0,nullptr,guide.data(),64*4,0);
         c->UpdateSubresource(in.motion,0,nullptr,guide.data(),64*4,0);
-        if(FAILED(p->run(c.Get(),in,noWrite,nullptr,copy,true))||p->auditedPixels()!=64*64)return 1;
+        const bool audit=frame%3==0;
+        const bool split=frame%2==0;
+        if(FAILED(p->run(c.Get(),in,split?noWrite:copy,nullptr,split?copy:nullptr,audit)) ||
+           !p->retired() || (audit && p->auditedPixels()!=64*64))return 1;
         c->CopyResource(stage.Get(),in.output);
         D3D11_MAPPED_SUBRESOURCE m{};if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return 1;
         bool same=true;

@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "hybrid_guide_policy.hpp"
+#include "nr_hdr_guard_policy.hpp"
 #include "latewarp_display_guides.hpp"
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -11,7 +12,7 @@
 using Microsoft::WRL::ComPtr;
 using namespace fc4direct;
 namespace {
-bool run(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11ComputeShader* shader,UINT w,UINT h,UINT ow,UINT oh) {
+bool run(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11ComputeShader* shader,UINT w,UINT h,UINT ow,UINT oh,float dx=0,float dy=0) {
     std::vector<float> depth(size_t(w)*h);
     std::vector<unsigned short> motion(size_t(w)*h*2);
     // Exactly representable values, nonuniform in both axes, signed motion.
@@ -40,6 +41,12 @@ bool run(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11ComputeShader* shader,UINT
     ID3D11ShaderResourceView* reads[]{srv[0].Get(),srv[1].Get()};
     ID3D11UnorderedAccessView* writes[]{uav[0].Get(),uav[1].Get()};
     for(auto& v:uav)c->ClearUnorderedAccessViewFloat(v.Get(),poison);
+    const float offsets[]{dx,dy,0,0};
+    D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(offsets);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    D3D11_SUBRESOURCE_DATA data{};data.pSysMem=offsets;
+    ComPtr<ID3D11Buffer> cb;
+    if(FAILED(d->CreateBuffer(&bd,&data,cb.GetAddressOf())))return false;
+    c->CSSetConstantBuffers(0,1,cb.GetAddressOf());
     c->CSSetShader(shader,nullptr,0);c->CSSetShaderResources(0,2,reads);c->CSSetUnorderedAccessViews(0,2,writes,nullptr);
     c->Dispatch((ow+7)/8,(oh+7)/8,1);
     reads[0]=reads[1]=nullptr;writes[0]=writes[1]=nullptr;
@@ -51,7 +58,7 @@ bool run(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11ComputeShader* shader,UINT
         if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return false;
         bool good=m.pData&&m.RowPitch>=ow*(i==2?4u:8u);
         for(UINT y=0;good&&y<oh;++y)for(UINT x=0;x<ow;++x){
-            const auto sx=guideSource(x,w,ow),sy=guideSource(y,h,oh);
+            const auto sx=rasterGuideSource(x,w,ow,dx),sy=rasterGuideSource(y,h,oh,dy);
             const auto* row=static_cast<const unsigned char*>(m.pData)+size_t(y)*m.RowPitch;
             float actual[2]{};std::memcpy(actual,row+size_t(x)*(i==2?4:8),i==2?4:8);
             if(i==2)good&=actual[0]==depth[size_t(sy)*w+sx];
@@ -126,6 +133,14 @@ int main(){
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
     if(FAILED(D3DCompile(postGuideShader,sizeof(postGuideShader)-1,nullptr,nullptr,nullptr,"main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code.GetAddressOf(),nullptr))||!code||
        FAILED(d->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,shader.GetAddressOf())))return 1;
+    const D3D_SHADER_MACRO defines[]={{"POST_RASTER","1"},{nullptr,nullptr}};
+    ComPtr<ID3DBlob> rasterCode,guardCode;
+    ComPtr<ID3D11ComputeShader> raster;
+    if(FAILED(D3DCompile(guardedNrShader,sizeof(guardedNrShader)-1,nullptr,nullptr,nullptr,"main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,guardCode.GetAddressOf(),nullptr))||
+       FAILED(D3DCompile(postGuideShader,sizeof(postGuideShader)-1,nullptr,defines,nullptr,"main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,rasterCode.GetAddressOf(),nullptr))||
+       FAILED(d->CreateComputeShader(rasterCode->GetBufferPointer(),rasterCode->GetBufferSize(),nullptr,raster.GetAddressOf())))return 3;
+    for(float dx:{-.5f,-.25f,0.f,.25f,.5f})
+        if(!run(d.Get(),c.Get(),raster.Get(),17,11,34,22,dx,-dx))return 4;
     // Keep the actual compiled shader explicit for every geometry case.
     constexpr UINT sizes[][4]={{17,11,29,19},{32,24,48,36},{1,1,9,7}};
     for(const auto& size:sizes)

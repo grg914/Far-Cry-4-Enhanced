@@ -114,7 +114,7 @@ function Get-FC4HybridLatewarpEvidence([string]$Text,[switch]$RequireFp16) {
     return [ordered]@{marker=$marker;sr_before=$before;sr_after_async=$after;sr_return_pixels=$srPixels;identity=$identity;rotation=$rotation;format=$formatOk;fp16_pixels=$fpOk;fixed_hdr=$fixedOk;hdr_cross=$crossOk;hdr_range=$rangeOk;all_required=($rangeOk -and $marker -and $before -and $after -and $srPixels -and $identity -and $rotation -and $formatOk -and $fpOk -and $fixedOk -and $crossOk)}
 }
 
-# Six raw frames and six independent D3D11 return audits per case.
+# Twelve raw frames and twelve independent D3D11 return audits per case.
 function Get-FC4NrTemporalEvidence([string]$Text,[string]$Route,[string]$Policy) {
     $lines=@($Text -split '\r?\n')
     $marker=@($lines | Where-Object { $_ -ceq 'hybrid_nr_temporal_execution_positive' }).Count -eq 1
@@ -124,23 +124,33 @@ function Get-FC4NrTemporalEvidence([string]$Text,[string]$Route,[string]$Policy)
     $raw=@($lines | Where-Object { $_ -clike 'hybrid_nr_temporal_raw*' })
     $returns=@($lines | Where-Object { $_ -clike 'hybrid_nr_temporal_frame*' })
     $sr=@($lines | Where-Object { $_ -clike 'hybrid_latewarp_sr_pixels*' })
-    $valid=$valid -and $raw.Count -eq 6 -and $returns.Count -eq 6 -and $sr.Count -eq 6
+    $stimuli=@($lines | Where-Object { $_ -clike 'hybrid_nr_stimulus*' })
+    $extended=$stimuli.Count -gt 0
+    $frames=if ($extended) {12} else {6}
+    $valid=$valid -and (-not $extended -or $stimuli.Count -eq $frames) -and $raw.Count -eq $frames -and $returns.Count -eq $frames -and $sr.Count -eq $frames
     $pixels=if ($Route -ceq 'pre') { 921600 } else { 2073600 }
     $metrics=@()
     if ($valid) {
-        foreach ($i in 0..5) {
+        foreach ($i in 0..($frames-1)) {
             $reset=if ($Policy -ceq 'reset' -or $i%3 -eq 0) { 1 } else { 0 }
             $compare=if ($i%3 -eq 0) { 0 } else { 1 }
+            $eligible=$pixels
+            if ($extended) {
+                $q=if ($i -ge 6 -and $i -le 8) {$i-7} else {0}
+                $mx=if ($i -ge 10) {-10} else {0}
+                if ($mx) { $eligible=$pixels-$pixels/128 }
+                if ($stimuli[$i] -cne "hybrid_nr_stimulus frame=$i jitter_quarters=$q,$(-$q) motion_x=$mx cut=$(1-$compare)") { $valid=$false }
+            }
             $m=[regex]::Match($raw[$i],('\Ahybrid_nr_temporal_raw frame='+$i+' reset='+$reset+' pixels='+$pixels+' invalid=0 nonzero=([0-9]{1,7}) bright=([0-9]{1,7}) compare='+$compare+' changed=([0-9]{1,7}) mean_micro=([0-9]{1,12}) max_micro=([0-9]{1,12})\z'))
             $sm=[regex]::Match($sr[$i],('\Ahybrid_latewarp_sr_pixels phase=temporal_'+$i+' pixels=2073600 nonzero=2073600 invalid=0 varied=([0-9]{1,7}) inputs_preserved=1\z'))
             if (-not $m.Success -or -not $sm.Success -or $returns[$i] -cne "hybrid_nr_temporal_frame frame=$i returned=1 inputs_preserved=1") { $valid=$false; continue }
             $lit=[long]$m.Groups[1].Value;$bright=[long]$m.Groups[2].Value;$changed=[long]$m.Groups[3].Value
             $mean=[long]$m.Groups[4].Value;$max=[long]$m.Groups[5].Value;$varied=[long]$sm.Groups[1].Value
-            if ($lit -lt 1 -or $lit -gt $pixels -or $bright -gt $lit -or $changed -gt $pixels -or
+            if ($lit -lt 1 -or $lit -gt $pixels -or $bright -gt $lit -or $changed -gt $eligible -or
                 $mean -gt $max -or $max -gt 131008000000 -or ($changed -eq 0 -and ($mean -ne 0 -or $max -ne 0)) -or
                 ($compare -eq 0 -and $changed -ne 0) -or $varied -le 20736 -or $varied -gt 2073600) { $valid=$false }
-            $metrics+= [ordered]@{frame=$i;reset=$reset;pixels=$pixels;bright=$bright;changed=$changed;mean_micro=$mean;max_micro=$max}
+            $metrics+= [ordered]@{frame=$i;reset=$reset;pixels=$pixels;eligible=$eligible;bright=$bright;changed=$changed;mean_micro=$mean;max_micro=$max}
         }
     }
-    return [ordered]@{marker=$marker;route=$Route;policy=$Policy;frames=$metrics;quality_approved=$false;all_required=($marker -and $valid -and $metrics.Count -eq 6)}
+    return [ordered]@{marker=$marker;route=$Route;policy=$Policy;frames=$metrics;extended=$extended;quality_approved=$false;all_required=($marker -and $valid -and $metrics.Count -eq $frames)}
 }

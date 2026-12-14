@@ -69,12 +69,18 @@ struct HdrSources {
 inline bool dx12CompositionFallback(HRESULT hr,bool returnedChain) noexcept {
     return hr==E_ACCESSDENIED&&!returnedChain;
 }
+constexpr bool presenterFenceReached(std::uint64_t done,std::uint64_t target) noexcept {
+    return done != UINT64_MAX && done >= target;
+}
 struct PresenterStats {
     unsigned long long frames{}, hdrFrames{}, expandedFrames{};
     unsigned width{}, height{};
     int format{};          // DXGI_FORMAT of our chain
     bool tearing{}, displayHdr{}, composition{};
     float paperNits{}, peakNits{}, maxLuminance{};
+    // Successful frames only, interval since stats(). Not input-to-photon latency.
+    double waitMs{}, swapMs{}, maxMs{};
+    unsigned samples{};
     double copyMs{};       // CPU time spent in present(), averaged since the last stats() call
 };
 
@@ -93,6 +99,7 @@ public:
     HRESULT present(IDXGISwapChain* game, ID3D11Device* device, ID3D11DeviceContext* context, UINT sync, UINT flags,
                     const DisplayOptions& options, const HdrSources* sources) noexcept;
     bool running() const noexcept;
+    bool hdrActive() const noexcept;
     // Detach only our own composition visual when alternate output is off.
     void suspend() noexcept;
     // Why the presenter is not running ("" while it runs or before the first frame).
