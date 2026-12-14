@@ -11,8 +11,8 @@ namespace fc4direct {
 // Protect unexpected candidate highlights too. This is not HDR ABI proof.
 struct NrGuardParameters {float strength,limit,fadeStart,fadeEnd;};
 constexpr std::uint32_t nrGuardPack(int strength,int limit,int highlights) noexcept {
-    return strength>=0&&strength<=4&&limit>=0&&limit<=3&&highlights>=0&&highlights<=2?
-        std::uint32_t(strength|(limit<<3)|(highlights<<5)):41u;
+    return strength>=0&&strength<=4&&limit>=0&&limit<=6&&highlights>=0&&highlights<=2?
+        std::uint32_t(strength|((limit&3)<<3)|(highlights<<5)|((limit&4)<<5)):41u; // bit 7 extends legacy limit without remapping
 }
 inline std::atomic<std::uint32_t> nrGuardPreference{41u};
 inline void setNrGuardPreferences(int strength,int limit,int highlights) noexcept {
@@ -20,10 +20,10 @@ inline void setNrGuardPreferences(int strength,int limit,int highlights) noexcep
 }
 inline std::uint32_t nrGuardSnapshot() noexcept {return nrGuardPreference.load(std::memory_order_relaxed);}
 constexpr NrGuardParameters nrGuardParameters(std::uint32_t packed=41u) noexcept {
-    constexpr float limits[]{.05f,.10f,.20f,.40f};
+    constexpr float limits[]{.05f,.10f,.20f,.40f,.60f,.80f,1.f};
     constexpr float starts[]{.25f,.5f,.75f},ends[]{.75f,1.f,1.5f};
-    const unsigned strength=packed&7u,limit=(packed>>3)&3u,highlight=(packed>>5)&3u;
-    if(strength>4||highlight>2||packed>127)return {.25f,.1f,.5f,1.f};
+    const unsigned strength=packed&7u,limit=((packed>>3)&3u)|((packed>>5)&4u),highlight=(packed>>5)&3u;
+    if(strength>4||highlight>2||limit>6||packed>255)return {.25f,.1f,.5f,1.f};
     return {float(strength)*.25f,limits[limit],starts[highlight],ends[highlight]};
 }
 static_assert(sizeof(NrGuardParameters)==16,"four D3D12 root constants");

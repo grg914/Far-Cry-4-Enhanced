@@ -159,7 +159,9 @@ int main() {
     check(ourRow(0x7E2B,&row)&&row==42&&ourRow(0x7E2C,&row)&&row==43&&ourRow(0x7E2D,&row)&&row==44,"NR guard IDs");
     check(s.nrStrength==1&&s.nrLimit==1&&s.nrHighlights==1,"T86 defaults");
     s=withValue(s,42,3);s=withValue(s,43,2);s=withValue(s,44,0);
-    check(s.nrStrength==3&&s.nrLimit==2&&s.nrHighlights==0&&withValue(s,42,5).nrStrength==3&&withValue(s,43,4).nrLimit==2&&withValue(s,44,3).nrHighlights==0,"NR guard limits");
+    check(s.nrStrength==3&&s.nrLimit==2&&s.nrHighlights==0&&withValue(s,42,5).nrStrength==3&&withValue(s,43,7).nrLimit==2&&withValue(s,44,3).nrHighlights==0,"NR guard limits");
+    check(withValue(s,43,4).nrLimit==4&&withValue(s,43,5).nrLimit==5&&withValue(s,43,6).nrLimit==6,"extended NR limits preserve row ID");
+    s=withValue(s,43,6); // includes persisted 100% in round-trip below
     check(s.latewarpEnhanced == 1 && s.latewarpMotor == 0 && s.nrMotor == 2, "independent Latewarp choices");
     check(withValue(s, 38, 2).latewarpEnhanced == 1 && withValue(s, 39, 1).latewarpMotor == 1, "Latewarp ranges");
     check(withValue(s, 36, 3).nrEnhanced == 1 && withValue(s, 37, -1).nrMotor == 2, "NR ranges");

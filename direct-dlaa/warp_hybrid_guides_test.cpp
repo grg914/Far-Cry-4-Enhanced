@@ -76,7 +76,7 @@ bool guardPixels(ID3D11Device* d,ID3D11DeviceContext* c,ID3DBlob* code) {
     std::array<Pixel,w*h> ref{},raw{};
     for(unsigned i=0;i<w*h;++i){
         ref[i]={.125f,-.25f,float(i%13)/16.f,.375f};
-        raw[i]={9.f,3.f,-1.f,0.f};
+        raw[i]=i%3?Pixel{.20f,-.15f,.25f,0.f}:Pixel{9.f,3.f,-1.f,0.f};
         if(i%23==0)ref[i][0]=8.f;
         if(i%17==0)raw[i][2]=-65504.f;
         if(i%29==0)ref[i]={0.f,0.f,0.f,1.f};
@@ -99,7 +99,7 @@ bool guardPixels(ID3D11Device* d,ID3D11DeviceContext* c,ID3DBlob* code) {
     if(FAILED(d->CreateBuffer(&bd,nullptr,cb.GetAddressOf()))||
        FAILED(d->CreateUnorderedAccessView(tex[2].Get(),nullptr,uav.GetAddressOf())))return false;
     ID3D11ShaderResourceView* in[]{srv[0].Get(),srv[1].Get()};
-    for(int strength=0;strength<=4;++strength)for(int limit=0;limit<4;++limit)for(int lights=0;lights<3;++lights){
+    for(int strength=0;strength<=4;++strength)for(int limit=0;limit<7;++limit)for(int lights=0;lights<3;++lights){
         const auto params=nrGuardParameters(nrGuardPack(strength,limit,lights));
         c->UpdateSubresource(cb.Get(),0,nullptr,&params,0,0);
         c->CSSetConstantBuffers(0,1,cb.GetAddressOf());c->CSSetShader(shader.Get(),nullptr,0);
@@ -127,7 +127,7 @@ bool guardPixels(ID3D11Device* d,ID3D11DeviceContext* c,ID3DBlob* code) {
         }
         c->Unmap(tex[3].Get(),0);if(!ok)return false;
     }
-    std::puts("NR guard: 60 settings x 247 pixels, bright edges, signed RGB, black, poison and alpha passed.");
+    std::puts("NR guard: 105 settings x 247 pixels, bright edges, signed RGB, black, poison and alpha passed.");
     return true;
 }
 bool displayRun(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11ComputeShader* savedShader,UINT w,UINT h,UINT ow,UINT oh) {

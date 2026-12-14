@@ -60,7 +60,7 @@ int main(){
        std::abs(corrected[1]-2*corrected[2])>1e-6f||corrected[3]!=neutral[3])return 15;
     const P near{.99f,.3f,.2f,1.f};
     if(std::abs(guardedNrPixel(near,wild)[0]-near[0])>.00051f)return 5;
-    for(int a=0;a<=4;++a)for(int b=0;b<=3;++b)for(int c=0;c<=2;++c){
+    for(int a=0;a<=4;++a)for(int b=0;b<=6;++b)for(int c=0;c<=2;++c){
         const auto code=nrGuardPack(a,b,c);const auto p=nrGuardParameters(code);
         if(p.strength!=a*.25f||p.fadeEnd<=p.fadeStart)return 6;
         setNrGuardPreferences(a,b,c);if(nrGuardSnapshot()!=code)return 7;
@@ -72,6 +72,9 @@ int main(){
         for(unsigned k=0;k<3;++k)if(std::abs(v[k]-dark[k])>std::abs(dark[k])*(p.limit*p.strength+.00001f))return 9;
     }
     if(nrGuardPack(9,0,0)!=41u||nrGuardParameters(41).strength!=.25f||nrGuardParameters(41).limit!=.1f)return 10;
+    constexpr float bounds[]{.05f,.10f,.20f,.40f,.60f,.80f,1.f};
+    for(int i=0;i<7;++i)if(nrGuardParameters(nrGuardPack(4,i,1)).limit!=bounds[i])return 17;
+    if(nrGuardPack(1,1,1)!=41u||nrGuardPack(4,7,1)!=41u||nrGuardParameters(0xffu).limit!=.1f)return 18;
     setNrGuardPreferences(1,1,1);
     std::puts("Post guide center mapping, UV scale, preset and NR HDR safety envelope passed.");return 0;
 }

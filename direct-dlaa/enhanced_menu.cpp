@@ -102,7 +102,7 @@ constexpr SettingField kFields[] = {
     {"nr_hybrid", &Settings::nrHybrid, 2},
     {"latewarp_hybrid", &Settings::latewarpHybrid, 1},
     {"nr_strength", &Settings::nrStrength, 4},
-    {"nr_limit", &Settings::nrLimit, 3},
+    {"nr_limit", &Settings::nrLimit, 6},
     {"nr_highlights", &Settings::nrHighlights, 2}
 };
 static_assert(sizeof(kFields)/sizeof(kFields[0]) == kRows, "every menu row must persist");
@@ -401,7 +401,7 @@ const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus
 // Preferences only, deliberately not advertised as available inference.
 const wchar_t* const kNrRequest[] = {L"D\u00e9sactiv\u00e9", L"Pre-SR (exp\u00e9rimental)", L"Post-SR (exp\u00e9rimental)"};
 const wchar_t* const kNrStrength[]={L"0 %",L"25 %",L"50 %",L"75 %",L"100 %"};
-const wchar_t* const kNrLimit[]={L"5 %",L"10 %",L"20 %",L"40 %"};
+const wchar_t* const kNrLimit[]={L"5 %",L"10 %",L"20 %",L"40 %",L"60 %",L"80 %",L"100 %"};
 const wchar_t* const kNrHighlights[]={L"Forte",L"Standard",L"L\u00e9g\u00e8re"};
 const wchar_t* const kLatewarpRequest[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9 (en attente)"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
@@ -498,15 +498,15 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 42,L"DLSS NR - intensit\u00e9",
         L"M\u00e9lange du r\u00e9sultat NR avec l'image de r\u00e9f\u00e9rence. 0 % suspend l'inf\u00e9rence NR sans relancer le jeu. Commun aux trois m\u00e9thodes si NR actif.",kNrStrength,5,gShown.nrStrength);
     addSelector(kFirstIndex + 43,L"DLSS NR - limite de variation",
-        L"Borne maximale de correction RGB, r\u00e9duite ensemble pour limiter les changements de teinte. 10 % recommand\u00e9. 40 % exp\u00e9rimental. Ind\u00e9pendant de la protection lumineuse.",kNrLimit,4,gShown.nrLimit);
+        L"Borne maximale de correction RGB, r\u00e9duite ensemble pour limiter les changements de teinte. 10 % recommand\u00e9. 60-100 % exp\u00e9rimental. La protection lumineuse reste ind\u00e9pendante.",kNrLimit,7,gShown.nrLimit);
     addSelector(kFirstIndex + 44,L"DLSS NR - protection lumineuse",
         L"Att\u00e9nue les corrections pr\u00e8s des hautes lumi\u00e8res natives et des hautes lumi\u00e8res produites par NR. Ne change pas la limite de variation. Protection toujours active.",kNrHighlights,3,gShown.nrHighlights);
     addSelector(kFirstIndex + 38, L"Reflex 2 - Enhanced (pr\u00e9f\u00e9rence)",
-        L"Frame Warp pour la m\u00e9thode Enhanced. Active au minimum Reflex classique, conserve Boost. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpEnhanced);
+        L"Frame Warp pour la m\u00e9thode Enhanced. Ne modifie pas le r\u00e9glage Reflex classique. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpEnhanced);
     addSelector(kFirstIndex + 39, L"Reflex 2 - Moteur (pr\u00e9f\u00e9rence)",
-        L"Frame Warp pour la m\u00e9thode Moteur. Active au minimum Reflex classique, conserve Boost. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpMotor);
+        L"Frame Warp pour la m\u00e9thode Moteur. Ne modifie pas le r\u00e9glage Reflex classique. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpMotor);
     addSelector(kFirstIndex + 41, L"Reflex 2 - Hybride (pr\u00e9f\u00e9rence)",
-        L"Ind\u00e9pendant de NR. Active au minimum Reflex classique. Frame Warp en attente du raccordement cam\u00e9ra et HUD.", kLatewarpRequest, 2, gShown.latewarpHybrid);
+        L"Ind\u00e9pendant de NR. Ne modifie pas le r\u00e9glage Reflex classique. Frame Warp en attente du raccordement cam\u00e9ra et HUD.", kLatewarpRequest, 2, gShown.latewarpHybrid);
 }
 
 // A wrong address must end the menu, never the game.

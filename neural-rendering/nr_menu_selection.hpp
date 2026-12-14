@@ -21,13 +21,12 @@ constexpr bool latewarpRequested(int mode, int route, bool diagnostic, Preferenc
 constexpr bool latewarpCaptureAllowed(int mode,int route,bool incompatible,bool explicitCapture) noexcept {
     return explicitCapture&&!incompatible&&mode>=0&&mode<=4&&route>=0&&route<=2;
 }
-// Frame Warp request raises the classic Reflex floor to Low Latency.
- // Retain the user's original classic preference, including Boost; removing
- // the Frame Warp request restores it. Native mode keeps classic Reflex only.
-constexpr int reflexLevel(int mode, int route, bool diagnostic, int classic, Preferences warp) noexcept {
+// Classic Reflex is an independent setting, never overridden by a
+// dormant Frame Warp request. Future actual warp admission must check
+// its own requirements rather than silently mutate this preference.
+constexpr int reflexLevel(int mode, int /*route*/, bool /*diagnostic*/, int classic, Preferences /*warp*/) noexcept {
     if (mode < 0 || mode > 5) return 0;
-    const int level = classic < 0 ? 0 : classic > 2 ? 2 : classic;
-    return level == 0 && latewarpRequested(mode, route, diagnostic, warp) ? 1 : level;
+    return classic < 0 ? 0 : classic > 2 ? 2 : classic;
 }
 struct MethodEvidence { OfficialEvidence pre{}, post{}; };
 struct MenuSelection {

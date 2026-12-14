@@ -59,7 +59,7 @@ struct Settings {
     int nrHybrid{0}; // independent third method: off, pre, post
     int latewarpHybrid{0}; // independent Frame Warp preference
     int nrStrength{1}; // 0/25/50/75/100 percent, live
-    int nrLimit{1}; // 5/10/20/40 percent per-channel edit bound, live
+    int nrLimit{1}; // 5/10/20/40/60/80/100 percent RGB edit bound, live
     int nrHighlights{1}; // strong / standard / light, live
     int waterColor{0}; // Pass 273: vibrant water package of the owner's Golden Path file: 0 game, 1 on (next launch, fc4e_mods.ps1)
 };
