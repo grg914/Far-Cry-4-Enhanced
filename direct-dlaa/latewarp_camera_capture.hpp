@@ -27,7 +27,7 @@ public:
     void invalidate() noexcept {
         source_.Reset();owner_.Reset();staging_[0].Reset();staging_[1].Reset();
         pending_=ambiguous_=false;read_[0]=read_[1]=false;updatesAfterDraw_=discardsAfterDraw_=0;mapOpen_=false;dynamic_=false;provenance_={};sites_={};
-        cpuRenderValid_=cpuLateValid_=false;
+        cpuRenderValid_=cpuLateValid_=false;clearPreDraw();
     }
     bool begin(ID3D11DeviceContext* c,Buffer* source,std::uint64_t frame,unsigned w,unsigned h,const void* caller=nullptr) noexcept {
         if(pending_||ambiguous_||!c||!source||!w||!h||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
@@ -64,13 +64,29 @@ public:
            FAILED(device->CreateBuffer(&s,nullptr,staging_[1].ReleaseAndGetAddressOf()))){invalidate();return false;}
         owner_=c;source_=source;frame_=frame;width_=w;height_=h;dynamic_=d.Usage==D3D11_USAGE_DYNAMIC;
         c->CopyResource(staging_[0].Get(),source);
-        provenance_.draw=site(caller);return true;
+        provenance_.draw=site(caller);
+        // A full completed CPU upload before the first recognized draw can
+        // seed its rendered candidate. Still compare independently to GPU.
+        if(auto* p=preSlot(c,source,frame,false);p&&p->ready&&!p->open){
+            cpuRender_=p->words;cpuRenderValid_=true;
+            if(p->dynamic){provenance_.renderMap=site(p->mapPc);provenance_.renderUnmap=site(p->unmapPc);}
+            else provenance_.renderUpdate=site(p->updatePc);
+        }
+        clearPreDraw();return true;
     }
     // Reuse the existing descriptor and hook boundaries. Observe only
     // map lifetime, not the write-only mapped bytes. WRITE_DISCARD does
     // not prove all fields were initialized; GPU snapshots decide validity.
-    void noteMap(ID3D11DeviceContext* c,ID3D11Resource* res,UINT sub,D3D11_MAP type,const void* caller=nullptr) noexcept {
-        if(!matches(c,res))return;
+    void noteMap(ID3D11DeviceContext* c,ID3D11Resource* res,UINT sub,D3D11_MAP type,const void* caller=nullptr,
+                 std::uint64_t frame=0) noexcept {
+        if(!matches(c,res)){
+            if(source_||pending_)return;
+            if(auto* p=preSlot(c,res,frame,!sub&&type==D3D11_MAP_WRITE_DISCARD)){
+                const bool valid=p->dynamic&&!p->open&&!sub&&type==D3D11_MAP_WRITE_DISCARD;
+                p->ready=p->staged=false;p->open=valid;p->mapPc=valid?caller:nullptr;
+            }
+            return;
+        }
         if(!dynamic_||sub||type!=D3D11_MAP_WRITE_DISCARD||mapOpen_){ambiguous_=true;return;}
         mapOpen_=true;cpuLateValid_=false;provenance_.lateMap=site(caller);
     }
@@ -78,22 +94,45 @@ public:
     // existing Map path may enter here. NEVER pass driver's mapped pData.
     // Stage before original Unmap; mapOpen_ prevents use until completion.
     void noteShadowBeforeUnmap(ID3D11DeviceContext* c,ID3D11Resource* res,UINT sub,
-                               const void* shadow,UINT bytes) noexcept {
-        if(!matches(c,res)||!mapOpen_||ambiguous_||sub||!shadow||!dynamic_||
+                               const void* shadow,UINT bytes,std::uint64_t frame=0) noexcept {
+        if(!matches(c,res)){
+            if(source_||pending_)return;
+            if(auto* p=preSlot(c,res,frame,false);p&&p->open&&p->dynamic){
+                p->staged=!sub&&shadow&&bytes==p->bytes;
+                if(p->staged)std::memcpy(p->words.data(),shadow,sizeof(p->words));
+            }
+            return;
+        }
+        if(!mapOpen_||ambiguous_||sub||!shadow||!dynamic_||
            (bytes!=928&&bytes!=960))return;
         D3D11_BUFFER_DESC d{};source_->GetDesc(&d);
         if(d.ByteWidth!=bytes)return;
         std::memcpy(cpuLate_.data(),shadow,sizeof(cpuLate_));
         cpuLateValid_=true;
     }
-    void noteUnmap(ID3D11DeviceContext* c,ID3D11Resource* res,UINT sub,const void* caller=nullptr) noexcept {
-        if(!matches(c,res))return;
+    void noteUnmap(ID3D11DeviceContext* c,ID3D11Resource* res,UINT sub,const void* caller=nullptr,
+                   std::uint64_t frame=0) noexcept {
+        if(!matches(c,res)){
+            if(source_||pending_)return;
+            if(auto* p=preSlot(c,res,frame,false)){
+                p->ready=p->open&&p->staged&&!sub;p->open=p->staged=false;
+                p->unmapPc=p->ready?caller:nullptr;
+            }
+            return;
+        }
         if(!mapOpen_||sub){ambiguous_=true;return;}
         mapOpen_=false;provenance_.lateUnmap=site(caller);countLate();if(discardsAfterDraw_!=0xffffffffu)++discardsAfterDraw_;
     }
     void noteFullUpdate(ID3D11DeviceContext* c,ID3D11Resource* res,const void* caller=nullptr,
-                        const void* data=nullptr) noexcept {
-        if(!matches(c,res))return;
+                        const void* data=nullptr,std::uint64_t frame=0) noexcept {
+        if(!matches(c,res)){
+            if(source_||pending_)return;
+            if(auto* p=preSlot(c,res,frame,data!=nullptr)){
+                p->ready=!p->dynamic&&!p->open&&data;p->open=p->staged=false;
+                if(p->ready){std::memcpy(p->words.data(),data,sizeof(p->words));p->updatePc=caller;}
+            }
+            return;
+        }
         if(dynamic_||mapOpen_){ambiguous_=true;return;}
         cpuLateValid_=data!=nullptr;
         if(cpuLateValid_)std::memcpy(cpuLate_.data(),data,sizeof(cpuLate_));
@@ -101,9 +140,11 @@ public:
     }
     void noteOpaqueWrite(ID3D11DeviceContext* c,ID3D11Resource* res) noexcept {
         if(matches(c,res))ambiguous_=true;
+        if(c&&c==preOwner_.Get())for(auto& p:pre_)if(p.buffer.Get()==res)p={};
     }
     void noteCommandList(ID3D11DeviceContext* c) noexcept {
         if(source_&&owner_.Get()==c)ambiguous_=true;
+        if(c&&c==preOwner_.Get())clearPreDraw();
     }
     // A synchronous same-frame candidate, not independent late input
     // proof and not a live NGX input. The first recognized draw cannot
@@ -150,6 +191,33 @@ public:
         invalidate();return result;
     }
 private:
+    // Eight retained candidate buffers per current render interval. No
+    // eviction of current candidates, no driver Map reads, no cross-frame
+    // bytes. Only the exact recognized shader consumer may select a slot.
+    struct PreDraw {
+        Ptr buffer;WarpCameraWords words{};UINT bytes{};bool dynamic{},open{},staged{},ready{};
+        const void* updatePc{};const void* mapPc{};const void* unmapPc{};
+    };
+    std::array<PreDraw,8> pre_{};
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> preOwner_;
+    std::uint64_t preFrame_{};DWORD preThread_{};
+    void clearPreDraw()noexcept {for(auto& p:pre_)p={};preOwner_.Reset();preFrame_=0;preThread_=0;}
+    PreDraw* preSlot(ID3D11DeviceContext* c,ID3D11Resource* res,std::uint64_t frame,bool create)noexcept {
+        if(!frame||!c||!res)return nullptr;
+        if(preFrame_!=frame){clearPreDraw();if(!create)return nullptr;}
+        if(preOwner_&&(preOwner_.Get()!=c||preThread_!=GetCurrentThreadId())){clearPreDraw();return nullptr;}
+        for(auto& p:pre_)if(p.buffer.Get()==res)return &p;
+        if(!create||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return nullptr;
+        const auto bytes=fc4native::nativeUploadSize(res);
+        if(bytes!=928&&bytes!=960)return nullptr;
+        auto* buffer=static_cast<Buffer*>(res);D3D11_BUFFER_DESC d{};buffer->GetDesc(&d);
+        if(!fc4native::nativeUploadDescriptor(d,bytes,true))return nullptr;
+        for(auto& p:pre_)if(!p.buffer){
+            p.buffer=buffer;p.bytes=bytes;p.dynamic=d.Usage==D3D11_USAGE_DYNAMIC;
+            preOwner_=c;preFrame_=frame;preThread_=GetCurrentThreadId();return &p;
+        }
+        return nullptr;
+    }
     // Cache at most 8 distinct return PCs per observation to bound the
     // existing VirtualQuery/unwind metadata lookup even on many draws.
     // Addresses are process-local, never logged, and cleared at invalidate.

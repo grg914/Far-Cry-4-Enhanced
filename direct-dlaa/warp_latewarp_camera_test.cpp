@@ -107,5 +107,42 @@ int main(){
        !cap.begin(c.Get(),dyn.Get(),12,64,36)||!shadowUpload(b)||
        cap.currentCpuResult(c.Get(),12,true)!=WarpCameraResult::viewChanged||!cap.seal(c.Get(),12,true))return 31;
     if(poll(obs,discards)!=WarpCameraResult::viewChanged||!producer.cpuPair||!producer.cpuMatchesGpu||discards!=1)return 32;
-    std::puts("Latewarp GPU/CPU camera snapshots: current pair, mismatch, stale/ambiguous refusal, nonblocking poll passed.");return 0;
+    // Actual initial upload before the FIRST recognized draw (no second draw).
+    c->UpdateSubresource(buffer.Get(),0,nullptr,a.data(),0,0);
+    cap.noteFullUpdate(c.Get(),buffer.Get(),reinterpret_cast<const void*>(&testRenderSite),a.data(),13);
+    if(!cap.begin(c.Get(),buffer.Get(),13,64,36))return 33;
+    c->UpdateSubresource(buffer.Get(),0,nullptr,b.data(),0,0);
+    cap.noteFullUpdate(c.Get(),buffer.Get(),reinterpret_cast<const void*>(&testLateSite),b.data(),13);
+    if(cap.currentCpuResult(c.Get(),13,true)!=WarpCameraResult::viewChanged||
+       !cap.seal(c.Get(),13,true)||poll(obs,discards)!=WarpCameraResult::viewChanged||
+       !producer.cpuMatchesGpu||!producer.renderUpdate.rva)return 34;
+    // A prior frame, another resource, opaque copy or open map cannot seed.
+    for(unsigned mode=0;mode<4;++mode){
+        const std::uint64_t f=14+mode;
+        c->UpdateSubresource(buffer.Get(),0,nullptr,a.data(),0,0);
+        cap.noteFullUpdate(c.Get(),mode==1?other.Get():buffer.Get(),nullptr,a.data(),mode==0?f-1:f);
+        if(mode==2)cap.noteOpaqueWrite(c.Get(),buffer.Get());
+        if(mode==3)cap.noteCommandList(c.Get());
+        if(!cap.begin(c.Get(),buffer.Get(),f,64,36))return 35;
+        c->UpdateSubresource(buffer.Get(),0,nullptr,b.data(),0,0);
+        cap.noteFullUpdate(c.Get(),buffer.Get(),nullptr,b.data(),f);
+        if(cap.currentCpuResult(c.Get(),f,true)!=WarpCameraResult::none||
+           !cap.seal(c.Get(),f,true)||poll(obs,discards)!=WarpCameraResult::viewChanged||producer.cpuPair)return 36;
+    }
+    auto preShadow=[&](std::uint64_t f,bool provide){
+        D3D11_MAPPED_SUBRESOURCE mp{};
+        if(FAILED(c->Map(dyn.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mp)))return false;
+        cap.noteMap(c.Get(),dyn.Get(),0,D3D11_MAP_WRITE_DISCARD,reinterpret_cast<const void*>(&testRenderSite),f);
+        std::memcpy(mp.pData,a.data(),sizeof(a));
+        if(provide)cap.noteShadowBeforeUnmap(c.Get(),dyn.Get(),0,a.data(),sizeof(a),f);
+        c->Unmap(dyn.Get(),0);cap.noteUnmap(c.Get(),dyn.Get(),0,reinterpret_cast<const void*>(&testLateSite),f);
+        return true;
+    };
+    if(!preShadow(18,true)||!cap.begin(c.Get(),dyn.Get(),18,64,36)||!shadowUpload(b)||
+       cap.currentCpuResult(c.Get(),18,true)!=WarpCameraResult::viewChanged||!cap.seal(c.Get(),18,true)||
+       poll(obs,discards)!=WarpCameraResult::viewChanged||!producer.cpuMatchesGpu||!producer.renderUnmap.rva)return 37;
+    if(!preShadow(19,false)||!cap.begin(c.Get(),dyn.Get(),19,64,36)||!shadowUpload(b)||
+       cap.currentCpuResult(c.Get(),19,true)!=WarpCameraResult::none||!cap.seal(c.Get(),19,true)||
+       poll(obs,discards)!=WarpCameraResult::viewChanged||producer.cpuPair)return 38;
+    std::puts("Latewarp GPU/CPU camera snapshots: pre-draw upload, current pair, mismatch, stale/ambiguous refusal, nonblocking poll passed.");return 0;
 }
