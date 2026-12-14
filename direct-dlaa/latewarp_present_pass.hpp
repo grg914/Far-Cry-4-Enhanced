@@ -21,7 +21,7 @@ public:
     bool submit(ID3D11DeviceContext* c,Backend& backend,const LatewarpCapture& cap,
                 const WarpLiveBoundary& boundary,QualifiedWarpMatrices& m,Ptr& composed) noexcept {
         if(composed||!boundary.verified()||boundary.nativeWithoutSr||!cap.pairedFrame(boundary.frame)||
-           !cap.hudSourceCandidate()||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
+           !cap.hudLayerCount()||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
         for(auto* a:{&m.targetView,&m.targetProjection,&m.renderedView,&m.renderedProjection})
             for(float x:*a)if(!std::isfinite(x))return false;
         Microsoft::WRL::ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
@@ -43,7 +43,13 @@ public:
             m.targetView.data(),m.targetProjection.data(),m.renderedView.data(),m.renderedProjection.data(),
             a.Width,a.Height,boundary.frame,fc4warp::DepthConvention::reverseZ};
         if(!backend.evaluateLatewarp(c,in,boundary)||d->GetDeviceRemovedReason()!=S_OK)return false;
-        return composite_.submit(c,warped.Get(),cap.hudSourceCandidate(),cap.premultiplied(),composed);
+        Ptr result=warped;
+        for(unsigned i=0;i<cap.hudLayerCount();++i){
+            Ptr next;
+            if(!composite_.submit(c,result.Get(),cap.hudLayer(i),cap.layerPremultiplied(i),next)||!next)return false;
+            result=next;
+        }
+        composed=result;return true;
         // Return only a submitted private output. Never write back here.
         // Actual output completeness and current query/target identity
         // must be established before publishQualified.

@@ -2608,10 +2608,15 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     if(hudResult!=LatewarpHudWitness::Status::none&&hudResult!=LatewarpHudWitness::Status::pending){
         char sha[65]{};constexpr char hex[]="0123456789abcdef";
         for(unsigned i=0;i<32;++i){sha[i*2]=hex[hud.shaderHash[i]>>4];sha[i*2+1]=hex[hud.shaderHash[i]&15];}
-        char line[360];std::snprintf(line,sizeof(line),"latewarp_hud_rgb frame=%llu result=%d sha256=%s premul=%d pixels=%llu mismatch=%llu partial_alpha=%llu visible=%llu diagnostic_only\r\n",
+        char line[384];std::snprintf(line,sizeof(line),"latewarp_hud_rgb frame=%llu result=%d sha256=%s premul=%d pixels=%llu mismatch=%llu partial_alpha=%llu visible=%llu diagnostic_only layers=%u\r\n",
             static_cast<unsigned long long>(hud.frame),int(hudResult),sha,hud.premultiplied?1:0,
             static_cast<unsigned long long>(hud.pixels),static_cast<unsigned long long>(hud.mismatches),
-            static_cast<unsigned long long>(hud.partialAlpha),static_cast<unsigned long long>(hud.visibleChange));logRaw(line);
+            static_cast<unsigned long long>(hud.partialAlpha),static_cast<unsigned long long>(hud.visibleChange),hud.layers);logRaw(line);
+        for(unsigned i=0;i<hud.layers;++i){
+            for(unsigned j=0;j<32;++j){sha[j*2]=hex[hud.layerHashes[i][j]>>4];sha[j*2+1]=hex[hud.layerHashes[i][j]&15];}
+            char row[180];std::snprintf(row,sizeof(row),"latewarp_hud_layer frame=%llu index=%u sha256=%s premul=%d candidate_only\r\n",
+                static_cast<unsigned long long>(hud.frame),i,sha,hud.layerPremultiplied[i]?1:0);logRaw(row);
+        }
         char gpu[384];std::snprintf(gpu,sizeof(gpu),"latewarp_gpu_join frame=%llu guides_prepared=%d native=%d guide_extent=%ux%u hud_submitted=%d hud_compared=%d expected_mismatch=%llu native_mismatch=%llu alpha_mismatch=%llu diagnostic_only_no_publication\r\n",
             static_cast<unsigned long long>(hud.frame),hud.guidesPrepared?1:0,hud.guidesNative?1:0,hud.guideWidth,hud.guideHeight,
             hud.gpuSubmitted?1:0,hud.gpuCompared?1:0,static_cast<unsigned long long>(hud.gpuExpectedMismatch),
@@ -2655,14 +2660,14 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
             "latewarp_capture_pair compose candidate_only no_camera_or_ui_alpha":
             "latewarp_capture_pair engine_enlarge candidate_only no_camera_or_ui_alpha");
     if(paired&&gR->warpCaptureLogs<=8){
-        char line[256];std::snprintf(line,sizeof(line),"latewarp_tail draws=%u opaque=%d alpha_source_candidate=%d source_hud_role_leads=%u direct_hud_role_leads=%u no_hud_proof\r\n",
+        char line[280];std::snprintf(line,sizeof(line),"latewarp_tail draws=%u opaque=%d alpha_source_candidate=%d source_hud_role_leads=%u direct_hud_role_leads=%u no_hud_proof layers=%u\r\n",
             gR->warpCapture.tailDraws(),gR->warpCapture.tailOpaque()?1:0,gR->warpCapture.hudSourceCandidate()?1:0,
-            gR->warpCapture.sourceHudRoleLeads(),gR->warpCapture.directHudRoleLeads());logRaw(line);
+            gR->warpCapture.sourceHudRoleLeads(),gR->warpCapture.directHudRoleLeads(),gR->warpCapture.hudLayerCount());logRaw(line);
     }
     // At most two attempts per process: actual captured guides and private
     // T41 GPU recomposition, asynchronous comparison to native final. No
     // waits, NGX call or game writes. Query epoch remains mandatory.
-    if(paired&&gWarpQueries.clearSince(epoch)&&gR->warpCapture.hudSourceCandidate()&&!gR->warpHud.pending()&&gR->warpHudAttempts<2){
+    if(paired&&gWarpQueries.clearSince(epoch)&&gR->warpCapture.hudLayerCount()&&!gR->warpHud.pending()&&gR->warpHudAttempts<2){
         ++gR->warpHudAttempts;gR->warpHud.begin(gR->ctx.Get(),gR->warpCapture,gR->frameNo);
     }
     // Synchronous CPU candidate uses only uploads completed before this

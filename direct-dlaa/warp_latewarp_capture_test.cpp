@@ -161,7 +161,7 @@ int main(){
     bool equal=true;for(unsigned y=0;y<8;++y)equal&=std::memcmp(static_cast<unsigned char*>(hm.pData)+y*hm.RowPitch,before.data()+y*8,32)==0;
     c->Unmap(stage.Get(),0);if(!equal)return 6;
     cap.invalidate();if(!capture(6))return 7;cap.noteDraw(c.Get(),true,desc);cap.noteDraw(c.Get(),true,desc);
-    if(!cap.finish(c.Get(),t[0].Get(),6,desc)||cap.hudSourceCandidate()||cap.tailDraws()!=2)return 8;
+    if(!cap.finish(c.Get(),t[0].Get(),6,desc)||cap.hudSourceCandidate()||cap.tailDraws()!=2||cap.hudLayerCount()!=2||cap.hudLayer(0)==cap.hudLayer(1))return 8;
     cap.invalidate();if(!capture(7))return 9;cap.noteDraw(c.Get(),true,desc);cap.noteOpaque();
     if(!cap.finish(c.Get(),t[0].Get(),7,desc)||cap.hudSourceCandidate()||!cap.tailOpaque())return 10;
     // Exercise real staging/readback and exact RGB algebra for both modes.
@@ -247,6 +247,41 @@ int main(){
         cap.noteDraw(c.Get(),true,desc);
         if(!cap.finish(c.Get(),t[0].Get(),f,desc)||!cap.hudSourceCandidate()||
            cap.sourceHudRoleLeads()!=(mode==0?5u:0u)||cap.directHudRoleLeads())return 36;
+    }
+    // Mixed straight/premultiplied layers, same original texture rewritten
+    // between passes: copies are independent and order is not commutative.
+    c->ClearState();cap.invalidate();
+    std::array<unsigned,64> multiBase{},firstUi{},secondUi{},multiFinal{};
+    multiBase.fill(0xff141414);firstUi.fill(0x80323232);secondUi.fill(0x80c8c8c8);
+    // 20 -> 60 (premultiplied) -> 130 (straight), quantize per pass.
+    multiFinal.fill(0xff828282);
+    c->UpdateSubresource(t[0].Get(),0,nullptr,multiBase.data(),32,0);
+    c->UpdateSubresource(t[1].Get(),0,nullptr,firstUi.data(),32,0);
+    if(!capture(40))return 39;
+    c->OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);c->OMSetBlendState(blend.Get(),nullptr,0xffffffffu);
+    c->RSSetViewports(1,&vp);c->PSSetShaderResources(0,1,srv.GetAddressOf());
+    cap.noteDraw(c.Get(),true,desc);
+    c->ClearState();c->UpdateSubresource(t[1].Get(),0,nullptr,secondUi.data(),32,0);cap.noteWrite(t[1].Get());
+    ComPtr<ID3D11BlendState> straight;b.SrcBlend=D3D11_BLEND_SRC_ALPHA;
+    if(FAILED(d->CreateBlendState(&bd,straight.GetAddressOf())))return 40;
+    c->OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);c->OMSetBlendState(straight.Get(),nullptr,0xffffffffu);
+    c->RSSetViewports(1,&vp);c->PSSetShaderResources(0,1,srv.GetAddressOf());cap.noteDraw(c.Get(),true,desc);
+    c->ClearState();c->UpdateSubresource(t[0].Get(),0,nullptr,multiFinal.data(),32,0);
+    if(!cap.finish(c.Get(),t[0].Get(),40,desc)||cap.hudLayerCount()!=2||cap.hudSourceCandidate()||
+       !cap.layerPremultiplied(0)||cap.layerPremultiplied(1)||!witness.begin(c.Get(),cap,40))return 41;
+    c->Flush();fc4direct::LatewarpHudWitness::Report multiReport{};
+    auto multiStatus=Status::pending;const auto multiStart=GetTickCount64();
+    while(multiStatus==Status::pending&&GetTickCount64()-multiStart<2000){multiStatus=witness.poll(c.Get(),multiReport);if(multiStatus==Status::pending)Sleep(1);}
+    if(multiStatus!=Status::agrees||multiReport.layers!=2||multiReport.pixels!=64||multiReport.mismatches||
+       !multiReport.gpuCompared||multiReport.gpuExpectedMismatch||multiReport.gpuNativeMismatch||multiReport.gpuAlphaMismatch)return 42;
+    // One rejected or excess draw must invalidate the entire layer list.
+    for(unsigned mode=0;mode<2;++mode){
+        c->ClearState();cap.invalidate();const unsigned f=41+mode;
+        if(!capture(f))return 43;
+        c->OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);c->OMSetBlendState(blend.Get(),nullptr,0xffffffffu);
+        c->RSSetViewports(1,&vp);c->PSSetShaderResources(0,1,srv.GetAddressOf());
+        for(unsigned i=0;i<(mode?5u:3u);++i)cap.noteDraw(c.Get(),mode||i!=1,desc);
+        if(!cap.finish(c.Get(),t[0].Get(),f,desc)||cap.hudLayerCount()||witness.begin(c.Get(),cap,f))return 44;
     }
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     if(!compositeTest(d.Get(),c.Get()))return 15;

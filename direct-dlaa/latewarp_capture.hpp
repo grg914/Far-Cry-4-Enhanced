@@ -34,8 +34,13 @@ public:
     using DescReader=void(*)(Texture*,D3D11_TEXTURE2D_DESC*) noexcept;
     enum class State {empty,candidate,ambiguous,paired};
     enum class Seam {compose,engineEnlarge};
-    void invalidate() noexcept {identity_.Reset();owner_.Reset();state_=State::empty;tailDraws_=0;opaque_=sourceReady_=premultiplied_=published_=false;shaderHash_.fill(0);clearHudProducers();sourceRoles_=directRoles_=0;}
-    void release() noexcept {invalidate();before_.Reset();after_.Reset();depth_.Reset();motion_.Reset();hudSource_.Reset();}
+    static constexpr unsigned MaxHudLayers=4;
+    void invalidate() noexcept {
+        identity_.Reset();owner_.Reset();state_=State::empty;tailDraws_=capturedLayers_=0;
+        opaque_=published_=false;clearHudProducers();sourceRoles_=directRoles_=0;
+        for(auto& l:layers_){l.hash.fill(0);l.premultiplied=false;}
+    }
+    void release() noexcept {invalidate();before_.Reset();after_.Reset();depth_.Reset();motion_.Reset();for(auto& l:layers_)l.texture.Reset();}
     State state()const noexcept{return state_;}
     bool pairedFrame(std::uint64_t frame)const noexcept{return frame&&state_==State::paired&&frame_==frame;}
     bool exactTarget(ID3D11DeviceContext* c,Texture* target,std::uint64_t frame)const noexcept {
@@ -49,7 +54,8 @@ public:
                           std::uint64_t frame,DescReader describe) noexcept {
         if(!exactTarget(c,target,frame)||!output||!describe||output==target||
            output==before_.Get()||output==after_.Get()||output==depth_.Get()||
-           output==motion_.Get()||output==hudSource_.Get()||!hudSourceCandidate())return false;
+           output==motion_.Get()||!hudLayerCount())return false;
+        for(unsigned i=0;i<hudLayerCount();++i)if(output==layers_[i].texture.Get())return false;
         Microsoft::WRL::ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d||d->GetDeviceRemovedReason()!=S_OK||!belongs(output,d.Get()))return false;
         Microsoft::WRL::ComPtr<ID3D11Predicate> pred;BOOL value=FALSE;c->GetPredication(pred.GetAddressOf(),&value);
@@ -75,20 +81,31 @@ public:
     // Caller must retire any submitted work before the capture is reused.
     bool prepareDisplayGuides(ID3D11DeviceContext* c,std::uint64_t frame,LatewarpDisplayGuides& pass,
                               LatewarpDisplayGuidePair& out)const noexcept {
-        if(!pairedFrame(frame)||!before_)return false;
+        if(!pairedFrame(frame)||!before_||!c||owner_.Get()!=c||thread_!=GetCurrentThreadId())return false;
         D3D11_TEXTURE2D_DESC d{};before_->GetDesc(&d);
         return pass.submit(c,depth_.Get(),motion_.Get(),d.Width,d.Height,frame,out);
     }
     Seam seam()const noexcept{return seam_;}
     unsigned tailDraws()const noexcept{return tailDraws_;}
     bool tailOpaque()const noexcept{return opaque_;}
-    // Raw input of a plausible single alpha-composite; not a semantic HUD proof.
-    Texture* hudSourceCandidate()const noexcept {
-        return state_==State::paired&&tailDraws_==1&&!opaque_&&sourceReady_?hudSource_.Get():nullptr;
+    // All target-writing tail draws must qualify individually. Preserve
+    // source snapshots in draw order; repeated use of the same original
+    // texture is not permission to reuse its previous snapshot.
+    unsigned hudLayerCount()const noexcept {
+        return state_==State::paired&&!opaque_&&tailDraws_&&tailDraws_==capturedLayers_?capturedLayers_:0;
     }
-    bool premultiplied()const noexcept{return premultiplied_;}
-    const std::array<unsigned char,32>& shaderHash()const noexcept{return shaderHash_;}
-    unsigned sourceHudRoleLeads()const noexcept{return hudSourceCandidate()?sourceRoles_:0;}
+    Texture* hudLayer(unsigned i)const noexcept{return i<hudLayerCount()?layers_[i].texture.Get():nullptr;}
+    bool layerPremultiplied(unsigned i)const noexcept{return i<hudLayerCount()&&layers_[i].premultiplied;}
+    const std::array<unsigned char,32>& layerShaderHash(unsigned i)const noexcept {
+        static constexpr std::array<unsigned char,32> empty{};
+        return i<hudLayerCount()?layers_[i].hash:empty;
+    }
+    // Compatibility accessor: never present the first of several layers as
+    // the complete HUD. All callers processing multiple layers use hudLayer.
+    Texture* hudSourceCandidate()const noexcept {return hudLayerCount()==1?hudLayer(0):nullptr;}
+    bool premultiplied()const noexcept{return layerPremultiplied(0);}
+    const std::array<unsigned char,32>& shaderHash()const noexcept{return layerShaderHash(0);}
+    unsigned sourceHudRoleLeads()const noexcept{return hudLayerCount()?sourceRoles_:0;}
     unsigned directHudRoleLeads()const noexcept{return state_==State::paired?directRoles_:0;}
     // Exact resource join for historical depth-inactive HUD shader roles,
     // including draws preceding scene composition. Candidate metadata only.
@@ -120,6 +137,7 @@ public:
     }
     void noteDraw(ID3D11DeviceContext* c,bool fullscreenLike,DescReader describe) noexcept {
         if(state_!=State::candidate||!c||!describe||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return;
+        if(owner_.Get()!=c||thread_!=GetCurrentThreadId()){opaque_=true;return;}
         ID3D11RenderTargetView* views[8]{};
         Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> backView;
@@ -131,7 +149,9 @@ public:
         }
         if(slot==8)return;
         if(tailDraws_!=0xffffffffu)++tailDraws_;
-        if(tailDraws_!=1||opaque_||!fullscreenLike||bound!=1||slot!=0||dsv)return;
+        if(tailDraws_>MaxHudLayers||capturedLayers_!=tailDraws_-1||opaque_||
+           !fullscreenLike||bound!=1||slot!=0||dsv)return;
+        auto& layer=layers_[capturedLayers_];
         D3D11_RENDER_TARGET_VIEW_DESC rv{};backView->GetDesc(&rv);
         if(rv.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||rv.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||rv.Texture2D.MipSlice)return;
         D3D11_TEXTURE2D_DESC dst{};describe(identity_.Get(),&dst);
@@ -159,14 +179,15 @@ public:
         D3D11_TEXTURE2D_DESC src{};describe(tex.Get(),&src);
         Microsoft::WRL::ComPtr<ID3D11Device> dev;c->GetDevice(dev.GetAddressOf());
         if(!valid(src)||src.Format!=dst.Format||src.Width!=dst.Width||src.Height!=dst.Height||
-           !dev||!belongs(tex.Get(),dev.Get())||!allocate(dev.Get(),src,hudSource_))return;
-        c->CopyResource(hudSource_.Get(),tex.Get());sourceReady_=true;
+           std::uint64_t(src.Width)*src.Height>std::uint64_t(3840)*2160||
+           !dev||!belongs(tex.Get(),dev.Get())||!allocate(dev.Get(),src,layer.texture))return;
+        c->CopyResource(layer.texture.Get(),tex.Get());++capturedLayers_;
         if(hudFrame_==frame_&&hudOwner_.Get()==c&&hudThread_==GetCurrentThreadId())
-            for(const auto& p:hudProducers_)if(p.texture.Get()==tex.Get())sourceRoles_=p.roles;
-        premultiplied_=b.SrcBlend==D3D11_BLEND_ONE;
+            for(const auto& p:hudProducers_)if(p.texture.Get()==tex.Get())sourceRoles_|=p.roles;
+        layer.premultiplied=b.SrcBlend==D3D11_BLEND_ONE;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-        UINT bytes=UINT(shaderHash_.size());
-        if(!ps||FAILED(ps->GetPrivateData(kWarpTailShaderTag,&bytes,shaderHash_.data()))||bytes!=shaderHash_.size())shaderHash_.fill(0);
+        UINT bytes=UINT(layer.hash.size());
+        if(!ps||FAILED(ps->GetPrivateData(kWarpTailShaderTag,&bytes,layer.hash.data()))||bytes!=layer.hash.size())layer.hash.fill(0);
     }
     bool capture(ID3D11DeviceContext* c,Texture* scene,Texture* backbuffer,Texture* depth,Texture* motion,
                  std::uint64_t frame,Seam seam,DescReader describe) noexcept {
@@ -219,6 +240,8 @@ private:
         return SUCCEEDED(d->CreateTexture2D(&a,nullptr,p.GetAddressOf()));
     }
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> owner_;DWORD thread_{};
-    Ptr identity_,before_,after_,depth_,motion_,hudSource_;unsigned tailDraws_{};bool opaque_{},sourceReady_{},premultiplied_{},published_{};std::array<unsigned char,32> shaderHash_{};std::uint64_t frame_{};Seam seam_{};State state_{};
+    struct HudLayer {Ptr texture;std::array<unsigned char,32> hash{};bool premultiplied{};};
+    std::array<HudLayer,MaxHudLayers> layers_{};
+    Ptr identity_,before_,after_,depth_,motion_;unsigned tailDraws_{},capturedLayers_{};bool opaque_{},published_{};std::uint64_t frame_{};Seam seam_{};State state_{};
 };
 }
