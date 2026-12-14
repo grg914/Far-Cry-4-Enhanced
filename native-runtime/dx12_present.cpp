@@ -3,6 +3,7 @@
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <d3dcompiler.h>
+#include <dcomp.h>
 #include <wrl/client.h>
 #include <windows.h>
 #include <cmath>
@@ -145,6 +146,11 @@ struct Dx12Presenter::Impl {
     ComPtr<ID3D12Device> d12;
     ComPtr<ID3D12CommandQueue> queue;
     ComPtr<IDXGISwapChain4> chain;
+    ComPtr<IDCompositionDevice> compDevice;
+    ComPtr<IDCompositionTarget> compTarget;
+    ComPtr<IDCompositionVisual> compVisual;
+    bool composition{},compAttached{};
+    HRESULT compositionHr{S_OK};
     struct Picture { ComPtr<ID3D12Resource> tex; ComPtr<ID3D12CommandAllocator> alloc; ComPtr<ID3D12GraphicsCommandList> list; UINT64 usedBy{}; } pics[kBuffers];
     SharedTexture shared;
     SharedFence d11Done, d12Done;
@@ -164,7 +170,52 @@ struct Dx12Presenter::Impl {
     double copyAcc{}; unsigned copyN{};
     LARGE_INTEGER qpf{};
 
-    bool fail(const char* reason, HRESULT hr = E_FAIL) noexcept { why = reason; failureHr = hr; state = State::off; return false; }
+    void detachComposition() noexcept {
+        if(compTarget&&compDevice&&compAttached){
+            compTarget->SetRoot(nullptr);compDevice->Commit();compAttached=false;
+        }
+    }
+    bool fail(const char* reason, HRESULT hr = E_FAIL) noexcept {
+        detachComposition();why=reason;failureHr=hr;state=State::off;return false;
+    }
+    bool compositionGrid(UINT width,UINT height)const noexcept {
+        RECT r{};DWORD pid=0;
+        return window&&GetWindowThreadProcessId(window,&pid)&&pid==GetCurrentProcessId()&&
+            GetClientRect(window,&r)&&r.right>r.left&&r.bottom>r.top&&
+            UINT(r.right-r.left)==width&&UINT(r.bottom-r.top)==height;
+    }
+    HRESULT createComposition(DXGI_SWAP_CHAIN_DESC1 cd,IDXGISwapChain1** out) noexcept {
+        if(!out||*out||!compositionGrid(cd.Width,cd.Height))return E_INVALIDARG;
+        // Use the system DLL; keep the module loaded for COM object's lifetime.
+        static HMODULE dll=LoadLibraryExW(L"dcomp.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        using Create=HRESULT(WINAPI*)(IDXGIDevice*,REFIID,void**);
+        auto create=dll?reinterpret_cast<Create>(GetProcAddress(dll,"DCompositionCreateDevice")):nullptr;
+        if(!create)return E_NOINTERFACE;
+        ComPtr<IDXGIDevice> dx;HRESULT hr=d11.As(&dx);if(FAILED(hr))return hr;
+        ComPtr<IDCompositionDevice> dev;ComPtr<IDCompositionTarget> target;ComPtr<IDCompositionVisual> visual;
+        hr=create(dx.Get(),IID_PPV_ARGS(dev.GetAddressOf()));if(FAILED(hr))return hr;
+        // Refuse an already occupied composition target; do not steal it.
+        hr=dev->CreateTargetForHwnd(window,TRUE,target.GetAddressOf());if(FAILED(hr))return hr;
+        hr=dev->CreateVisual(visual.GetAddressOf());if(FAILED(hr))return hr;
+        cd.Flags=0;cd.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        cd.Scaling=DXGI_SCALING_STRETCH;cd.AlphaMode=DXGI_ALPHA_MODE_IGNORE;
+        ComPtr<IDXGISwapChain1> candidate;
+        hr=factory->CreateSwapChainForComposition(queue.Get(),&cd,nullptr,candidate.GetAddressOf());
+        if(FAILED(hr))return hr;
+        if(!candidate)return E_UNEXPECTED;
+        hr=visual->SetContent(candidate.Get());if(FAILED(hr))return hr;
+        // Attach only after a successful first Present: no empty visual.
+        compDevice=dev;compTarget=target;compVisual=visual;composition=true;tearing=false;
+        *out=candidate.Detach();return S_OK;
+    }
+    bool attachComposition() noexcept {
+        if(!composition||compAttached)return true;
+        if(!compTarget||!compDevice||!compVisual)return false;
+        HRESULT hr=compTarget->SetRoot(compVisual.Get());
+        if(SUCCEEDED(hr)){compAttached=true;hr=compDevice->Commit();}
+        if(FAILED(hr)){detachComposition();compositionHr=hr;return false;}
+        return true;
+    }
 
     void waitFor(UINT64 value) noexcept {
         if (!value || d12Done.d12->GetCompletedValue() >= value) return;
@@ -199,10 +250,10 @@ struct Dx12Presenter::Impl {
         for (UINT i = 0; i < kBuffers; ++i) if (FAILED(chain->GetBuffer(i, IID_PPV_ARGS(pics[i].tex.ReleaseAndGetAddressOf())))) return false;
         return true;
     }
-    void setColorSpace() noexcept {
+    bool setColorSpace() noexcept {
         const DXGI_COLOR_SPACE_TYPE cs = format == DXGI_FORMAT_R16G16B16A16_FLOAT ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
         UINT support = 0;
-        if (SUCCEEDED(chain->CheckColorSpaceSupport(cs, &support)) && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)) chain->SetColorSpace1(cs);
+        return SUCCEEDED(chain->CheckColorSpaceSupport(cs,&support))&&(support&DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)&&SUCCEEDED(chain->SetColorSpace1(cs));
     }
     // Same size as the game's back buffer; format FP16 for HDR, the game's otherwise.
     bool reshape(UINT nw, UINT nh, DXGI_FORMAT nf) noexcept {
@@ -210,7 +261,7 @@ struct Dx12Presenter::Impl {
         for (auto& p : pics) { p.tex.Reset(); p.usedBy = frame; }
         if (FAILED(chain->ResizeBuffers(kBuffers, nw, nh, nf, tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0))) return false;
         w = nw; h = nh; format = nf;
-        setColorSpace();
+        if(!setColorSpace()&&nf==DXGI_FORMAT_R16G16B16A16_FLOAT)return false;
         return takeBuffers();
     }
 
@@ -261,10 +312,14 @@ struct Dx12Presenter::Impl {
             tearing = false;
             hr = factory->CreateSwapChainForHwnd(queue.Get(), window, &cd, nullptr, nullptr, c1.GetAddressOf());
         }
+        if(dx12CompositionFallback(hr,bool(c1))){
+            compositionHr=createComposition(cd,c1.GetAddressOf());hr=compositionHr;
+            if(FAILED(hr)||!c1)return fail("composition_chain",FAILED(hr)?hr:E_UNEXPECTED);
+        }
         if (FAILED(hr) || !c1) return fail("swap_chain", FAILED(hr) ? hr : E_UNEXPECTED);
         hr = c1.As(&chain);
         if (FAILED(hr)) return fail("swap_chain", hr);
-        factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+        if(!composition)factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
         setColorSpace();
         if (!takeBuffers()) return fail("buffers");
         QueryPerformanceFrequency(&qpf);
@@ -272,10 +327,12 @@ struct Dx12Presenter::Impl {
         return true;
     }
 
-    void checkDisplay() noexcept {
+    void checkDisplay(IDXGISwapChain* game) noexcept {
         if (displayCheck++ % 240) return;
         ComPtr<IDXGIOutput> out; ComPtr<IDXGIOutput6> out6; DXGI_OUTPUT_DESC1 od{};
-        if (FAILED(chain->GetContainingOutput(out.GetAddressOf())) || FAILED(out.As(&out6)) || FAILED(out6->GetDesc1(&od))) { displayHdr = false; return; }
+        // Composition chains have no associated HWND output. Use the
+        // original game's chain solely for monitor information in that route.
+        if (FAILED((composition?game:static_cast<IDXGISwapChain*>(chain.Get()))->GetContainingOutput(out.GetAddressOf())) || FAILED(out.As(&out6)) || FAILED(out6->GetDesc1(&od))) { displayHdr = false; return; }
         displayHdr = od.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
         maxLum = od.MaxLuminance;
         sdrWhite = windowsSdrWhite(od.DeviceName);
@@ -340,8 +397,14 @@ struct Dx12Presenter::Impl {
     HRESULT show(IDXGISwapChain* game, UINT sync, const DisplayOptions& o, const HdrSources* s) noexcept {
         LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
         DXGI_SWAP_CHAIN_DESC gd{};
-        if (FAILED(game->GetDesc(&gd)) || gd.OutputWindow != window) return S_FALSE;
-        checkDisplay();
+        if (FAILED(game->GetDesc(&gd)) || gd.OutputWindow != window) {detachComposition();return S_FALSE;}
+        if(composition){
+            BOOL full=FALSE;
+            if(FAILED(game->GetFullscreenState(&full,nullptr))||full||!compositionGrid(gd.BufferDesc.Width,gd.BufferDesc.Height)){
+                detachComposition();return S_FALSE;
+            }
+        }
+        checkDisplay(game);
         const bool hdr = o.hdr && (displayHdr || o.assumeHdrDisplay);
         const DXGI_FORMAT want = hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : chainFormatFor(gd.BufferDesc.Format);
         if (gd.BufferDesc.Width != w || gd.BufferDesc.Height != h || want != format) {
@@ -379,18 +442,23 @@ struct Dx12Presenter::Impl {
         const HRESULT hr = chain->Present(sync, sync == 0 && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
         queue->Signal(d12Done.d12.Get(), n);
         pic.usedBy = n;
+        if(composition){
+            if(hr!=S_OK){detachComposition();return S_FALSE;}
+            if(!attachComposition()){fail("composition_attach",compositionHr);return S_FALSE;}
+        }
         ++st.frames;
         LARGE_INTEGER t1; QueryPerformanceCounter(&t1);
         if (qpf.QuadPart) { copyAcc += double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(qpf.QuadPart); ++copyN; }
-        st.width = w; st.height = h; st.format = int(format); st.tearing = tearing; st.displayHdr = displayHdr;
+        st.width = w; st.height = h; st.format = int(format); st.tearing = tearing; st.displayHdr = displayHdr;st.composition=composition;
         st.paperNits = paper; st.peakNits = peak; st.maxLuminance = maxLum;
         return hr;
     }
 };
 
 Dx12Presenter::~Dx12Presenter() {
-    if (impl_) { if (impl_->state == Impl::State::running) impl_->idle(); if (impl_->event) CloseHandle(impl_->event); delete impl_; }
+    if (impl_) { impl_->detachComposition();if (impl_->state == Impl::State::running) impl_->idle(); if (impl_->event) CloseHandle(impl_->event); delete impl_; }
 }
+void Dx12Presenter::suspend() noexcept {if(impl_)impl_->detachComposition();}
 bool Dx12Presenter::running() const noexcept { return impl_ && impl_->state == Impl::State::running; }
 const char* Dx12Presenter::reason() const noexcept { return impl_ ? impl_->why : ""; }
 HRESULT Dx12Presenter::failureResult() const noexcept { return impl_ ? impl_->failureHr : S_OK; }
@@ -412,6 +480,7 @@ HRESULT Dx12Presenter::present(IDXGISwapChain* game, ID3D11Device* device, ID3D1
     ComPtr<ID3D11Device> owner; context->GetDevice(owner.GetAddressOf());
     if (owner.Get() != device) return S_FALSE;
     const HRESULT hr = m.show(game, sync, options, sources);
+    if(hr==S_FALSE)m.detachComposition();
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) m.why = "device_removed";
     return hr;
 }

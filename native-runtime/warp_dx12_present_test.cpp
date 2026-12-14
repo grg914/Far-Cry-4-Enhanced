@@ -12,6 +12,8 @@ using Microsoft::WRL::ComPtr;
 namespace {
 int curveChecks() {
     using namespace fc4native;
+    if(!dx12CompositionFallback(E_ACCESSDENIED,false)||dx12CompositionFallback(E_ACCESSDENIED,true)||
+       dx12CompositionFallback(E_INVALIDARG,false)||dx12CompositionFallback(S_OK,false))return 39;
     // Test exact producer stamp before any optional WARP interop skip.
     HdrSourceStamp stamp;int a{},b{};
     if(stamp.matches(&a,0)||stamp.finish(&a,0,true))return 29;
@@ -78,7 +80,7 @@ int run(ID3D11Device* d, ID3D11DeviceContext* c, HWND window) {
         const char* why = presenter.reason();
         std::printf("warp_dx12_present_test skipped: %s\n", why);
         // Only reasons a WARP machine can give; a refused game chain would be a bug.
-        static const char* const allowed[]{"no_d3d11_4", "no_factory5", "no_d3d12", "queue", "shared_fence", "shared_texture", "swap_chain", "buffers"};
+        static const char* const allowed[]{"no_d3d11_4", "no_factory5", "no_d3d12", "queue", "shared_fence", "shared_texture", "swap_chain", "composition_chain", "buffers"};
         for (const char* r : allowed) if (!std::strcmp(why, r)) return 0;
         return 5;
     }

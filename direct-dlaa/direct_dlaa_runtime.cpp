@@ -4703,7 +4703,8 @@ void hdrAfterCompose() noexcept {
 // Our Direct3D 12 chain instead of the game's Present. false: present the game's chain.
 bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c, UINT sync, UINT flags, HRESULT& hr,
                  bool sourceFrameValid=false,std::uint64_t sourceFrame=0) noexcept {
-    if (!gDx12.load(std::memory_order_relaxed) || (flags & DXGI_PRESENT_TEST) || !chain || !d || !c) return false;
+    if (!gDx12.load(std::memory_order_relaxed)) {if(gPresenter)gPresenter->suspend();return false;}
+    if ((flags & DXGI_PRESENT_TEST) || !chain || !d || !c) return false;
     if (!gPresenter) gPresenter = new (std::nothrow) fc4native::Dx12Presenter();
     if (!gPresenter) return false;
     fc4native::DisplayOptions o{}; o.hdr = gHdrOn.load(std::memory_order_relaxed); o.paperNits = gHdrPaper.load(std::memory_order_relaxed);
@@ -4740,16 +4741,16 @@ bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c,
     if (FAILED(r) && gDx12Fails < 4) { ++gDx12Fails; std::snprintf(line, sizeof(line), "dx12_present_failed hr=0x%08lx\r\n", (unsigned long)r); logRaw(line); }
     if (gDx12Presents++ % 1200 == 0) {
         const auto st = gPresenter->stats();
-        std::snprintf(line, sizeof(line), "dx12 frames=%llu size=%ux%u format=%d tearing=%d display_hdr=%d hdr=%d paper=%.0f peak=%.0f max_lum=%.0f hdr_frames=%llu expanded=%llu sources=%d present_ms=%.2f lite=%d\r\n",
+        std::snprintf(line, sizeof(line), "dx12 frames=%llu size=%ux%u format=%d tearing=%d display_hdr=%d hdr=%d paper=%.0f peak=%.0f max_lum=%.0f hdr_frames=%llu expanded=%llu sources=%d present_ms=%.2f lite=%d composition=%d\r\n",
             st.frames, st.width, st.height, st.format, st.tearing ? 1 : 0, st.displayHdr ? 1 : 0, o.hdr ? 1 : 0, double(st.paperNits), double(st.peakNits),
-            double(st.maxLuminance), st.hdrFrames, st.expandedFrames, have ? 1 : 0, st.copyMs, gLite.load() ? 1 : 0);
+            double(st.maxLuminance), st.hdrFrames, st.expandedFrames, have ? 1 : 0, st.copyMs, gLite.load() ? 1 : 0,st.composition?1:0);
         logRaw(line);
     }
     hr = r;
     return true;
 }
 bool litePresentOurs(IDXGISwapChain* chain, UINT sync, UINT flags, HRESULT& hr) noexcept {
-    if (!gDx12.load(std::memory_order_relaxed)) return false;
+    if (!gDx12.load(std::memory_order_relaxed)) {if(gPresenter)gPresenter->suspend();return false;}
     ComPtr<ID3D11Device> d;
     if (!gLiteDevice || FAILED(chain->GetDevice(IID_PPV_ARGS(d.GetAddressOf()))) || d.Get() != gLiteDevice.Get()) return false;
     ComPtr<ID3D11DeviceContext> c; d->GetImmediateContext(c.GetAddressOf());
