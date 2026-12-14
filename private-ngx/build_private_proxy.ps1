@@ -141,8 +141,11 @@ if ($DirectDlaa) {
         "-DFC4_NGX_SDK_ROOT=$NgxSdkRoot","-DMINHOOK_SOURCE_DIR=$MinHookRoot",
         "-DSTREAMLINE_INCLUDE_DIR=$(Join-Path $StreamlineRoot 'include')")
     # Builds the proxy, then runs the portable and WARP regressions; a failure stops here.
-    $directTarget = if ($HybridExperiment) { 'FC4HybridProxyChecks' } else { 'FC4DirectDlaaChecks' }
-    Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target',$directTarget,'--parallel','4')
+    if ($HybridExperiment) {
+        Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4HybridProxyChecks','--parallel','4')
+    } else {
+        Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4DirectDlaaChecks','--parallel','4')
+    }
     if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }
     $direct = Get-Item -LiteralPath (Join-Path $build 'direct-proxy\Release\d3d11.dll')
     if ($direct.PSIsContainer -or ($direct.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $direct.Length -le 0) { throw 'Invalid output: d3d11.dll' }

@@ -10,6 +10,8 @@
 #include <array>
 #include <cmath>
 #include <new>
+#include <cstdint>
+#include <cstring>
 namespace fc4direct {
 class HybridTransport final {
     using T11=ID3D11Texture2D;
@@ -83,6 +85,7 @@ public:
         constexpr DXGI_FORMAT formats[]{DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT};
         for(unsigned i=0;i<4;++i)
             if(FAILED(hr=share(d5.Get(),replacement[i],formats[i],i==3?ow:w,i==3?oh:h,i==3)))return fail(hr);
+        auditReadback_.Reset();auditCpu_.Reset();auditGpu_.Reset();
         surfaces_.swap(replacement);
         w_=w;h_=h;ow_=ow;oh_=oh;return S_OK;
     }
@@ -107,55 +110,124 @@ public:
         if(!bounded(controlFence_.Get(),target)||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
         controlTick_=target;inFlight_=false;return S_OK;
     }
-    HRESULT run(ID3D11DeviceContext* context,const BackendInputs& in,Recorder record,void* owner) noexcept {
-        if(!opened_||terminal_||inFlight_||GetCurrentThreadId()!=thread_||!record||
-           !fc4nr::sameObject(context,context_.Get())||!admit(in))return E_INVALIDARG;
-        if(serial_>=(UINT64_MAX-2)/2)return fail(E_FAIL);
-        if(FAILED(device11_->GetDeviceRemovedReason())||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
-        if(from11_.eleven->GetCompletedValue()!=2*serial_||from12_.twelve->GetCompletedValue()!=serial_)return fail(E_FAIL);
-        HRESULT hr=allocator_->Reset();if(FAILED(hr))return fail(hr);
-        hr=list_->Reset(allocator_.Get(),nullptr);if(FAILED(hr))return fail(hr);
-        for(unsigned i=0;i<4;++i)barrier(surfaces_[i].twelve.Get(),D3D12_RESOURCE_STATE_COMMON,
-            i==3?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        const Resources resources{surfaces_[0].twelve.Get(),surfaces_[1].twelve.Get(),surfaces_[2].twelve.Get(),surfaces_[3].twelve.Get()};
-        hr=record(owner,list_.Get(),resources);
-        if(hr!=S_OK){list_->Close();return fail(FAILED(hr)?hr:E_FAIL);}
-        for(unsigned i=0;i<4;++i)barrier(surfaces_[i].twelve.Get(),
-            i==3?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);
-        hr=list_->Close();if(FAILED(hr))return fail(hr);
-        // All validation and recording before touching the live context.
+    // With a second recorder, retire the first dispatch before recording
+    // the second. Both submissions return shared textures to COMMON.
+    // Audit is qualification-only CPU inspection, never the image transport.
+    HRESULT run(ID3D11DeviceContext* context,const BackendInputs& in,Recorder record,void* owner,
+                Recorder second=nullptr,bool audit=false) noexcept {
+        if(!record||!retired()||!fc4nr::sameObject(context,context_.Get())||!admit(in))return E_INVALIDARG;
+        if(serial_>=(UINT64_MAX-2)/2||controlTick_>=UINT64_MAX-1)return fail(E_FAIL);
+        if(audit&&!prepareAudit())return fail(E_FAIL);
+        HRESULT hr=recordPass(record,owner,audit&&!second);
+        if(FAILED(hr))return fail(hr);
         T11* textures[]{in.color,in.depth,in.motion,in.output};
         for(unsigned i=0;i<4;++i)held_[i]=textures[i];
         inFlight_=true;
         for(unsigned i=0;i<3;++i)context_->CopyResource(surfaces_[i].eleven.Get(),textures[i]);
-        const UINT64 input=2*serial_+1,result=serial_+1,retired=input+1;
+        const UINT64 input=2*serial_+1,result=serial_+1,retiredValue=input+1;
         if(FAILED(hr=context4_->Signal(from11_.eleven.Get(),input)))return fail(hr);
         context_->Flush();
         if(FAILED(device11_->GetDeviceRemovedReason()))return fail(E_FAIL);
-        // Wait for input on CPU with a bound BEFORE putting a cross-API wait
-        // on a queue. An unresolved fence must not strand the game's queue.
         if(!bounded(from11_.eleven.Get(),input))return fail(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
         if(FAILED(hr=queue_->Wait(from11_.twelve.Get(),input)))return fail(hr);
         ID3D12CommandList* lists[]{list_.Get()};queue_->ExecuteCommandLists(1,lists);
+        if(second) {
+            const UINT64 middle=controlTick_+1;
+            if(FAILED(hr=queue_->Signal(controlFence_.Get(),middle)))return fail(hr);
+            if(!bounded(controlFence_.Get(),middle)||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
+            controlTick_=middle;
+            // No output copied to D3D11 if the second recorder refuses.
+            // The entire frame remains quarantined on any uncertainty.
+            hr=recordPass(second,owner,audit);
+            if(FAILED(hr))return fail(hr);
+            queue_->ExecuteCommandLists(1,lists);
+        }
         if(FAILED(hr=queue_->Signal(from12_.twelve.Get(),result)))return fail(hr);
         if(!bounded(from12_.twelve.Get(),result)||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
-        // Output is still private to the existing backend. No game target
-        // write or CS/OM binding change. Caller publishes only on S_OK.
+        if(audit&&!verifyAudit())return fail(E_FAIL);
         if(FAILED(hr=context4_->Wait(from12_.eleven.Get(),result)))return fail(hr);
         context_->CopyResource(in.output,surfaces_[3].eleven.Get());
-        if(FAILED(hr=context4_->Signal(from11_.eleven.Get(),retired)))return fail(hr);
+        if(FAILED(hr=context4_->Signal(from11_.eleven.Get(),retiredValue)))return fail(hr);
         context_->Flush();
-        if(!bounded(from11_.eleven.Get(),retired)||FAILED(device11_->GetDeviceRemovedReason()))return fail(E_FAIL);
+        if(!bounded(from11_.eleven.Get(),retiredValue)||FAILED(device11_->GetDeviceRemovedReason()))return fail(E_FAIL);
         ++serial_;inFlight_=false;
         for(auto& p:held_)p.Reset();
         return S_OK;
     }
+    UINT64 auditedPixels() const noexcept {return auditedPixels_;}
+
 private:
     HybridTransport()=default;
     ~HybridTransport(){if(event_)CloseHandle(event_);}
     HybridTransport(const HybridTransport&)=delete;
     HybridTransport& operator=(const HybridTransport&)=delete;
     HRESULT fail(HRESULT hr) noexcept {terminal_=true;return hr;}
+    HRESULT recordPass(Recorder record,void* owner,bool audit) noexcept {
+        HRESULT hr=allocator_->Reset();if(FAILED(hr))return hr;
+        hr=list_->Reset(allocator_.Get(),nullptr);if(FAILED(hr))return hr;
+        for(unsigned i=0;i<4;++i)barrier(surfaces_[i].twelve.Get(),D3D12_RESOURCE_STATE_COMMON,
+            i==3?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        const Resources resources{surfaces_[0].twelve.Get(),surfaces_[1].twelve.Get(),surfaces_[2].twelve.Get(),surfaces_[3].twelve.Get()};
+        if(audit) {
+            ID3D12DescriptorHeap* heaps[]{auditGpu_.Get()};list_->SetDescriptorHeaps(1,heaps);
+            const float poison[]{-65504.f,-65504.f,-65504.f,-65504.f};
+            list_->ClearUnorderedAccessViewFloat(auditGpu_->GetGPUDescriptorHandleForHeapStart(),
+                auditCpu_->GetCPUDescriptorHandleForHeapStart(),resources.output,poison,0,nullptr);
+            D3D12_RESOURCE_BARRIER u{};u.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;u.UAV.pResource=resources.output;list_->ResourceBarrier(1,&u);
+        }
+        hr=record(owner,list_.Get(),resources);
+        if(hr!=S_OK){list_->Close();return FAILED(hr)?hr:E_FAIL;}
+        if(audit) {
+            barrier(resources.output,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
+            D3D12_TEXTURE_COPY_LOCATION src{},dst{};
+            src.pResource=resources.output;src.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            dst.pResource=auditReadback_.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;dst.PlacedFootprint=auditLayout_;
+            list_->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+            barrier(resources.output,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        }
+        for(unsigned i=0;i<4;++i)barrier(surfaces_[i].twelve.Get(),
+            i==3?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);
+        return list_->Close();
+    }
+    bool prepareAudit() noexcept {
+        auditedPixels_=0;
+        if(auditReadback_)return auditCpu_&&auditGpu_;
+        auto* out=surfaces_[3].twelve.Get();
+        const auto d=out->GetDesc();
+        UINT rows=0;UINT64 rowBytes=0,total=0;
+        device12_->GetCopyableFootprints(&d,0,1,0,&auditLayout_,&rows,&rowBytes,&total);
+        if(rows!=oh_||rowBytes!=UINT64(ow_)*8||!total||total>SIZE_MAX)return false;
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_READBACK;heap.CreationNodeMask=heap.VisibleNodeMask=1;
+        D3D12_RESOURCE_DESC b{};b.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;b.Width=total;b.Height=1;
+        b.DepthOrArraySize=1;b.MipLevels=1;b.SampleDesc.Count=1;b.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if(FAILED(device12_->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&b,D3D12_RESOURCE_STATE_COPY_DEST,
+            nullptr,IID_PPV_ARGS(auditReadback_.GetAddressOf()))))return false;
+        D3D12_DESCRIPTOR_HEAP_DESC hd{};hd.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;hd.NumDescriptors=1;hd.NodeMask=1;
+        if(FAILED(device12_->CreateDescriptorHeap(&hd,IID_PPV_ARGS(auditCpu_.GetAddressOf()))))return false;
+        hd.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        if(FAILED(device12_->CreateDescriptorHeap(&hd,IID_PPV_ARGS(auditGpu_.GetAddressOf()))))return false;
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uv{};uv.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;uv.ViewDimension=D3D12_UAV_DIMENSION_TEXTURE2D;
+        device12_->CreateUnorderedAccessView(out,nullptr,&uv,auditCpu_->GetCPUDescriptorHandleForHeapStart());
+        device12_->CopyDescriptorsSimple(1,auditGpu_->GetCPUDescriptorHandleForHeapStart(),auditCpu_->GetCPUDescriptorHandleForHeapStart(),hd.Type);
+        auditBytes_=static_cast<SIZE_T>(total);return true;
+    }
+    bool verifyAudit() noexcept {
+        void* data=nullptr;D3D12_RANGE read{0,auditBytes_};
+        if(FAILED(auditReadback_->Map(0,&read,&data))||!data)return false;
+        UINT64 bad=0;
+        for(UINT y=0;y<oh_;++y) {
+            const auto* row=static_cast<const unsigned char*>(data)+auditLayout_.Offset+size_t(y)*auditLayout_.Footprint.RowPitch;
+            for(UINT x=0;x<ow_;++x){
+                std::uint16_t v[4]{};std::memcpy(v,row+size_t(x)*8,8);
+                // RGB coverage and finite values only: alpha is not an NR contract.
+                if((v[0]==0xfbff&&v[1]==0xfbff&&v[2]==0xfbff)||
+                   (v[0]&0x7c00)==0x7c00||(v[1]&0x7c00)==0x7c00||(v[2]&0x7c00)==0x7c00)++bad;
+            }
+        }
+        D3D12_RANGE none{0,0};auditReadback_->Unmap(0,&none);
+        if(bad)return false;
+        auditedPixels_=UINT64(ow_)*oh_;return true;
+    }
     bool admit(const BackendInputs& in) const noexcept {
         if(!in.physicalDesc||in.width!=w_||in.height!=h_||!std::isfinite(in.jitterX)||!std::isfinite(in.jitterY)||
            !std::isfinite(in.mvScaleX)||!std::isfinite(in.mvScaleY)||in.mvScaleX<=0||in.mvScaleY<=0||
@@ -218,6 +290,8 @@ private:
     Ptr<ID3D12GraphicsCommandList> list_;
     std::array<Shared,4> surfaces_{};std::array<Ptr<T11>,4> held_{};
     Fence from11_,from12_;Ptr<ID3D12Fence> controlFence_;UINT64 controlTick_{};HANDLE event_{};
+    Ptr<R12> auditReadback_;Ptr<ID3D12DescriptorHeap> auditCpu_,auditGpu_;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT auditLayout_{};SIZE_T auditBytes_{};UINT64 auditedPixels_{};
     UINT w_{},h_{},ow_{},oh_{};DWORD thread_{};UINT64 serial_{};
     bool opened_{},terminal_{},inFlight_{};
 };

@@ -23,6 +23,7 @@ HRESULT copy(void*,ID3D12GraphicsCommandList* l,const HybridTransport::Resources
     return S_OK;
 }
 HRESULT refused(void*,ID3D12GraphicsCommandList*,const HybridTransport::Resources&) noexcept{return E_FAIL;}
+HRESULT noWrite(void*,ID3D12GraphicsCommandList*,const HybridTransport::Resources&) noexcept{return S_OK;}
 HRESULT setup(void* owner,ID3D12GraphicsCommandList*,const HybridTransport::Resources& r) noexcept {
     if(!owner||!r.color||!r.depth||!r.motion||!r.output)return E_FAIL;
     ++*static_cast<unsigned*>(owner);return S_OK;
@@ -55,7 +56,7 @@ int main() {
         c->UpdateSubresource(in.color,0,nullptr,pixels.data(),64*8,0);
         c->UpdateSubresource(in.depth,0,nullptr,guide.data(),64*4,0);
         c->UpdateSubresource(in.motion,0,nullptr,guide.data(),64*4,0);
-        if(FAILED(p->run(c.Get(),in,copy,nullptr)))return 1;
+        if(FAILED(p->run(c.Get(),in,noWrite,nullptr,copy,true))||p->auditedPixels()!=64*64)return 1;
         c->CopyResource(stage.Get(),in.output);
         D3D11_MAPPED_SUBRESOURCE m{};if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return 1;
         bool same=true;
@@ -69,7 +70,8 @@ int main() {
     if(p->run(c.Get(),in,copy,nullptr)!=E_INVALIDARG||p->terminal())return 1;
     if(FAILED(p->resize(c.Get(),64,64,64,64))||p->device12()!=originalDevice||!p->retired())return 1;
     if(FAILED(p->setup(setup,&creates))||creates!=4||FAILED(p->run(c.Get(),in,copy,nullptr)))return 1;
-    if(SUCCEEDED(p->run(c.Get(),in,refused,nullptr))||!p->terminal()||
+    // A claimed successful second stage that leaves poison must never publish.
+    if(SUCCEEDED(p->run(c.Get(),in,noWrite,nullptr,noWrite,true))||p->auditedPixels()!=0||!p->terminal()||
        SUCCEEDED(p->resize(c.Get(),65,67,65,67))||SUCCEEDED(p->run(c.Get(),in,copy,nullptr)))return 1;
     std::puts("Hybrid BackendInputs: three pixel-exact roundtrips, resize/recreate, admission and terminal refusal passed; no NGX.");
     return 0;

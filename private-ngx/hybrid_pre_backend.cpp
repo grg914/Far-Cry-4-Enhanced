@@ -250,9 +250,11 @@ public:
             if(!modules(true))return stop(E_FAIL);
             // Input metadata has a synchronous lifetime through run().
             current_=&in;
-            const auto hr=transport_->run(c,in,&recordFrame,this);
+            const bool audit=first_||in.reset;
+            const auto hr=transport_->run(c,in,&recordFirst,this,&recordSecond,audit);
             current_=nullptr;
             if(FAILED(hr)||!modules(true))return stop(FAILED(hr)?hr:E_FAIL);
+            if(audit) {char line[128]{};std::snprintf(line,sizeof(line),"hybrid_output_rgb_audit pixels=%llu invalid_or_poison=0\r\n",static_cast<unsigned long long>(transport_->auditedPixels()));note(line);}
             if(first_)note(post_?"hybrid_backend_first_evaluation_retired post\r\n":"hybrid_backend_first_evaluation_retired pre\r\n");
             first_=false;return S_OK;
         }catch(...){current_=nullptr;return stop(E_FAIL);}
@@ -432,22 +434,26 @@ private:
         probeRegions(p,nw,nh);
         return ok(NVSDK_NGX_D3D12_EvaluateFeature(list,nr_,p,nullptr))&&modules(true);
     }
-    static HRESULT recordFrame(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
+    static HRESULT recordFirst(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
         auto& b=*static_cast<HybridPreBackend*>(self);
         try {
             if(!b.current_||!b.nr_||!b.sr_||!b.modules(true))return E_FAIL;
-            const auto& in=*b.current_;
-            auto* mid=b.intermediate_.Get();
+            const auto& in=*b.current_;auto* mid=b.intermediate_.Get();
             transition(list,mid,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            if(b.post_) {
-                if(!b.postGuides_.record(list,b.postDepth_.Get(),b.motion_.Get(),b.ow_,b.oh_)||
-                   !b.recordSR(list,r,r.color,mid,in))return E_FAIL;
-                transition(list,mid,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-                return b.recordNR(list,mid,b.postDepth_.Get(),r.output,in)?S_OK:E_FAIL;
-            }
-            if(!b.expansion_.record(list,b.motion_.Get(),b.w_,b.h_)||
-               !b.recordNR(list,r.color,r.depth,mid,in))return E_FAIL;
+            const bool good=b.post_?b.recordSR(list,r,r.color,mid,in):
+                b.expansion_.record(list,b.motion_.Get(),b.w_,b.h_)&&b.recordNR(list,r.color,r.depth,mid,in);
+            if(!good)return E_FAIL;
             transition(list,mid,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            return S_OK;
+        }catch(...){return E_FAIL;}
+    }
+    static HRESULT recordSecond(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
+        auto& b=*static_cast<HybridPreBackend*>(self);
+        try {
+            if(!b.current_||!b.nr_||!b.sr_||!b.modules(true))return E_FAIL;
+            const auto& in=*b.current_;auto* mid=b.intermediate_.Get();
+            if(b.post_)return b.postGuides_.record(list,b.postDepth_.Get(),b.motion_.Get(),b.ow_,b.oh_)&&
+                b.recordNR(list,mid,b.postDepth_.Get(),r.output,in)?S_OK:E_FAIL;
             return b.recordSR(list,r,mid,r.output,in)?S_OK:E_FAIL;
         }catch(...){return E_FAIL;}
     }
@@ -460,7 +466,7 @@ private:
     char preset_{};bool ldr_{},post_{},attempted_{},session_{},ready_{},broken_{},first_{true};
 };
 }
-// Not used by the active proxy or menu. Ownership is process lifetime,
+// Only the explicit experimental proxy selects these. Ownership is process lifetime,
 // same convention as createBackend in the established direct route.
 Backend* createHybridPreBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr);}
 Backend* createHybridPostBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr,true);}
