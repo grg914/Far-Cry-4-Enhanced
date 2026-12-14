@@ -163,7 +163,10 @@ int main(){
         case 5:c->CSSetConstantBuffers(6,1,&cb);break;
         case 6:c->PSSetConstantBuffers(7,1,&cb);break;
         }
-        if(cap.noteBoundConsumer(c.Get(),mode==5)!=(mode!=6))return 40;
+        LatewarpCameraCapture::ConsumerRefusal refusal{};
+        constexpr unsigned slots[]{3,7,13,4,1,6};
+        if(cap.noteBoundConsumer(c.Get(),mode==5,&refusal)!=(mode!=6))return 40;
+        if(mode!=6&&(refusal.frame!=f||refusal.stage!=mode+1||refusal.slot!=slots[mode]||refusal.writer.lateEvents!=1))return 53;
         c->ClearState();
         if(mode!=6){
             if(cap.currentCpuResult(c.Get(),f,true)!=WarpCameraResult::none||cap.seal(c.Get(),f,true))return 41;
@@ -212,5 +215,17 @@ int main(){
     if(!cap.begin(c.Get(),buffer.Get(),30,64,36,nullptr,2)||
        cap.begin(c.Get(),other.Get(),30,64,36,nullptr,1)||cap.sealDiagnostic(c.Get(),30,false))return 51;
     if(cap.begin(c.Get(),buffer.Get(),31,64,36,nullptr,4))return 52;
+    // Stack helper only accepts a chain anchored at the actual hook caller.
+    void* stack[]{reinterpret_cast<void*>(&testRenderSite),reinterpret_cast<void*>(&testLateSite)};
+    const auto good=warpWriterChainFromStack(stack[0],stack,2);
+    const auto tail=warpWriterChainFromStack(stack[1],stack,2);
+    if(!good.anchored||good.count!=2||!tail.anchored||tail.count!=1||
+       good.frames[1].rva!=tail.frames[0].rva||warpWriterChainFromStack(nullptr,stack,2).anchored||
+       warpWriterChainFromStack(stack[0],stack+1,1).anchored||warpWriterChainFromStack(stack[0],stack,25).anchored)return 54;
+    // A valid discard without CPU shadow still retains the render writer,
+    // but must never claim a CPU/GPU pair.
+    if(!preShadow(32,false)||!cap.begin(c.Get(),dyn.Get(),32,64,36)||!shadowUpload(b)||
+       !cap.seal(c.Get(),32,true)||poll(obs,discards)!=WarpCameraResult::viewChanged||
+       producer.cpuPair||!producer.renderMap.rva||!producer.renderUnmap.rva)return 55;
     std::puts("Latewarp camera: pre-draw upload, current pair, GPU comparison and unclassified consumer refusal passed.");return 0;
 }

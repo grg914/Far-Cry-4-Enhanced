@@ -1627,13 +1627,41 @@ ID3D11ShaderResourceView* twinSrvForCompute(ID3D11DeviceContext* c, ID3D11Shader
 // twins, refreshed for this dispatch, so its pixel coordinates and size
 // constants (all full size) match what it reads.
 bool bisectSkip(const void* shader, bool compute) noexcept;
-void observeWarpConsumer(ID3D11DeviceContext* c,bool compute) noexcept {
+void logWarpWriterChain(std::uint64_t frame,const char* phase,const WarpWriterChain& chain) noexcept {
+    char line[240];std::snprintf(line,sizeof(line),"latewarp_camera_stack frame=%llu phase=%s anchored=%d frames=%u candidate_only\r\n",
+        static_cast<unsigned long long>(frame),phase,chain.anchored?1:0,chain.count);logRaw(line);
+    for(unsigned i=0;i<chain.count;++i){
+        const auto& s=chain.frames[i];
+        std::snprintf(line,sizeof(line),"latewarp_camera_stack_site frame=%llu phase=%s index=%u module=%s return_rva=%u begin_rva=%u end_rva=%u candidate_only\r\n",
+            static_cast<unsigned long long>(frame),phase,i,s.module,s.rva,s.beginRva,s.endRva);logRaw(line);
+    }
+}
+void observeWarpConsumer(ID3D11DeviceContext* c,bool compute,const void* caller) noexcept {
     if(!gCfg.latewarpCapture||!onRender(c))return;
-    if(gR->warpCamera.noteBoundConsumer(c,compute)&&gR->warpConsumerRefusalLogs++<8)
-        logRaw("latewarp_camera_consumer_refused possible_nonlate_constant_buffer_use\r\n");
+    LatewarpCameraCapture::ConsumerRefusal refusal{};
+    if(gR->warpCamera.noteBoundConsumer(c,compute,&refusal)&&gR->warpConsumerRefusalLogs<8){
+        ++gR->warpConsumerRefusalLogs;
+        const auto site=fc4native::startupCaller(caller);
+        char line[320];std::snprintf(line,sizeof(line),
+            "latewarp_camera_consumer_refused frame=%llu stage=%u slot=%u draw_ordinal=%u module=%s return_rva=%u begin_rva=%u end_rva=%u possible_nonlate_constant_buffer_use\r\n",
+            static_cast<unsigned long long>(refusal.frame),refusal.stage,refusal.slot,unsigned(gR->frameDraws),
+            site.module,site.rva,site.beginRva,site.endRva);logRaw(line);
+        logWarpWriterChain(refusal.frame,"refused_render",refusal.writer.renderChain);
+        logWarpWriterChain(refusal.frame,"refused_late",refusal.writer.lateChain);
+        if(!compute){
+            ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+            unsigned char digest[32]{};UINT size=sizeof(digest);
+            if(ps&&SUCCEEDED(ps->GetPrivateData(kWarpTailShaderTag,&size,digest))&&size==sizeof(digest)){
+                char sha[65]{};constexpr char hex[]="0123456789abcdef";
+                for(unsigned i=0;i<32;++i){sha[2*i]=hex[digest[i]>>4];sha[2*i+1]=hex[digest[i]&15];}
+                std::snprintf(line,sizeof(line),"latewarp_camera_refused_pixel_shader frame=%llu sha256=%s candidate_only\r\n",
+                    static_cast<unsigned long long>(refusal.frame),sha);logRaw(line);
+            }
+        }
+    }
 }
 void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z) {
-    if(x&&y&&z){warpTailOpaque(c);observeWarpConsumer(c,true);}
+    if(x&&y&&z){warpTailOpaque(c);observeWarpConsumer(c,true,FC4_CALLER());}
     if (!(gCfg.quality && onRender(c))) { oDispatch(c, x, y, z); return; }
     CpuHook cpu(cpuDispatch);
     if (gDiagKeys && !gR->fullPhase && gR->sceneStarted) {
@@ -2685,9 +2713,10 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
             site("draw",producer.draw);site("render_update",producer.renderUpdate);site("render_map",producer.renderMap);
             site("render_unmap",producer.renderUnmap);site("late_update",producer.lateUpdate);
             site("late_map",producer.lateMap);site("late_unmap",producer.lateUnmap);
-            char row[384];std::snprintf(row,sizeof(row),"latewarp_camera_producer_summary frame=%llu late_events=%u unknown_sites=%u budget_exceeded=%u cpu_pair=%d cpu_result=%d cpu_matches_gpu=%d consumer_roles=%u last_consumer_role=%u no_input_or_abi_proof\r\n",
+            logWarpWriterChain(witnessFrame,"render",producer.renderChain);logWarpWriterChain(witnessFrame,"late",producer.lateChain);
+            char row[384];std::snprintf(row,sizeof(row),"latewarp_camera_producer_summary frame=%llu late_events=%u unknown_sites=%u budget_exceeded=%u cpu_pair=%d cpu_result=%d cpu_matches_gpu=%d consumer_roles=%u last_consumer_role=%u stack_budget_exceeded=%u no_input_or_abi_proof\r\n",
                 static_cast<unsigned long long>(witnessFrame),producer.lateEvents,producer.unknownSites,producer.budgetExceeded,
-                producer.cpuPair?1:0,int(producer.cpuResult),producer.cpuMatchesGpu?1:0,producer.consumerRoles,producer.lastConsumerRole);logRaw(row);
+                producer.cpuPair?1:0,int(producer.cpuResult),producer.cpuMatchesGpu?1:0,producer.consumerRoles,producer.lastConsumerRole,producer.stackBudgetExceeded);logRaw(row);
         }
     }
     ComPtr<ID3D11Texture2D> back;
@@ -4196,7 +4225,7 @@ void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     probeBeforeDraw();
     captureDraw("draw", a, 1, b);
     bool issued=false;
-    if (!diagSkip()) { if(a){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false);observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDraw(c, a, b); }else gR->warpComposePending=false;
+    if (!diagSkip()) { if(a){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false,FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDraw(c, a, b); }else gR->warpComposePending=false;
     afterDraw(issued);
 }
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
@@ -4209,7 +4238,7 @@ void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT
     probeBeforeDraw();
     captureDraw("indexed", a, 1, b);
     bool issued=false;
-    if (!diagSkip()) { if(a){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false);observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexed(c, a, b, v); }else gR->warpComposePending=false;
+    if (!diagSkip()) { if(a){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false,FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexed(c, a, b, v); }else gR->warpComposePending=false;
     afterDraw(issued);
 }
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
@@ -4222,7 +4251,7 @@ void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, U
     probeBeforeDraw();
     captureDraw("instanced", a, b, d);
     bool issued=false;
-    if (!diagSkip()) { if(a&&b){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false);observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawInstanced(c, a, b, d, e); }else gR->warpComposePending=false;
+    if (!diagSkip()) { if(a&&b){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false,FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawInstanced(c, a, b, d, e); }else gR->warpComposePending=false;
     afterDraw(issued);
 }
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
@@ -4235,7 +4264,7 @@ void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UI
     probeBeforeDraw();
     captureDraw("indexed_instanced", a, b, d);
     bool issued=false;
-    if (!diagSkip()) { if(a&&b){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false);observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexedInstanced(c, a, b, d, v, e); }else gR->warpComposePending=false;
+    if (!diagSkip()) { if(a&&b){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false,FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexedInstanced(c, a, b, d, v, e); }else gR->warpComposePending=false;
     afterDraw(issued);
 }
 

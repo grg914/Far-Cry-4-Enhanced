@@ -9,6 +9,33 @@
 namespace fc4direct {
 // A bounded, asynchronous diagnostic witness. It never maps game buffers,
 // waits for the GPU, predicts a camera, or supplies matrices to NGX.
+// A short, anchored call chain, not a callable native ABI. Only emit
+// executable return-PC metadata from the game's EXE/FC64 module. The
+// immediate hook caller MUST occur in the captured stack; otherwise do
+// not attribute unrelated frames to this upload.
+struct WarpWriterChain {
+    std::array<fc4native::StartupCaller,4> frames{};
+    unsigned count{};
+    bool anchored{};
+};
+inline WarpWriterChain warpWriterChainFromStack(const void* caller,void* const* stack,unsigned count) noexcept {
+    WarpWriterChain result{};
+    if(!caller||!stack||!count||count>24)return result;
+    unsigned first=0;while(first<count&&stack[first]!=caller)++first;
+    if(first==count)return result;
+    result.anchored=true;
+    for(unsigned i=first;i<count&&result.count<result.frames.size();++i){
+        auto site=fc4native::startupCaller(stack[i]);
+        if(site.rva)result.frames[result.count++]=site;
+    }
+    return result;
+}
+inline WarpWriterChain captureWarpWriterChain(const void* caller) noexcept {
+    if(!caller)return {};
+    void* stack[24]{};
+    const auto count=CaptureStackBackTrace(0,24,stack,nullptr);
+    return warpWriterChainFromStack(caller,stack,count);
+}
 class LatewarpCameraCapture final {
     using Buffer=ID3D11Buffer;
     using Ptr=Microsoft::WRL::ComPtr<Buffer>;
@@ -17,17 +44,21 @@ public:
     // site records map completion, not the actual CPU store instruction.
     struct ProducerWitness {
         fc4native::StartupCaller draw{},renderUpdate{},renderMap{},renderUnmap{},lateUpdate{},lateMap{},lateUnmap{};
-        unsigned unknownSites{},budgetExceeded{},lateEvents{},consumerRoles{},lastConsumerRole{};
+        WarpWriterChain renderChain{},lateChain{};
+        unsigned unknownSites{},budgetExceeded{},lateEvents{},consumerRoles{},lastConsumerRole{},stackBudgetExceeded{};
         bool cpuPair{},cpuMatchesGpu{},colorPaired{};
         WarpCameraResult cpuResult{WarpCameraResult::none};
     };
+    // First possible consumer of a written buffer, with its actual stage
+    // and slot. Binding alone is conservative evidence, never read proof.
+    struct ConsumerRefusal {std::uint64_t frame{};unsigned stage{},slot{};ProducerWitness writer{};};
     bool tracks(ID3D11DeviceContext* c,ID3D11Resource* r)const noexcept{return matches(c,r);}
     bool pending() const noexcept{return pending_;}
     bool observing() const noexcept{return bool(source_);}
     void invalidate() noexcept {
         source_.Reset();owner_.Reset();staging_[0].Reset();staging_[1].Reset();
         pending_=ambiguous_=false;read_[0]=read_[1]=false;updatesAfterDraw_=discardsAfterDraw_=0;mapOpen_=false;dynamic_=false;provenance_={};sites_={};
-        cpuRenderValid_=cpuLateValid_=false;clearPreDraw();
+        cpuRenderValid_=cpuLateValid_=false;stackBudget_=0;clearPreDraw();
     }
     bool begin(ID3D11DeviceContext* c,Buffer* source,std::uint64_t frame,unsigned w,unsigned h,const void* caller=nullptr,unsigned consumerRole=1) noexcept {
         if(pending_||ambiguous_||!c||!source||!w||!h||(consumerRole!=1&&consumerRole!=2)||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
@@ -47,6 +78,8 @@ public:
                 // the last completed writer per API, not a guessed origin.
                 if(updatesAfterDraw_)provenance_.renderUpdate=provenance_.lateUpdate;
                 if(discardsAfterDraw_){provenance_.renderMap=provenance_.lateMap;provenance_.renderUnmap=provenance_.lateUnmap;}
+                if(updatesAfterDraw_||discardsAfterDraw_)provenance_.renderChain=provenance_.lateChain;
+                provenance_.lateChain={};
                 provenance_.lateUpdate={};provenance_.lateMap={};provenance_.lateUnmap={};provenance_.lateEvents=0;
                 provenance_.consumerRoles|=consumerRole;provenance_.lastConsumerRole=consumerRole;
                 provenance_.draw=site(caller);
@@ -69,10 +102,16 @@ public:
         provenance_.draw=site(caller);
         // A full completed CPU upload before the first recognized draw can
         // seed its rendered candidate. Still compare independently to GPU.
-        if(auto* p=preSlot(c,source,frame,false);p&&p->ready&&!p->open){
-            cpuRender_=p->words;cpuRenderValid_=true;
+        if(auto* p=preSlot(c,source,frame,false);p&&p->completed&&!p->open){
+            // Dynamic Moteur buffers may not have a RAM shadow. Preserve
+            // producer attribution even without CPU matrix bytes; the GPU
+            // witness remains independent and cpuPair stays false.
+            cpuRenderValid_=p->ready;
+            if(cpuRenderValid_)cpuRender_=p->words;
             if(p->dynamic){provenance_.renderMap=site(p->mapPc);provenance_.renderUnmap=site(p->unmapPc);}
             else provenance_.renderUpdate=site(p->updatePc);
+            provenance_.renderChain=p->chain;
+            provenance_.stackBudgetExceeded=preStackRefusals_;
         }
         clearPreDraw();return true;
     }
@@ -85,12 +124,12 @@ public:
             if(source_||pending_)return;
             if(auto* p=preSlot(c,res,frame,!sub&&type==D3D11_MAP_WRITE_DISCARD)){
                 const bool valid=p->dynamic&&!p->open&&!sub&&type==D3D11_MAP_WRITE_DISCARD;
-                p->ready=p->staged=false;p->open=valid;p->mapPc=valid?caller:nullptr;
+                p->completed=p->ready=p->staged=false;p->chain={};p->open=valid;p->mapPc=valid?caller:nullptr;
             }
             return;
         }
         if(!dynamic_||sub||type!=D3D11_MAP_WRITE_DISCARD||mapOpen_){ambiguous_=true;return;}
-        mapOpen_=true;cpuLateValid_=false;provenance_.lateMap=site(caller);
+        mapOpen_=true;cpuLateValid_=false;provenance_.lateChain={};provenance_.lateMap=site(caller);
     }
     // Only an ordinary cached CPU shadow already supplied by Enhanced's
     // existing Map path may enter here. NEVER pass driver's mapped pData.
@@ -117,28 +156,31 @@ public:
         if(!matches(c,res)){
             if(source_||pending_)return;
             if(auto* p=preSlot(c,res,frame,false)){
-                p->ready=p->open&&p->staged&&!sub;p->open=p->staged=false;
-                p->unmapPc=p->ready?caller:nullptr;
+                p->completed=p->open&&p->dynamic&&!sub;
+                p->ready=p->completed&&p->staged;p->open=p->staged=false;
+                p->unmapPc=p->completed?caller:nullptr;
+                p->chain=p->completed?preChain(caller):WarpWriterChain{};
             }
             return;
         }
         if(!mapOpen_||sub){ambiguous_=true;return;}
-        mapOpen_=false;provenance_.lateUnmap=site(caller);countLate();if(discardsAfterDraw_!=0xffffffffu)++discardsAfterDraw_;
+        mapOpen_=false;provenance_.lateUnmap=site(caller);provenance_.lateChain=lateChain(caller);countLate();if(discardsAfterDraw_!=0xffffffffu)++discardsAfterDraw_;
     }
     void noteFullUpdate(ID3D11DeviceContext* c,ID3D11Resource* res,const void* caller=nullptr,
                         const void* data=nullptr,std::uint64_t frame=0) noexcept {
         if(!matches(c,res)){
             if(source_||pending_)return;
             if(auto* p=preSlot(c,res,frame,data!=nullptr)){
-                p->ready=!p->dynamic&&!p->open&&data;p->open=p->staged=false;
-                if(p->ready){std::memcpy(p->words.data(),data,sizeof(p->words));p->updatePc=caller;}
+                p->completed=!p->dynamic&&!p->open&&data;p->ready=p->completed;p->open=p->staged=false;
+                p->chain={};
+                if(p->ready){std::memcpy(p->words.data(),data,sizeof(p->words));p->updatePc=caller;p->chain=preChain(caller);}
             }
             return;
         }
         if(dynamic_||mapOpen_){ambiguous_=true;return;}
         cpuLateValid_=data!=nullptr;
         if(cpuLateValid_)std::memcpy(cpuLate_.data(),data,sizeof(cpuLate_));
-        provenance_.lateUpdate=site(caller);countLate();if(updatesAfterDraw_!=0xffffffffu)++updatesAfterDraw_;
+        provenance_.lateUpdate=site(caller);provenance_.lateChain=lateChain(caller);countLate();if(updatesAfterDraw_!=0xffffffffu)++updatesAfterDraw_;
     }
     void noteOpaqueWrite(ID3D11DeviceContext* c,ID3D11Resource* res) noexcept {
         if(matches(c,res))ambiguous_=true;
@@ -153,24 +195,32 @@ public:
     // that buffer (weapon, shadow, UI, etc.). Inspect bindings only during
     // this narrow diagnostic interval. Binding is conservatively treated
     // as possible consumption, not proof the shader actually read it.
-    bool noteBoundConsumer(ID3D11DeviceContext* c,bool compute) noexcept {
+    bool noteBoundConsumer(ID3D11DeviceContext* c,bool compute,ConsumerRefusal* refusal=nullptr) noexcept {
         if(!c||!source_||owner_.Get()!=c||pending_||ambiguous_||
            (!mapOpen_&&!updatesAfterDraw_&&!discardsAfterDraw_))return false;
         constexpr UINT n=D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT;
         ID3D11Buffer* bound[n]{};
-        auto match=[&]() noexcept {
+        auto match=[&](unsigned stage) noexcept {
             bool found=false;
-            for(auto*& b:bound){if(b){found|=b==source_.Get();b->Release();b=nullptr;}}
+            for(unsigned slot=0;slot<n;++slot){
+                auto*& b=bound[slot];
+                if(b){
+                    if(b==source_.Get()&&!found){
+                        found=true;if(refusal)*refusal={frame_,stage,slot,provenance_};
+                    }
+                    b->Release();b=nullptr;
+                }
+            }
             return found;
         };
         bool found=false;
-        if(compute){c->CSGetConstantBuffers(0,n,bound);found=match();}
+        if(compute){c->CSGetConstantBuffers(0,n,bound);found=match(6);}
         else {
-            c->VSGetConstantBuffers(0,n,bound);found=match();
-            if(!found){c->PSGetConstantBuffers(0,n,bound);found=match();}
-            if(!found){c->GSGetConstantBuffers(0,n,bound);found=match();}
-            if(!found){c->HSGetConstantBuffers(0,n,bound);found=match();}
-            if(!found){c->DSGetConstantBuffers(0,n,bound);found=match();}
+            c->VSGetConstantBuffers(0,n,bound);found=match(1);
+            if(!found){c->PSGetConstantBuffers(0,n,bound);found=match(2);}
+            if(!found){c->GSGetConstantBuffers(0,n,bound);found=match(3);}
+            if(!found){c->HSGetConstantBuffers(0,n,bound);found=match(4);}
+            if(!found){c->DSGetConstantBuffers(0,n,bound);found=match(5);}
         }
         if(found)ambiguous_=true;
         return found;
@@ -233,13 +283,24 @@ private:
     // eviction of current candidates, no driver Map reads, no cross-frame
     // bytes. Only the exact recognized shader consumer may select a slot.
     struct PreDraw {
-        Ptr buffer;WarpCameraWords words{};UINT bytes{};bool dynamic{},open{},staged{},ready{};
+        Ptr buffer;WarpCameraWords words{};WarpWriterChain chain{};UINT bytes{};bool dynamic{},open{},staged{},ready{},completed{};
         const void* updatePc{};const void* mapPc{};const void* unmapPc{};
     };
     std::array<PreDraw,8> pre_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> preOwner_;
     std::uint64_t preFrame_{};DWORD preThread_{};
-    void clearPreDraw()noexcept {for(auto& p:pre_)p={};preOwner_.Reset();preFrame_=0;preThread_=0;}
+    unsigned preStackBudget_{},preStackRefusals_{},stackBudget_{};
+    void clearPreDraw()noexcept {for(auto& p:pre_)p={};preOwner_.Reset();preFrame_=0;preThread_=0;preStackBudget_=preStackRefusals_=0;}
+    WarpWriterChain preChain(const void* caller) noexcept {
+        if(!caller)return {};
+        if(preStackBudget_>=8){if(preStackRefusals_!=0xffffffffu)++preStackRefusals_;return {};}
+        ++preStackBudget_;return captureWarpWriterChain(caller);
+    }
+    WarpWriterChain lateChain(const void* caller) noexcept {
+        if(!caller)return {};
+        if(stackBudget_>=8){if(provenance_.stackBudgetExceeded!=0xffffffffu)++provenance_.stackBudgetExceeded;return {};}
+        ++stackBudget_;return captureWarpWriterChain(caller);
+    }
     PreDraw* preSlot(ID3D11DeviceContext* c,ID3D11Resource* res,std::uint64_t frame,bool create)noexcept {
         if(!frame||!c||!res)return nullptr;
         if(preFrame_!=frame){clearPreDraw();if(!create)return nullptr;}
