@@ -1,9 +1,12 @@
 import struct
+import hashlib
+import copy
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from reticule_preview import ALPHA_ZERO, KEY, preview, sources, tag
+from reticule_preview import ALPHA_ZERO, KEY, preview, sources, tag, read_selection
 
 
 def place(name, depth, flags=38, matrix=b"\x00", alpha=b""):
@@ -50,6 +53,54 @@ class ReticuleTests(unittest.TestCase):
         for data in (movie(bars())[:-1], movie(tag(26, b"\x26\x01\0\x07\0\xff"))):
             with self.assertRaises(ValueError):
                 preview(data)
+
+    def test_literal_inventory_and_exact_selection(self):
+        names = (b"armA", b"armB", b"armC", b"armD")
+        untouched = place(b"dot", 5)+place(b"scope", 6)
+        original = movie(b"".join(place(n, i+1) for i,n in enumerate(names))+untouched)
+        report, result = preview(original, inventory=True)
+        self.assertIsNone(result)
+        sprite = next(t for t in report["timelines"] if t["sprite"] == 5)
+        self.assertTrue(sprite["simple_single_frame"])
+        self.assertEqual([p["name"] for p in sprite["placements"]], [n.decode() for n in names]+["dot","scope"])
+        selection = dict(source_sha256=hashlib.sha256(original).hexdigest(), sprite=5,
+                         instances=[dict(depth=i+1,character=77,name=n.decode()) for i,n in enumerate(names)])
+        report, result = preview(original, selection=selection)
+        self.assertEqual(result, movie(b"".join(place(n,i+1,46,alpha=ALPHA_ZERO) for i,n in enumerate(names))+untouched))
+        self.assertFalse(report["deployable"])
+        self.assertEqual(report["selection_mode"], "exact")
+        for key, value in (("depth", 99), ("character", 78), ("name", "arma")):
+            bad=copy.deepcopy(selection)
+            bad["instances"][0][key]=value
+            self.assertIsNone(preview(original, selection=bad)[1])
+        bad=copy.deepcopy(selection);bad["sprite"]=None
+        self.assertIsNone(preview(original, selection=bad)[1])
+        bad=copy.deepcopy(selection);bad["source_sha256"]="0"*64
+        with self.assertRaises(ValueError):
+            preview(original, selection=bad)
+        bad=copy.deepcopy(selection);bad["instances"][1]["depth"]=1
+        with self.assertRaises(ValueError):
+            preview(original, selection=bad)
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"private.json"
+            path.write_text(json.dumps(selection))
+            self.assertEqual(read_selection(path), selection)
+            path.write_text('{"sprite":5,"sprite":6}')
+            with self.assertRaises(ValueError):
+                read_selection(path)
+
+    def test_inventory_unsupported_and_duplicate_sprite(self):
+        raw=movie(bars()+tag(28,b"\x02\0"))
+        report, result=preview(raw, inventory=True)
+        self.assertIsNone(result)
+        sprite=next(t for t in report["timelines"] if t["sprite"] == 5)
+        self.assertFalse(sprite["simple_single_frame"])
+        self.assertIn("placement_or_removal_28",sprite["blockers"])
+        end=tag(1,b"")+tag(0,b"")
+        duplicate=movie(tag(39,struct.pack("<HH",5,1)+bars()+end)+tag(39,struct.pack("<HH",5,1)+end),False)
+        report,result=preview(duplicate,inventory=True)
+        self.assertTrue(report["duplicate_sprite_ids"])
+        self.assertIsNone(result)
 
     def test_archive_identity(self):
         self.assertEqual(KEY, "95366a52efbcfdcd")
