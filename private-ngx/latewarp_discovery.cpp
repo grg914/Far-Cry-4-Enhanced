@@ -332,7 +332,8 @@ RotationScore translationScore(const std::vector<uint32_t>& scene,const std::vec
     const UINT y0=farPlane?testH/2+8:8,y1=farPlane?testH-8:testH/2-8;
     for(UINT y=y0;y<y1;++y)for(UINT x=8;x+8<testW;++x){
         const float sx=float(x)-shift;if(sx<2||sx>testW-3)continue;
-        const auto ix=static_cast<UINT>(sx),k=size_t(y)*testW+ix,i=size_t(y)*testW+x;
+        const auto ix=static_cast<UINT>(sx);
+        const size_t k=size_t(y)*testW+ix,i=size_t(y)*testW+x;
         const auto expected=scene[k];
         if(!rgbNear(expected,scene[k+1])||!rgbNear(expected,scene[k+testW])||!rgbNear(expected,scene[k+testW+1])||rgbNear(expected,scene[i]))continue;
         ++result.eligible;if(rgbNear(expected,output[i]))++result.matched;
