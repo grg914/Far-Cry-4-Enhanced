@@ -46,3 +46,32 @@ function New-FC4RuntimePair([string]$Destination,[string]$Sr,[string]$Other,[str
     Copy-FC4PinnedRuntime $Other (Join-Path $Destination $OtherName) $OtherLength $OtherHash
     if (@(Get-ChildItem -LiteralPath $Destination -Force).Count -ne 2) { throw 'Unexpected files in isolated runtime pair.' }
 }
+
+# Copy-only inventory: hashes here attest byte-for-byte copying, NOT an
+# approved NGX ABI or execution version. Never load this mixed directory.
+function Get-FC4DefaultNeuralRuntimeDir {
+    $desktop=[Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
+    if ($desktop) { Join-Path $desktop 'GAME\app\dlss\streamline-runtime new' }
+}
+function Copy-FC4LocalRuntimeInventory([string]$Source,[string]$Destination) {
+    $dir=Get-Item -LiteralPath $Source -Force
+    if (-not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $dir.FullName.Length -le 3) {
+        throw 'Expected ordinary local runtime source directory.'
+    }
+    if (Test-Path -LiteralPath $Destination) { throw 'Runtime inventory directory already exists.' }
+    $rows=@()
+    foreach ($name in 'nvngx_dlss.dll','nvngx_latewarp.dll','sl.dlss_nr.dll','nvngx_dlssnr.dll') {
+        $path=Join-Path $dir.FullName $name
+        $item=Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if (-not $item -and $name -eq 'nvngx_dlssnr.dll') { continue }
+        if (-not $item -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.Length -le 0 -or $item.Length -gt 536870912) { throw "Missing or invalid runtime source: $name" }
+        $rows += [ordered]@{ name=$name; bytes=$item.Length; sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
+    }
+    $null=New-Item -ItemType Directory -Path $Destination
+    foreach ($row in $rows) {
+        Copy-FC4PinnedRuntime (Join-Path $dir.FullName $row.name) (Join-Path $Destination $row.name) $row.bytes $row.sha256
+    }
+    if (@(Get-ChildItem -LiteralPath $Destination -Force).Count -ne $rows.Count) { throw 'Unexpected files in copied inventory.' }
+    return $rows
+}

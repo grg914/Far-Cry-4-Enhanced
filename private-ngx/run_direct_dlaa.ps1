@@ -145,23 +145,43 @@ $data = Join-Path $session 'ngx-data'
 New-Item -ItemType Directory -Path $data -Force | Out-Null
 $log = Join-Path $session 'direct-dlaa.log'
 $hybridRuntime = $null
+. (Join-Path $PSScriptRoot 'neural_runtime_pairs.ps1')
+if (-not $NeuralRuntimeDir) {
+    $copiedRuntime=Join-Path $Build 'runtime-source'
+    $NeuralRuntimeDir=if (Test-Path -LiteralPath $copiedRuntime -PathType Container) { $copiedRuntime } else { Get-FC4DefaultNeuralRuntimeDir }
+}
 if ($hybridRequested) {
-    . (Join-Path $PSScriptRoot 'neural_runtime_pairs.ps1')
     $srHash='d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e'
     $nrHash='2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f'
-    if (-not $NeuralRuntimeDir) {
-        $NeuralRuntimeDir=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)) 'GAME\app\dlss\streamline-runtime new'
-    }
     $srSource=if ($ModDir) { Find-FC4PinnedRuntime @($ModDir) 'nvngx_dlss.dll' 58956912 $srHash 6 } else {
-        Find-FC4PinnedRuntime @($repo,$GameBin,$runtime,(Join-Path (Get-FC4WorkRoot) 'ngx-dll-extra'),(Join-Path (Get-FC4WorkRoot) 'builds'),(Get-FC4LegacyBuildRoot)) 'nvngx_dlss.dll' 58956912 $srHash 6
+        $fromLocal=Find-FC4PinnedRuntime @($NeuralRuntimeDir) 'nvngx_dlss.dll' 58956912 $srHash
+        if ($fromLocal) { $fromLocal } else {
+            Find-FC4PinnedRuntime @($repo,$GameBin,$runtime,(Join-Path (Get-FC4WorkRoot) 'ngx-dll-extra'),(Join-Path (Get-FC4WorkRoot) 'builds'),(Get-FC4LegacyBuildRoot)) 'nvngx_dlss.dll' 58956912 $srHash 6
+        }
     }
     $nrSource=Find-FC4PinnedRuntime @($NeuralRuntimeDir) 'nvngx_dlssnr.dll' 266424944 $nrHash
-    if (-not $srSource -or -not $nrSource) { throw 'Exact T24 runtime pair not found; specify -ModDir / -NeuralRuntimeDir.' }
+    if (-not $srSource -or -not $nrSource) { throw 'Exact T24 runtime pair not found; native nvngx_dlssnr.dll is required, sl.dlss_nr.dll is not a substitute. Specify -ModDir / -NeuralRuntimeDir.' }
     $hybridRuntime=Join-Path $session 'runtime-nr'
     New-FC4RuntimePair $hybridRuntime $srSource $nrSource 'nvngx_dlssnr.dll' 58956912 $srHash 266424944 $nrHash
     Write-Host 'Hybrid experimental pair staged. Saved menu must be Qualite; Menu selects independent NR preference or SR-only Hybrid. Explicit PreSR/PostSR override the menu for qualification.'
 }
 
+# Capture-only trials may stage a separate exact SR/Latewarp pair. This
+# does NOT enable Frame Warp. Preserve the SDK-pinned SR identity and never
+# send the mixed runtime-source directory or a Streamline plugin to NGX.
+if ($CaptureLatewarpInputs -and -not $hybridRequested -and $Stage -eq 'complet') {
+    $srHash='d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e'
+    $warpHash='4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2'
+    $warpSource=Find-FC4PinnedRuntime @($NeuralRuntimeDir) 'nvngx_latewarp.dll' 931952 $warpHash
+    $sdkSr=Join-Path $runtime 'nvngx_dlss.dll'
+    if ($warpSource -and (Test-FC4PinnedRuntime $sdkSr 58956912 $srHash)) {
+        $warpSr=Find-FC4PinnedRuntime @($NeuralRuntimeDir,$runtime) 'nvngx_dlss.dll' 58956912 $srHash
+        $warpRuntime=Join-Path $session 'runtime-latewarp'
+        New-FC4RuntimePair $warpRuntime $warpSr $warpSource 'nvngx_latewarp.dll' 58956912 $srHash 931952 $warpHash
+        $runtime=$warpRuntime
+        Write-Host 'Exact SR/Latewarp pair staged; capture only, evaluation disabled.'
+    } else { Write-Warning 'Exact SDK-compatible Latewarp pair unavailable; capture only with original SR runtime.' }
+}
 # ---------------------------------------------------------------- install, launch, rollback
 $exitCode = $null
 $saved = @{}

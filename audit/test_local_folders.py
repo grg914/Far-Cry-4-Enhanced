@@ -35,6 +35,16 @@ class LocalFolders(unittest.TestCase):
         for text in (paths, build, run, read('clean_local_folders.ps1')):
             self.assertTrue(text.isascii())  # Windows PowerShell 5.1 reads BOM-less files as ANSI
 
+    def test_runtime_inventory_is_not_an_sdk_replacement(self):
+        build = read('build_private_proxy.ps1')
+        run = read('run_direct_dlaa.ps1')
+        self.assertIn("Copy-FC4LocalRuntimeInventory $NeuralRuntimeDir (Join-Path $build 'runtime-source')", build)
+        self.assertLess(build.index('Copy-FC4LocalRuntimeInventory $NeuralRuntimeDir'), build.index('$directReceipt = [ordered]'))
+        self.assertIn("local_runtime_execution_qualified", build)
+        self.assertIn("Join-Path $Build 'runtime-source'", run)
+        self.assertIn("New-FC4RuntimePair $warpRuntime", run)
+        self.assertNotIn('FC4_ENHANCED_NGX_RUNTIME = $NeuralRuntimeDir', run)
+
     def test_cleanup_touches_only_project_folders(self):
         clean = read('clean_local_folders.ps1')
         names = set(re.findall(r"Top-Dir '([^']+)'", clean))

@@ -53,8 +53,7 @@ $sdk = OrdinaryDirectory $sdk
 # Owner's separate local Streamline runtime directory. Existing per-feature
 # directory overrides remain supported, including folders with extra files.
 if (-not $NeuralRuntimeDir) {
-    $desktop=[Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
-    if ($desktop) { $NeuralRuntimeDir=Join-Path $desktop 'GAME\app\dlss\streamline-runtime new' }
+    $NeuralRuntimeDir=Get-FC4DefaultNeuralRuntimeDir
 }
 if (-not $NrRuntimeDir) { $NrRuntimeDir=$NeuralRuntimeDir }
 if (-not $LatewarpRuntimeDir) { $LatewarpRuntimeDir=$NeuralRuntimeDir }
@@ -191,7 +190,10 @@ try {
     if ($ModDir) {
         $srSource=Find-FC4PinnedRuntime @($ModDir) 'nvngx_dlss.dll' 58956912 $srHash 6
     } else {
-        $srSource=Find-FC4PinnedRuntime @($repo,'C:\Game\Far Cry 4\bin') 'nvngx_dlss.dll' 58956912 $srHash 6
+        $srSource=Find-FC4PinnedRuntime @($NeuralRuntimeDir) 'nvngx_dlss.dll' 58956912 $srHash
+        if (-not $srSource) {
+            $srSource=Find-FC4PinnedRuntime @($repo,'C:\Game\Far Cry 4\bin') 'nvngx_dlss.dll' 58956912 $srHash 6
+        }
         if (-not $srSource) {
             $srSource=Find-FC4PinnedRuntime @((Join-Path $sdk 'lib\Windows_x86_64\rel'),(Join-Path (Get-FC4WorkRoot) 'ngx-dll-extra'),(Join-Path (Get-FC4WorkRoot) 'builds'),(Get-FC4LegacyBuildRoot)) 'nvngx_dlss.dll' 58956912 $srHash 6
         }
@@ -200,7 +202,7 @@ try {
     $privateStrings+=@($srSource)
     if (-not $LatewarpDuniaOnly) {
     $nrSource=Find-FC4PinnedRuntime @($NrRuntimeDir) 'nvngx_dlssnr.dll' 266424944 $nrHash
-    if (-not $nrSource) { throw 'Exact reviewed NR DLL not found. Specify -NeuralRuntimeDir.' }
+    if (-not $nrSource) { throw 'Exact reviewed nvngx_dlssnr.dll not found. sl.dlss_nr.dll is not a substitute. Specify -NrRuntimeDir.' }
     $privateStrings+=@($srSource,$nrSource)
     New-FC4RuntimePair $nr $srSource $nrSource 'nvngx_dlssnr.dll' 58956912 $srHash 266424944 $nrHash
     }

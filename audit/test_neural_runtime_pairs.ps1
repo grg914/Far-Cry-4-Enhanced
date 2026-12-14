@@ -36,5 +36,31 @@ try {
     $refused=$false
     try { New-FC4RuntimePair $pair1 $sr $nr 'nvngx_dlssnr.dll' 4 $s 3 $n } catch { $refused=$true }
     if (-not $refused) { throw 'Existing directory overwritten.' }
-    Write-Host 'Neural runtime pairs: synthetic selection/staging checks passed.'
+    # Mixed local inventory copies all named files but never qualifies them
+    # for execution. Optional native NR is not inferred from SL plugin.
+    $stash=Join-Path $root 'stash'
+    $null=New-Item -ItemType Directory -Path $stash
+    Copy-Item -LiteralPath $sr,$warp -Destination $stash
+    [IO.File]::WriteAllBytes((Join-Path $stash 'sl.dlss_nr.dll'),[byte[]](7,6,5))
+    [IO.File]::WriteAllBytes((Join-Path $stash 'ignored.dll'),[byte[]](11))
+    $inventory=Join-Path $root 'inventory'
+    $rows=@(Copy-FC4LocalRuntimeInventory $stash $inventory)
+    if ($rows.Count -ne 3 -or @(Get-ChildItem -LiteralPath $inventory -Force).Count -ne 3 -or
+        (Test-Path -LiteralPath (Join-Path $inventory 'nvngx_dlssnr.dll'))) { throw 'Mixed inventory incorrectly inferred native NR.' }
+    foreach ($row in $rows) {
+        if (-not (Test-FC4PinnedRuntime (Join-Path $stash $row.name) $row.bytes $row.sha256) -or
+            -not (Test-FC4PinnedRuntime (Join-Path $inventory $row.name) $row.bytes $row.sha256)) { throw 'Inventory copy mismatch.' }
+    }
+    Copy-Item -LiteralPath $nr -Destination $stash
+    $rows=@(Copy-FC4LocalRuntimeInventory $stash (Join-Path $root 'inventory-with-native'))
+    if ($rows.Count -ne 4) { throw 'Native NR not copied independently.' }
+    $refused=$false
+    try { Copy-FC4LocalRuntimeInventory $stash $inventory } catch { $refused=$true }
+    if (-not $refused) { throw 'Existing inventory overwritten.' }
+    Remove-Item -LiteralPath (Join-Path $stash 'sl.dlss_nr.dll')
+    $incomplete=Join-Path $root 'incomplete'
+    $refused=$false
+    try { Copy-FC4LocalRuntimeInventory $stash $incomplete } catch { $refused=$true }
+    if (-not $refused -or (Test-Path -LiteralPath $incomplete)) { throw 'Incomplete inventory accepted.' }
+    Write-Host 'Neural runtime pairs and local copy inventory: synthetic checks passed.'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }
