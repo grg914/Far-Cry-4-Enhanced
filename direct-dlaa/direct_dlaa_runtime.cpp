@@ -406,7 +406,7 @@ struct Render {
     std::uint64_t warpColorAttemptFrame{UINT64_MAX};
     LatewarpCameraCapture warpCamera;
     unsigned warpCameraLogs{},warpCameraAttempts{},warpConsumerRefusalLogs{};
-    unsigned warpCaptureLogs{},warpHudProducerFrames{};std::uint64_t warpHudProducerFrame{};
+    unsigned warpCaptureLogs{},warpHudProducerFrames{},warpHdrRouteLogs{};std::uint64_t warpHudProducerFrame{};
     bool warpComposePending{},warpBoundaryRefused{};
     unsigned warpBoundaryLogs{};
     // Pass 251: what an armed frame without publication drew (owner: the
@@ -4608,6 +4608,18 @@ bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c,
     const bool have = o.hdr&&sourceFrameValid&&!gDead.load(std::memory_order_relaxed)&&
         cap.stamp.matches(chain,sourceFrame)&&cap.fresh[0]&&cap.fresh[2]&&cap.srv[0]&&cap.srv[2];
     if (have) { s.scene = cap.srv[0].Get(); s.sdr = cap.srv[2].Get(); if (cap.fresh[1]) s.bloom = cap.srv[1].Get(); }
+    // Read existing HDR capture metadata only; no additional copy/readback,
+    // no guessed alpha or assumed scRGB source. Log accepted and refused joins.
+    if(gCfg.latewarpCapture&&gR&&o.hdr&&sourceFrameValid&&gR->warpHdrRouteLogs<8){
+        ++gR->warpHdrRouteLogs;
+        char line[416];std::snprintf(line,sizeof(line),
+            "latewarp_hdr_route frame=%llu source_join=%d scene=%ux%u scene_view=%d sdr=%ux%u sdr_view=%d bloom=%d independent_hud=0 sc_rgb_input_proven=0 diagnostic_only\r\n",
+            static_cast<unsigned long long>(sourceFrame),have?1:0,
+            have?cap.desc[0].Width:0u,have?cap.desc[0].Height:0u,have?int(cap.viewFormat[0]):0,
+            have?cap.desc[2].Width:0u,have?cap.desc[2].Height:0u,have?int(cap.viewFormat[2]):0,
+            have&&cap.fresh[1]?1:0);
+        logRaw(line);
+    }
     cap.invalidate(); // cached SRVs remain owned through the synchronous presenter call
     HRESULT r;
     { Inside inside; r = gPresenter->present(chain, d, c, sync, flags, o, have ? &s : nullptr); }
