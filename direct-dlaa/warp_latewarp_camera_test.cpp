@@ -26,5 +26,39 @@ int main(){
     while(result==WarpCameraResult::pending&&GetTickCount64()-start<2000){result=cap.poll(c.Get(),frame,&updates);if(result==WarpCameraResult::pending)Sleep(1);}
     if(result!=WarpCameraResult::viewChanged||frame!=3||updates!=1||cap.pending())return 7;
     if(!cap.begin(c.Get(),buffer.Get(),4,64,36)||cap.seal(c.Get(),4,false))return 8;
+    // A recognized write followed by another recognized draw is render
+    // input, not a late update. The snapshot must advance to that draw.
+    c->UpdateSubresource(buffer.Get(),0,nullptr,a.data(),0,0);
+    if(!cap.begin(c.Get(),buffer.Get(),5,64,36))return 10;
+    c->UpdateSubresource(buffer.Get(),0,nullptr,b.data(),0,0);cap.noteFullUpdate(c.Get(),buffer.Get());
+    if(!cap.begin(c.Get(),buffer.Get(),5,64,36)||!cap.seal(c.Get(),5,true))return 11;
+    auto poll=[&](WarpCameraObservation& obs,unsigned& discards){
+        c->Flush();auto status=WarpCameraResult::pending;const auto began=GetTickCount64();
+        while(status==WarpCameraResult::pending&&GetTickCount64()-began<2000){
+            status=cap.poll(c.Get(),frame,&updates,&obs,&discards);if(status==WarpCameraResult::pending)Sleep(1);
+        }return status;
+    };
+    WarpCameraObservation obs{};unsigned discards=0;
+    if(poll(obs,discards)!=WarpCameraResult::same||updates||discards||obs.rendered[143]!=2)return 12;
+    // Reuse real WRITE_DISCARD / Unmap on WARP, no reads of mapped memory.
+    desc.Usage=D3D11_USAGE_DYNAMIC;desc.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> dyn;
+    if(FAILED(d->CreateBuffer(&desc,nullptr,dyn.GetAddressOf())))return 13;
+    auto upload=[&](const WarpCameraWords& words){
+        D3D11_MAPPED_SUBRESOURCE mp{};
+        if(FAILED(c->Map(dyn.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mp)))return false;
+        cap.noteMap(c.Get(),dyn.Get(),0,D3D11_MAP_WRITE_DISCARD);
+        std::memcpy(mp.pData,words.data(),sizeof(words));c->Unmap(dyn.Get(),0);cap.noteUnmap(c.Get(),dyn.Get(),0);
+        return true;
+    };
+    if(!upload(a)||!cap.begin(c.Get(),dyn.Get(),6,64,36)||!upload(b)||!cap.seal(c.Get(),6,true))return 14;
+    if(poll(obs,discards)!=WarpCameraResult::viewChanged||updates||discards!=1||obs.target[143]!=2)return 15;
+    if(!cap.begin(c.Get(),dyn.Get(),7,64,36))return 16;
+    cap.noteOpaqueWrite(c.Get(),dyn.Get());if(cap.seal(c.Get(),7,true))return 17;
+    if(!cap.begin(c.Get(),dyn.Get(),8,64,36))return 18;
+    cap.noteCommandList(c.Get());if(cap.seal(c.Get(),8,true))return 19;
+    if(!cap.begin(c.Get(),dyn.Get(),9,64,36))return 20;
+    cap.noteMap(c.Get(),dyn.Get(),0,D3D11_MAP_WRITE_DISCARD);
+    if(cap.seal(c.Get(),9,true))return 21;
     std::puts("Latewarp GPU camera snapshots: changed view, stale/ambiguous refusal, nonblocking poll passed.");return 0;
 }

@@ -1508,7 +1508,7 @@ bool scaledCopy(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT dsub, UINT x, 
 }
 ID3D11Resource* twinResource(ID3D11DeviceContext* c, ID3D11Resource* r, bool write) noexcept;
 void warpTailWrite(ID3D11DeviceContext* c,ID3D11Resource* res) noexcept {
-    if(gCfg.latewarpCapture&&onRender(c))gR->warpCapture.noteWrite(res);
+    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(res);gR->warpCamera.noteOpaqueWrite(c,res);}
 }
 void warpTailOpaque(ID3D11DeviceContext* c) noexcept {
     if(gCfg.latewarpCapture&&onRender(c))gR->warpCapture.noteOpaque();
@@ -2296,6 +2296,7 @@ void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
 PFN_ExecuteCommandList oExecuteCommandList{};
 void STDMETHODCALLTYPE hkExecuteCommandList(ID3D11DeviceContext* c, ID3D11CommandList* list, BOOL restore) {
     warpTailOpaque(c);
+    if(gCfg.latewarpCapture&&onRender(c)&&list)gR->warpCamera.noteCommandList(c);
     oExecuteCommandList(c, list, restore);
     if (!gR || c != gR->ctx.Get()) return;
     gCmdLists.fetch_add(1, std::memory_order_relaxed);
@@ -2558,13 +2559,13 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
             static_cast<unsigned long long>(hud.partialAlpha),static_cast<unsigned long long>(hud.visibleChange));logRaw(line);
     }
     std::uint64_t witnessFrame=0;
-    unsigned lateUpdates=0;
+    unsigned lateUpdates=0,lateDiscards=0;
     WarpCameraObservation cameraObservation{};
-    const auto witness=gR->warpCamera.poll(gR->ctx.Get(),witnessFrame,&lateUpdates,&cameraObservation);
+    const auto witness=gR->warpCamera.poll(gR->ctx.Get(),witnessFrame,&lateUpdates,&cameraObservation,&lateDiscards);
     if(witness!=WarpCameraResult::none&&witness!=WarpCameraResult::pending&&gR->warpCameraLogs++<12){
         const bool decoded=witness!=WarpCameraResult::invalid&&gBackend&&gBackend->inspectLatewarpCamera(cameraObservation);
-        char line[224];std::snprintf(line,sizeof(line),"latewarp_camera_witness frame=%llu result=%d full_updates_after_last_draw=%u canonical_dunia_pair=%d candidate_only no_late_input_proof\r\n",
-            static_cast<unsigned long long>(witnessFrame),int(witness),lateUpdates,decoded?1:0);logRaw(line);
+        char line[280];std::snprintf(line,sizeof(line),"latewarp_camera_witness frame=%llu result=%d full_updates_after_last_draw=%u completed_discards_after_last_draw=%u canonical_dunia_pair=%d candidate_only no_late_input_proof\r\n",
+            static_cast<unsigned long long>(witnessFrame),int(witness),lateUpdates,lateDiscards,decoded?1:0);logRaw(line);
     }
     ComPtr<ID3D11Texture2D> back;
     const bool paired=gR->published&&!gR->backendFailed&&
@@ -3208,10 +3209,11 @@ HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT 
         }
     }
     vtAfterMap(r, sub, type, m, hr);
+    if(gCfg.latewarpCapture&&onRender(c)&&SUCCEEDED(hr))gR->warpCamera.noteMap(c,r,sub,type);
     return hr;
 }
 void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub) {
-    warpTailWrite(c,r);
+    if(gCfg.latewarpCapture&&onRender(c))gR->warpCapture.noteWrite(r);
     CpuHook cpu(cpuConst);
     vtBeforeUnmap(r, sub);
     // Not onRender(): a shadow handed out at Map must reach the driver even
@@ -3224,13 +3226,14 @@ void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s
             gCbMapped.erase(it);
         }
     }
-    CpuOrig o; oUnmap(c, r, sub);
+    { CpuOrig o; oUnmap(c, r, sub); }
+    if(gCfg.latewarpCapture&&onRender(c))gR->warpCamera.noteUnmap(c,r,sub);
 }
 void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub, const D3D11_BOX* box, const void* data, UINT pitch, UINT depth) {
     CpuHook cpu(cpuConst);
     data = vtUpdateData(r, sub, box, data);
     { CpuOrig o; oUpdateSubresource(c, r, sub, box, data, pitch, depth); }
-    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r);}
+    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r);else gR->warpCamera.noteOpaqueWrite(c,r);}
     if (!box && data && gCfg.quality && onRender(c)) {
         UINT w = 0;
         if (auto* b = constantBuffer(r, &w)) noteConstants(b, data, w);
