@@ -72,5 +72,19 @@ try {
     $refused=$false
     try { Copy-FC4LocalRuntimeInventory $stash $inventory } catch { $refused=$true }
     if (-not $refused -or (Test-Path -LiteralPath (Join-Path $inventory 'nvngx_latewarp.dll'))) { throw 'Incomplete inventory accepted.' }
+    $srRow=@{name='nvngx_dlss.dll';source=$sr;bytes=4;sha256=$s}
+    $nrRow=@{name='nvngx_dlssnr.dll';source=$nr;bytes=3;sha256=$n}
+    $warpRow=@{name='nvngx_latewarp.dll';source=$warp;bytes=2;sha256=$w}
+    $sets=@(@{rows=@($srRow)},@{rows=@($srRow,$warpRow)},@{rows=@($srRow,$nrRow,$warpRow)})
+    $index=0
+    foreach ($set in $sets) {
+        $dest=Join-Path $root ('hybrid-'+(++$index))
+        New-FC4HybridRuntimeSet $dest $set.rows
+        if (@(Get-ChildItem -LiteralPath $dest).Count -ne $set.rows.Count) { throw 'Hybrid runtime set mismatch.' }
+    }
+    $invalid=Join-Path $root 'hybrid-invalid'
+    $refused=$false
+    try { New-FC4HybridRuntimeSet $invalid @($warpRow) } catch { $refused=$true }
+    if (-not $refused -or (Test-Path -LiteralPath $invalid)) { throw 'Missing SR accepted.' }
     Write-Host 'Neural runtime pairs and local copy inventory: synthetic checks passed.'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }

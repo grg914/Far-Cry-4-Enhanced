@@ -2662,6 +2662,12 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     // boundary. The existing asynchronous witness later checks both copies.
     // Neither result establishes independent simulation/input or enables NGX.
     const bool cameraPaired=paired&&gWarpQueries.clearSince(epoch);
+    // Join actual current CPU candidate with the same color frame and the
+    // existing canonical decoder before sealing. No provenance promotion.
+    WarpCameraObservation current{};
+    if(gR->warpCamera.currentCpuObservation(gR->ctx.Get(),gR->frameNo,cameraPaired,current)&&
+       gBackend&&gBackend->inspectLatewarpCamera(current)&&gR->warpCameraLogs<12)
+        logRaw("latewarp_current_camera_pair decoded_candidate_only no_independent_input_proof\r\n");
     gR->warpCamera.seal(gR->ctx.Get(),gR->frameNo,cameraPaired);
     if(!gWarpQueries.clearSince(epoch)){gR->warpCamera.invalidate();gR->warpHud.invalidate();}
     // No warp evaluation or publication until real late camera and HUD contract.

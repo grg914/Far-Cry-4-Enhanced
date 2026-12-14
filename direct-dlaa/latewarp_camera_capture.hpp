@@ -113,6 +113,13 @@ public:
            !cpuRenderValid_||!cpuLateValid_||(!updatesAfterDraw_&&!discardsAfterDraw_))return WarpCameraResult::none;
         return compareWarpCamera(cpuRender_,cpuLate_,width_,height_);
     }
+    // Export a CURRENT observed pair for the decoder, never a verified
+    // independent late-input pose. No prior-frame replay or guessed delta.
+    bool currentCpuObservation(ID3D11DeviceContext* c,std::uint64_t frame,bool colorPaired,
+                               WarpCameraObservation& out)const noexcept {
+        if(currentCpuResult(c,frame,colorPaired)!=WarpCameraResult::viewChanged)return false;
+        out={cpuRender_,cpuLate_,width_,height_};return true;
+    }
     bool seal(ID3D11DeviceContext* c,std::uint64_t frame,bool colorPaired) noexcept {
         if(pending_)return false;
         if(!colorPaired||ambiguous_||mapOpen_||!source_||owner_.Get()!=c||frame!=frame_){invalidate();return false;}

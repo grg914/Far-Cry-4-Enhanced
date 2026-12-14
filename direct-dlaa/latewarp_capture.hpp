@@ -15,10 +15,39 @@ public:
     using DescReader=void(*)(Texture*,D3D11_TEXTURE2D_DESC*) noexcept;
     enum class State {empty,candidate,ambiguous,paired};
     enum class Seam {compose,engineEnlarge};
-    void invalidate() noexcept {identity_.Reset();state_=State::empty;tailDraws_=0;opaque_=sourceReady_=premultiplied_=false;shaderHash_.fill(0);}
+    void invalidate() noexcept {identity_.Reset();owner_.Reset();state_=State::empty;tailDraws_=0;opaque_=sourceReady_=premultiplied_=published_=false;shaderHash_.fill(0);}
     void release() noexcept {invalidate();before_.Reset();after_.Reset();depth_.Reset();motion_.Reset();hudSource_.Reset();}
     State state()const noexcept{return state_;}
     bool pairedFrame(std::uint64_t frame)const noexcept{return frame&&state_==State::paired&&frame_==frame;}
+    bool exactTarget(ID3D11DeviceContext* c,Texture* target,std::uint64_t frame)const noexcept {
+        return pairedFrame(frame)&&!published_&&c&&owner_.Get()==c&&thread_==GetCurrentThreadId()&&
+            target&&identity_.Get()==target;
+    }
+    // Called ONLY after qualified same-frame output/HUD validation and
+    // isolated query-safe state. Never copies a stale or aliased surface.
+    // No runtime caller currently establishes those qualifications.
+    bool publishQualified(ID3D11DeviceContext* c,Texture* target,Texture* output,
+                          std::uint64_t frame,DescReader describe) noexcept {
+        if(!exactTarget(c,target,frame)||!output||!describe||output==target||
+           output==before_.Get()||output==after_.Get()||output==depth_.Get()||
+           output==motion_.Get()||output==hudSource_.Get()||!hudSourceCandidate())return false;
+        Microsoft::WRL::ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
+        if(!d||d->GetDeviceRemovedReason()!=S_OK||!belongs(output,d.Get()))return false;
+        Microsoft::WRL::ComPtr<ID3D11Predicate> pred;BOOL value=FALSE;c->GetPredication(pred.GetAddressOf(),&value);
+        if(pred)return false;
+        D3D11_TEXTURE2D_DESC a{},b{};describe(target,&a);output->GetDesc(&b);
+        if(!valid(a)||!valid(b)||a.Width!=b.Width||a.Height!=b.Height||
+           a.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||a.Format!=b.Format||
+           !(b.BindFlags&D3D11_BIND_UNORDERED_ACCESS))return false;
+        // Require a clean OM at this final private boundary; never unbind
+        // game targets as a side effect of the publication primitive.
+        ID3D11RenderTargetView* views[8]{};Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depth;
+        c->OMGetRenderTargets(8,views,depth.GetAddressOf());bool bound=bool(depth);
+        for(auto* v:views)if(v){bound=true;v->Release();}
+        if(bound)return false;
+        c->CopyResource(target,output);published_=true;
+        return d->GetDeviceRemovedReason()==S_OK;
+    }
     Texture* before()const noexcept{return state_==State::paired?before_.Get():nullptr;}
     Texture* after()const noexcept{return state_==State::paired?after_.Get():nullptr;}
     Texture* depth()const noexcept{return state_==State::paired?depth_.Get():nullptr;}
@@ -107,17 +136,17 @@ public:
            !allocate(d.Get(),b,depth_)||!allocate(d.Get(),m,motion_))return false;
         c->CopyResource(before_.Get(),scene);
         c->CopyResource(depth_.Get(),depth);c->CopyResource(motion_.Get(),motion);
-        identity_=scene;frame_=frame;seam_=seam;state_=State::candidate;return true;
+        identity_=scene;owner_=c;thread_=GetCurrentThreadId();frame_=frame;seam_=seam;state_=State::candidate;return true;
     }
     bool finish(ID3D11DeviceContext* c,Texture* backbuffer,std::uint64_t frame,DescReader describe) noexcept {
-        if(state_!=State::candidate||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!describe||!backbuffer||backbuffer!=identity_.Get()||frame!=frame_){
+        if(state_!=State::candidate||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!describe||!backbuffer||backbuffer!=identity_.Get()||frame!=frame_||owner_.Get()!=c||thread_!=GetCurrentThreadId()){
             invalidate();return false;
         }
         D3D11_TEXTURE2D_DESC a{},b{};describe(backbuffer,&a);after_->GetDesc(&b);
         if(!valid(a)||a.Width!=b.Width||a.Height!=b.Height||a.Format!=b.Format){invalidate();return false;}
         Microsoft::WRL::ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d||!belongs(backbuffer,d.Get())||!belongs(after_.Get(),d.Get())){invalidate();return false;}
-        c->CopyResource(after_.Get(),backbuffer);identity_.Reset();state_=State::paired;return true;
+        c->CopyResource(after_.Get(),backbuffer);state_=State::paired;return true;
     }
 private:
     static bool belongs(Texture* t,ID3D11Device* d) noexcept {
@@ -135,6 +164,7 @@ private:
         a.MipLevels=a.ArraySize=a.SampleDesc.Count=1;a.Usage=D3D11_USAGE_DEFAULT;a.BindFlags=D3D11_BIND_SHADER_RESOURCE;
         return SUCCEEDED(d->CreateTexture2D(&a,nullptr,p.GetAddressOf()));
     }
-    Ptr identity_,before_,after_,depth_,motion_,hudSource_;unsigned tailDraws_{};bool opaque_{},sourceReady_{},premultiplied_{};std::array<unsigned char,32> shaderHash_{};std::uint64_t frame_{};Seam seam_{};State state_{};
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> owner_;DWORD thread_{};
+    Ptr identity_,before_,after_,depth_,motion_,hudSource_;unsigned tailDraws_{};bool opaque_{},sourceReady_{},premultiplied_{},published_{};std::array<unsigned char,32> shaderHash_{};std::uint64_t frame_{};Seam seam_{};State state_{};
 };
 }

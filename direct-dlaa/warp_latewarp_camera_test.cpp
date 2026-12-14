@@ -76,7 +76,10 @@ int main(){
        !cap.begin(c.Get(),buffer.Get(),10,64,36))return 25;
     c->UpdateSubresource(buffer.Get(),0,nullptr,b.data(),0,0);
     cap.noteFullUpdate(c.Get(),buffer.Get(),nullptr,b.data());
-    if(cap.currentCpuResult(c.Get(),10,true)!=WarpCameraResult::viewChanged||
+    WarpCameraObservation cpu{};
+    if(!cap.currentCpuObservation(c.Get(),10,true,cpu)||cpu.target[143]!=2||
+       cap.currentCpuObservation(c.Get(),11,true,cpu)||cap.currentCpuObservation(c.Get(),10,false,cpu)||
+       cap.currentCpuResult(c.Get(),10,true)!=WarpCameraResult::viewChanged||
        cap.currentCpuResult(c.Get(),11,true)!=WarpCameraResult::none||
        cap.currentCpuResult(c.Get(),10,false)!=WarpCameraResult::none||
        !cap.seal(c.Get(),10,true))return 26;

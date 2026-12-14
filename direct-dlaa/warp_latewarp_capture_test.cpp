@@ -3,6 +3,7 @@
 #include "latewarp_hud_composite.hpp"
 #include "latewarp_query_boundary.hpp"
 #include "../private-ngx/latewarp_submission.hpp"
+#include "latewarp_present_pass.hpp"
 #include <vector>
 #include <array>
 #include <cstdio>
@@ -90,6 +91,21 @@ bool queryBoundaryTest(ID3D11Device* d,ID3D11DeviceContext* c) {
     q.opaqueExecution();
     return !fc4direct::latewarpQueryBoundary(c,c,q,epoch)&&q.lossMask()==fc4native::NativeActiveQueries::opaqueList;
 }
+// Synthetic backend only: copies scene unchanged, records actual API
+// handoff; never claims NGX inference or an independent game pose.
+class TestWarpBackend final:public fc4direct::Backend {
+public:
+    bool fail{};unsigned calls{};
+    HRESULT prepare(ID3D11DeviceContext*,UINT,UINT,UINT,UINT)noexcept override{return E_NOTIMPL;}
+    HRESULT evaluate(ID3D11DeviceContext*,const fc4direct::BackendInputs&)noexcept override{return E_NOTIMPL;}
+    void release(ID3D11DeviceContext*)noexcept override{}
+    bool prepareLatewarp(ID3D11DeviceContext*,UINT,UINT,const fc4direct::WarpLiveBoundary& b)noexcept override{return b.verified();}
+    bool evaluateLatewarp(ID3D11DeviceContext* c,const fc4warp::Inputs<ID3D11Texture2D>& in,const fc4direct::WarpLiveBoundary& b)noexcept override{
+        ++calls;if(fail||!b.verified()||in.frame!=b.frame||in.depthConvention!=fc4warp::DepthConvention::reverseZ||
+            !in.ui||!in.depth||!in.motion||!in.output||!in.scene)return false;
+        c->CopyResource(in.output,in.scene);return true;
+    }
+};
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
@@ -178,6 +194,39 @@ int main(){
            !report.gpuSubmitted||!report.gpuCompared||report.gpuExpectedMismatch||report.gpuAlphaMismatch||
            report.gpuNativeMismatch!=(mode==2?1u:0u))return 19;
     }
+    // Full private handoff with WARP copy-only backend, same-frame HUD
+    // composition and final copy to exact synthetic target. Failed dispatch
+    // and stale/foreign/duplicate publication leave the target untouched.
+    c->ClearState();cap.invalidate();
+    std::array<unsigned,64> basePixels{},hudPixels{},finalPixels{};
+    basePixels.fill(0xff141414);hudPixels.fill(0x80323232);finalPixels.fill(0xff3c3c3c);
+    c->UpdateSubresource(t[0].Get(),0,nullptr,basePixels.data(),32,0);
+    c->UpdateSubresource(t[1].Get(),0,nullptr,hudPixels.data(),32,0);
+    if(!capture(20))return 25;
+    c->OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);c->OMSetBlendState(blend.Get(),nullptr,0xffffffffu);
+    c->RSSetViewports(1,&vp);c->PSSetShaderResources(0,1,srv.GetAddressOf());cap.noteDraw(c.Get(),true,desc);
+    c->ClearState();c->UpdateSubresource(t[0].Get(),0,nullptr,after.data(),32,0);
+    if(!cap.finish(c.Get(),t[0].Get(),20,desc))return 26;
+    fc4direct::WarpLiveBoundary proof{20,true,true,true,true,true,true,true,false};
+    fc4direct::QualifiedWarpMatrices matrices{};
+    for(unsigned i=0;i<4;++i){matrices.targetView[i*5]=matrices.targetProjection[i*5]=
+        matrices.renderedView[i*5]=matrices.renderedProjection[i*5]=1.f;}
+    TestWarpBackend mock;fc4direct::LatewarpPresentPass pass;ComPtr<ID3D11Texture2D> composed;
+    proof.independentLatePose=false;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls||composed)return 27;
+    proof.independentLatePose=true;mock.fail=true;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||composed||mock.calls!=1)return 28;
+    mock.fail=false;
+    if(!pass.submit(c.Get(),mock,cap,proof,matrices,composed)||!composed||mock.calls!=2||
+       cap.publishQualified(c.Get(),t[1].Get(),composed.Get(),20,desc)||
+       cap.publishQualified(c.Get(),t[0].Get(),composed.Get(),19,desc)||
+       !cap.publishQualified(c.Get(),t[0].Get(),composed.Get(),20,desc)||
+       cap.publishQualified(c.Get(),t[0].Get(),composed.Get(),20,desc))return 29;
+    c->CopyResource(stage.Get(),t[0].Get());D3D11_MAPPED_SUBRESOURCE out{};
+    if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&out)))return 30;
+    bool finalGood=true;
+    for(unsigned y=0;y<8;++y)finalGood&=std::memcmp(static_cast<unsigned char*>(out.pData)+y*out.RowPitch,finalPixels.data()+y*8,32)==0;
+    c->Unmap(stage.Get(),0);if(!finalGood)return 31;
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     if(!compositeTest(d.Get(),c.Get()))return 15;
     if(!queryBoundaryTest(d.Get(),c.Get()))return 18;

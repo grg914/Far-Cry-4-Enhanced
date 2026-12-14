@@ -163,10 +163,23 @@ if ($hybridRequested) {
     if (-not $nrSource -and $NeuralRuntimeDir -eq $runtime) {
         $nrSource=Find-FC4PinnedRuntime @((Get-FC4DefaultNeuralRuntimeDir)) 'nvngx_dlssnr.dll' 266424944 $nrHash
     }
-    if (-not $srSource -or -not $nrSource) { throw 'Exact T24 runtime pair not found; native nvngx_dlssnr.dll is required, sl.dlss_nr.dll is not a substitute. Specify -ModDir / -NeuralRuntimeDir.' }
+    if (-not $srSource) { throw 'Exact reviewed SR runtime not found.' }
+    if (-not $nrSource -and $Hybrid -ne 'Menu') { throw 'Native nvngx_dlssnr.dll is required for PreSR/PostSR; sl.dlss_nr.dll is not a substitute.' }
+    $rows=@(@{name='nvngx_dlss.dll';source=$srSource;bytes=58956912;sha256=$srHash})
+    if ($nrSource) { $rows+=@{name='nvngx_dlssnr.dll';source=$nrSource;bytes=266424944;sha256=$nrHash} }
+    else { Write-Warning 'No exact native NR DLL: only NR-disabled Hybrid is admissible; NR-on will refuse in the backend.' }
+    if ($CaptureLatewarpInputs) {
+        $warpHash='4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2'
+        $warpSource=Find-FC4PinnedRuntime @($NeuralRuntimeDir) 'nvngx_latewarp.dll' 931952 $warpHash
+        if (-not $warpSource -and $NeuralRuntimeDir -eq $runtime) {
+            $warpSource=Find-FC4PinnedRuntime @((Get-FC4DefaultNeuralRuntimeDir)) 'nvngx_latewarp.dll' 931952 $warpHash
+        }
+        if ($warpSource) { $rows+=@{name='nvngx_latewarp.dll';source=$warpSource;bytes=931952;sha256=$warpHash} }
+        else { Write-Warning 'No exact Latewarp DLL; no hybrid Latewarp discovery.' }
+    }
     $hybridRuntime=Join-Path $session 'runtime-nr'
-    New-FC4RuntimePair $hybridRuntime $srSource $nrSource 'nvngx_dlssnr.dll' 58956912 $srHash 266424944 $nrHash
-    Write-Host 'Hybrid experimental pair staged. Saved menu must be Qualite; Menu selects independent NR preference or SR-only Hybrid. Explicit PreSR/PostSR override the menu for qualification.'
+    New-FC4HybridRuntimeSet $hybridRuntime $rows
+    Write-Host 'Hybrid experimental runtime set staged. Saved menu must be Qualite; NR optional in Menu. Latewarp discovery only, no evaluation.'
 }
 
 # Capture-only trials may stage a separate exact SR/Latewarp pair. This

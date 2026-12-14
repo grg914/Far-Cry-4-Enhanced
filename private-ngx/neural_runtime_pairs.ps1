@@ -111,3 +111,19 @@ function Copy-FC4LocalRuntimeInventory([string]$Source,[string]$Destination) {
     if (-not (Test-FC4PinnedRuntime $sdkSr.FullName $sdkSr.Length $sdkHash)) { throw 'Pinned SDK SR changed.' }
     return $rows
 }
+
+# A private hybrid session can stage SR alone, SR+NR, SR+warp, or all
+# three. The caller supplies exact reviewed sizes/hashes, never a glob.
+function New-FC4HybridRuntimeSet([string]$Destination,[object[]]$Rows) {
+    if (Test-Path -LiteralPath $Destination) { throw 'Runtime set directory already exists.' }
+    $names=@{}
+    foreach ($row in $Rows) {
+        if ($row.name -notin @('nvngx_dlss.dll','nvngx_dlssnr.dll','nvngx_latewarp.dll') -or $names.ContainsKey($row.name) -or
+            -not (Test-FC4PinnedRuntime $row.source $row.bytes $row.sha256)) { throw 'Invalid hybrid runtime set.' }
+        $names[$row.name]=$true
+    }
+    if (-not $names.ContainsKey('nvngx_dlss.dll')) { throw 'SR is mandatory in a hybrid runtime set.' }
+    $null=New-Item -ItemType Directory -Path $Destination
+    foreach ($row in $Rows) { Copy-FC4PinnedRuntime $row.source (Join-Path $Destination $row.name) $row.bytes $row.sha256 }
+    if (@(Get-ChildItem -LiteralPath $Destination -Force).Count -ne $Rows.Count) { throw 'Unexpected files in hybrid runtime set.' }
+}

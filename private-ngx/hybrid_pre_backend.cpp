@@ -23,6 +23,7 @@ using Microsoft::WRL::ComPtr;
 namespace fs=std::filesystem;
 constexpr char srHash[]="d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e";
 constexpr char nrHash[]="2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f";
+constexpr char warpHash[]="4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2";
 static_assert(NVSDK_NGX_Feature_Reserved18==18,"Pinned SDK Reserved18 changed");
 bool ok(NVSDK_NGX_Result r) noexcept {return r==NVSDK_NGX_Result_Success;}
 bool ordinaryDirectory(const fs::path& p) {
@@ -330,22 +331,32 @@ private:
         }catch(...){return stop(E_FAIL);}
     }
     bool modules(bool required) {
-        return !GetModuleHandleW(L"sl.interposer.dll")&&pinnedModule(L"nvngx_dlss.dll",srPath_,required)&&
-            pinnedModule(L"nvngx_dlssnr.dll",nrPath_,required&&nrEnabled_);
+        return !GetModuleHandleW(L"sl.interposer.dll")&&!GetModuleHandleW(L"sl.dlss_nr.dll")&&
+            pinnedModule(L"nvngx_dlss.dll",srPath_,required)&&
+            (nrStaged_?pinnedModule(L"nvngx_dlssnr.dll",nrPath_,required&&nrEnabled_):!GetModuleHandleW(L"nvngx_dlssnr.dll"))&&
+            (warpStaged_?pinnedModule(L"nvngx_latewarp.dll",warpPath_,false):!GetModuleHandleW(L"nvngx_latewarp.dll"));
     }
     bool init(ID3D11DeviceContext* c) {
         // Dedicated exact runtime pair, independent of SDK's ordinary lib dir.
         const fs::path runtime=env(L"FC4_ENHANCED_NGX_HYBRID_RUNTIME"),data=env(L"FC4_ENHANCED_NGX_DATA");
         if(!ordinaryDirectory(runtime)||!ordinaryDirectory(data)||fs::equivalent(runtime,data)||
            !guid(env(L"FC4_ENHANCED_NGX_PROJECT_GUID"),project_))return false;
-        unsigned entries=0;for(const auto& entry:fs::directory_iterator(runtime)){
+        unsigned entries=0;bool srStaged=false;
+        for(const auto& entry:fs::directory_iterator(runtime)){
             const auto name=entry.path().filename().native();
-            if(++entries>2||(name!=L"nvngx_dlss.dll"&&name!=L"nvngx_dlssnr.dll")||
-               (GetFileAttributesW(entry.path().c_str())&FILE_ATTRIBUTE_REPARSE_POINT))return false;
+            const auto attributes=GetFileAttributesW(entry.path().c_str());
+            if(++entries>3||attributes==INVALID_FILE_ATTRIBUTES||(attributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)))return false;
+            if(name==L"nvngx_dlss.dll")srStaged=true;
+            else if(name==L"nvngx_dlssnr.dll")nrStaged_=true;
+            else if(name==L"nvngx_latewarp.dll")warpStaged_=true;
+            else return false;
         }
-        srPath_=runtime/L"nvngx_dlss.dll";nrPath_=runtime/L"nvngx_dlssnr.dll";
-        if(entries!=2||srPin_.open(srPath_.c_str(),srHash)!=S_OK||nrPin_.open(nrPath_.c_str(),nrHash)!=S_OK||
-           GetModuleHandleW(L"nvngx_dlss.dll")||GetModuleHandleW(L"nvngx_dlssnr.dll")||GetModuleHandleW(L"sl.interposer.dll"))return false;
+        srPath_=runtime/L"nvngx_dlss.dll";nrPath_=runtime/L"nvngx_dlssnr.dll";warpPath_=runtime/L"nvngx_latewarp.dll";
+        if(!srStaged||(nrEnabled_&&!nrStaged_)||srPin_.open(srPath_.c_str(),srHash)!=S_OK||
+           (nrStaged_&&nrPin_.open(nrPath_.c_str(),nrHash)!=S_OK)||
+           (warpStaged_&&(env(L"FC4_DIRECT_LATEWARP_CAPTURE")!=L"1"||warpPin_.open(warpPath_.c_str(),warpHash)!=S_OK))||
+           GetModuleHandleW(L"nvngx_dlss.dll")||GetModuleHandleW(L"nvngx_dlssnr.dll")||
+           GetModuleHandleW(L"nvngx_latewarp.dll")||GetModuleHandleW(L"sl.interposer.dll")||GetModuleHandleW(L"sl.dlss_nr.dll"))return false;
         ComPtr<ID3D11Device> d11;ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;DXGI_ADAPTER_DESC ad{};
         c->GetDevice(d11.GetAddressOf());
         if(!d11||FAILED(d11.As(&dx))||FAILED(dx->GetAdapter(adapter.GetAddressOf()))||
@@ -359,9 +370,21 @@ private:
         info.Identifier.v.ProjectDesc.EngineVersion="FC4Enhanced-HybridPre";info.ApplicationDataPath=data_.c_str();info.FeatureInfo=&common_;
         if(!featureSupport(adapter.Get(),info,NVSDK_NGX_Feature_SuperSampling)||!modules(false)||
            (nrEnabled_&&!featureSupport(adapter.Get(),info,NVSDK_NGX_Feature_Reserved18))||!modules(false))return false;
+        // The pinned official sample has D3D12 Latewarp helpers, but the
+        // general SDK parameter ABI is not yet validated on this adapter.
+        // Discover only on explicit capture opt-in; no feature allocation,
+        // no separate D3D11 session, and no change to SR/NR recipe.
+        const bool warpBefore=warpStaged_&&featureSupport(adapter.Get(),info,NVSDK_NGX_Feature_Reserved15);
+        if(!modules(false))return false;
         auto* d12=transport_->device12();if(!d12)return false;
         if(!ok(NVSDK_NGX_D3D12_Init_with_ProjectID(project_.c_str(),NVSDK_NGX_ENGINE_TYPE_CUSTOM,
             "FC4Enhanced-HybridPre",data_.c_str(),d12,&common_))||!modules(true))return false;
+        if(warpStaged_){
+            const bool warpAfter=featureSupport(adapter.Get(),info,NVSDK_NGX_Feature_Reserved15);
+            if(!modules(true)||d12->GetDeviceRemovedReason()!=S_OK)return false;
+            note(warpBefore&&warpAfter?"hybrid_latewarp_d3d12_requirements_supported discovery_only\r\n":
+                "hybrid_latewarp_d3d12_requirements_unproven discovery_only\r\n");
+        }
         return true;
     }
     bool allocateFeatures() {
@@ -470,11 +493,11 @@ private:
     }
     HybridTransport* transport_{};ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D12Resource> motion_,intermediate_,postDepth_;NrMotionExpand12 expansion_;PostGuides12 postGuides_;
-    fc4::VerifiedFile srPin_,nrPin_;fs::path srPath_,nrPath_;std::wstring directory_,data_;
+    fc4::VerifiedFile srPin_,nrPin_,warpPin_;fs::path srPath_,nrPath_,warpPath_;std::wstring directory_,data_;
     std::string project_;const wchar_t* paths_[1]{};NVSDK_NGX_FeatureCommonInfo common_{};
     NVSDK_NGX_Parameter* nrMap_{},*srMap_{};NVSDK_NGX_Handle* nr_{},*sr_{};
     const BackendInputs* current_{};UINT w_{},h_{},ow_{},oh_{};
-    char preset_{};bool ldr_{},post_{},nrEnabled_{true},attempted_{},session_{},ready_{},broken_{},first_{true};
+    char preset_{};bool ldr_{},post_{},nrEnabled_{true},nrStaged_{},warpStaged_{},attempted_{},session_{},ready_{},broken_{},first_{true};
 };
 }
 // Only the explicit experimental proxy selects these. Ownership is process lifetime,
