@@ -10,6 +10,7 @@
 #endif
 #include "enhanced_menu.hpp"
 #include "nr_hdr_guard_policy.hpp"
+#include "nr_model_policy.hpp"
 #include "../neural-rendering/nr_menu_selection.hpp"
 #ifndef FC4_DIRECT_TEST_PROXY
 #include "../native-runtime/game_build_guard.hpp"
@@ -276,11 +277,15 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     const auto choice=admitHybrid(request,hybridCompiled,flag(L"FC4_DIRECT_HYBRID_CONSENT"),
         menu.mode==1&&(cfg.quality||cfg.subres),cfg.jitter,copyStage()||cfg.diag||cfg.keepMask!=0);
     setNrGuardPreferences(menu.nrStrength,menu.nrLimit,menu.nrHighlights);
+    setNrModelPreferences(menu.nrModelIntensity,menu.nrModelStructure,menu.nrModelTone,menu.nrModelSkin);
     cfg.hybrid=choice;
     Backend* backend=nullptr;
 #ifdef FC4_DIRECT_HYBRID_EXPERIMENT
-    if(choice==HybridAdmission::pre)backend=createHybridPreBackend(cfg.subres);
-    else if(choice==HybridAdmission::post)backend=createHybridPostBackend(cfg.subres);
+    const bool photo=nrPhotometricAllowed(menu.nrPhotometric,cfg.subres);
+    if(choice==HybridAdmission::pre||choice==HybridAdmission::post)
+        proxyNote("proxy_nr_photometric requested=%d effective=%d ldr=%d experimental=1",menu.nrPhotometric,int(photo),int(cfg.subres));
+    if(choice==HybridAdmission::pre)backend=createHybridPreBackend(cfg.subres,photo);
+    else if(choice==HybridAdmission::post)backend=createHybridPostBackend(cfg.subres,photo);
     else if(choice==HybridAdmission::srOnly)backend=createHybridSrBackend(cfg.subres);
     if(choice==HybridAdmission::pre||choice==HybridAdmission::post||choice==HybridAdmission::srOnly) {
         // Immutable backend for this process. Never instantiate native NGX

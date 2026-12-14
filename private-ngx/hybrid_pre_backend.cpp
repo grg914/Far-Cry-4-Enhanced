@@ -6,6 +6,7 @@
 #include "../direct-dlaa/hybrid_guide_policy.hpp"
 #include "../direct-dlaa/nr_hdr_guard_policy.hpp"
 #include "../direct-dlaa/nr_photometric_shader.hpp"
+#include "../direct-dlaa/nr_model_policy.hpp"
 #include "../direct-dlaa/nr_temporal_metrics.hpp"
 #include "../src/streamline_loader.hpp"
 #include "../src/dunia_latewarp.hpp"
@@ -308,7 +309,7 @@ struct NrHdrGuard12 {
 class HybridPreBackend final:public Backend {
 public:
     explicit HybridPreBackend(bool ldr,bool post=false,bool nr=true,bool qualify=false,bool continuous=false,bool photo=false) noexcept:
-        qualifyNr_(qualify),continuousNr_(qualify&&continuous),photometric_(qualify&&photo&&!ldr&&nr),ldr_(ldr),post_(post),nrEnabled_(nr){}
+        qualifyNr_(qualify),continuousNr_(qualify&&continuous),photometric_(photo&&!ldr&&nr),ldr_(ldr),post_(post),nrEnabled_(nr){}
     // Process-lifetime owner. Never switch to the native backend or re-init
     // another NGX session after uncertain create/evaluate/retirement.
     HRESULT prepare(ID3D11DeviceContext* c,UINT w,UINT h,UINT ow,UINT oh) noexcept override {
@@ -339,7 +340,8 @@ public:
             if(!modules(true))return stop(E_FAIL);
             first_=true;ready_=true;
             if(nrEnabled_)note("hybrid_nr_hdr_guard active configurable=1 alpha_preserved=1 reset_only=1\r\n");
-            if(photometric_)note("hybrid_nr_photometric fixed_white=1 srgb_proxy=1 private_qualification_only\r\n");
+            if(photometric_)note(qualifyNr_?"hybrid_nr_photometric fixed_white=1 srgb_proxy=1 private_qualification_only\r\n":
+                "hybrid_nr_photometric fixed_white=1 srgb_proxy=1 live_experimental_reset_only\r\n");
             note(!nrEnabled_?"hybrid_backend_ready sr_only\r\n":post_?"hybrid_backend_ready post\r\n":"hybrid_backend_ready pre\r\n");return S_OK;
         }catch(...){return stop(E_FAIL);}
     }
@@ -355,6 +357,13 @@ public:
                 const auto p=nrGuardParameters(snapshot);
                 char line[180];std::snprintf(line,sizeof(line),"hybrid_nr_guard strength=%.2f limit=%.2f fade=%.2f..%.2f sr_reset=1\r\n",
                     double(p.strength),double(p.limit),double(p.fadeStart),double(p.fadeEnd));note(line);
+            }
+            if(photometric_){
+                const auto model=qualifyNr_?nrModelPack(4,4,0,0):nrModelSnapshot();
+                if(model!=modelSnapshot_){modelSnapshot_=model;effective.reset=true;
+                    const auto tuning=nrModelTuning(model);char line[180];
+                    std::snprintf(line,sizeof(line),"hybrid_nr_model intensity=%.2f structure=%.2f tone=%.2f skin=%.2f sr_reset=1\r\n",
+                        double(tuning.intensity),double(tuning.structure),double(tuning.tone),double(tuning.skin));note(line);}
             }
             current_=&effective;
             const bool audit=first_||effective.reset;
@@ -735,11 +744,12 @@ private:
             NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Color",proxy);
             // Exact keys/types seen in the pinned community implementation.
             // Explicit experimental defaults; no speculative exposure ABI.
-            NVSDK_NGX_Parameter_SetF(p,"DLSSNR.Intensity",1.f);
+            const auto tuning=nrModelTuning(modelSnapshot_);
+            NVSDK_NGX_Parameter_SetF(p,"DLSSNR.Intensity",tuning.intensity);
             NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Style",0u);
-            NVSDK_NGX_Parameter_SetF(p,"DLSSNR.LocalStructureStrength",1.f);
-            NVSDK_NGX_Parameter_SetF(p,"DLSSNR.LocalToneStrength",0.f);
-            NVSDK_NGX_Parameter_SetF(p,"DLSSNR.SkinStructureStrength",-1.f);
+            NVSDK_NGX_Parameter_SetF(p,"DLSSNR.LocalStructureStrength",tuning.structure);
+            NVSDK_NGX_Parameter_SetF(p,"DLSSNR.LocalToneStrength",tuning.tone);
+            NVSDK_NGX_Parameter_SetF(p,"DLSSNR.SkinStructureStrength",tuning.skin);
             NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.UseAutoMask",1u);
         }
         transition(list,raw,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -794,15 +804,15 @@ private:
     ComPtr<ID3D12Resource> nrReadback_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT nrLayout_{};
     UINT64 nrReadbackBytes_{};unsigned nrAuditFrame_{};std::vector<std::uint16_t> nrPrior_;
     bool qualifyNr_{},continuousNr_{},photometric_{};
-    std::uint32_t guardSnapshot_{UINT32_MAX};
+    std::uint32_t guardSnapshot_{UINT32_MAX},modelSnapshot_{UINT32_MAX};
     const BackendInputs* current_{};UINT w_{},h_{},ow_{},oh_{};
     char preset_{};bool ldr_{},post_{},nrEnabled_{true},nrStaged_{},warpStaged_{},attempted_{},session_{},ready_{},broken_{},first_{true};
 };
 }
 // Only the explicit experimental proxy selects these. Ownership is process lifetime,
 // same convention as createBackend in the established direct route.
-Backend* createHybridPreBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr);}
-Backend* createHybridPostBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr,true);}
+Backend* createHybridPreBackend(bool ldr,bool photometric) noexcept {return new(std::nothrow) HybridPreBackend(ldr,false,true,false,false,photometric);}
+Backend* createHybridPostBackend(bool ldr,bool photometric) noexcept {return new(std::nothrow) HybridPreBackend(ldr,true,true,false,false,photometric);}
 Backend* createHybridSrBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr,false,false);}
 Backend* createHybridNrTemporalQualification(bool post,bool continuous,bool photometric) noexcept {
     return new(std::nothrow) HybridPreBackend(false,post,true,true,continuous,photometric);

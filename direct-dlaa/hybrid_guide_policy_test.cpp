@@ -1,6 +1,7 @@
 #include "nr_temporal_metrics.hpp"
 #include "hybrid_guide_policy.hpp"
 #include "nr_hdr_guard_policy.hpp"
+#include "nr_model_policy.hpp"
 #include <limits>
 #include <cstdio>
 using namespace fc4direct;
@@ -75,6 +76,14 @@ int main(){
     constexpr float bounds[]{.05f,.10f,.20f,.40f,.60f,.80f,1.f};
     for(int i=0;i<7;++i)if(nrGuardParameters(nrGuardPack(4,i,1)).limit!=bounds[i])return 17;
     if(nrGuardPack(1,1,1)!=41u||nrGuardPack(4,7,1)!=41u||nrGuardParameters(0xffu).limit!=.1f)return 18;
+    if(!nrPhotometricAllowed(1,false)||nrPhotometricAllowed(1,true)||nrPhotometricAllowed(0,false))return 25;
+    for(int i=0;i<5;++i)for(int j=0;j<5;++j)for(int t=0;t<5;++t)for(int k=0;k<6;++k){
+        auto p=nrModelPack(i,j,t,k);setNrModelPreferences(i,j,t,k);
+        auto v=nrModelTuning(nrModelSnapshot());
+        if(nrModelSnapshot()!=p||v.intensity!=i*.25f||v.structure!=j*.25f||v.tone!=t*.25f||v.skin!=(k?(k-1)*.25f:-1.f))return 26;
+    }
+    if(nrModelPack(5,0,0,0)!=36u||nrModelTuning(0xffffu).skin!=-1.f)return 27;
+    setNrModelPreferences(4,4,0,0);
     setNrGuardPreferences(1,1,1);
     std::puts("Post guide center mapping, UV scale, preset and NR HDR safety envelope passed.");return 0;
 }

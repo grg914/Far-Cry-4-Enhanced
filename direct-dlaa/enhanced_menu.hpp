@@ -61,6 +61,11 @@ struct Settings {
     int nrStrength{1}; // 0/25/50/75/100 percent, live
     int nrLimit{1}; // 5/10/20/40/60/80/100 percent RGB edit bound, live
     int nrHighlights{1}; // strong / standard / light, live
+    int nrPhotometric{0}; // 0 legacy, 1 experimental HDR proxy, restart
+    int nrModelIntensity{4}; // 0..100%, live in photometric mode
+    int nrModelStructure{4};
+    int nrModelTone{0};
+    int nrModelSkin{0}; // auto, then 0..100%
     int waterColor{0}; // Pass 273: vibrant water package of the owner's Golden Path file: 0 game, 1 on (next launch, fc4e_mods.ps1)
 };
 
@@ -83,8 +88,8 @@ HRESULT install(const Settings& active, bool diagnostic = false) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 45;
-// Row 0..44 of an entry index, false for the game's own entries.
+constexpr int kRows = 50;
+// Row 0..49 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
 Settings withValue(Settings s, int row, int value) noexcept;
