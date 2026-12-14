@@ -8,7 +8,7 @@ Texture2D<float4> Full:register(t0);
 Texture2D<float4> SmallBase:register(t1);
 Texture2D<float4> SmallAnswer:register(t2);
 RWTexture2D<float4> Result:register(u0);
-cbuffer Guard:register(b0){float Strength;float Limit;float FadeStart;float FadeEnd;};
+cbuffer Guard:register(b0){float Strength;float Limit;float FadeStart;float FadeEnd;float RasterX;float RasterY;float Reserved0;float Reserved1;};
 float peak3(float3 v){return max(v.r,max(v.g,v.b));}
 [numthreads(8,8,1)]
 void downsample(uint3 id:SV_DispatchThreadID){
@@ -28,13 +28,12 @@ void downsample(uint3 id:SV_DispatchThreadID){
     }
     Result[id.xy]=sum/max(area,1e-6);
 }
-[numthreads(8,8,1)]
-void residual(uint3 id:SV_DispatchThreadID){
+void resolveResidual(uint3 id,float2 raster){
     uint w,h,sw,sh;Result.GetDimensions(w,h);SmallBase.GetDimensions(sw,sh);
     if(id.x>=w||id.y>=h)return;
     float4 r=Full.Load(int3(id.xy,0));
     if(Strength==0||!all(isfinite(r.rgb))||any(r.rgb<0)){Result[id.xy]=r;return;}
-    float2 p=(float2(id.xy)+.5)*float2(sw,sh)/float2(w,h)-.5;
+    float2 p=(float2(id.xy)+.5)*float2(sw,sh)/float2(w,h)-.5+raster;
     int2 base=int2(floor(p));float2 f=frac(p);
     float3 delta=0;float peak=peak3(r.rgb);
     [unroll] for(int y=0;y<2;++y) [unroll] for(int x=0;x<2;++x){
@@ -55,5 +54,9 @@ void residual(uint3 id:SV_DispatchThreadID){
     [unroll] for(uint k=0;k<3;++k)if(delta[k]<0)gain=min(gain,r[k]/(-delta[k]));
     Result[id.xy]=float4(max(r.rgb+gain*delta,0),r.a);
 }
+[numthreads(8,8,1)]
+void residual(uint3 id:SV_DispatchThreadID){resolveResidual(id,float2(0,0));}
+[numthreads(8,8,1)]
+void deferred(uint3 id:SV_DispatchThreadID){resolveResidual(id,float2(RasterX,RasterY));}
 )";
 }

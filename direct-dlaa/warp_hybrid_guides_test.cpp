@@ -136,9 +136,9 @@ bool photometricPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
     using P=std::array<float,4>;
     constexpr UINT w=4,h=1;
     const std::array<P,w> original{{{.20f,.10f,.05f,.25f},{4.f,2.f,1.f,.5f},{-.25f,.1f,.05f,.75f},{0.f,0.f,0.f,1.f}}};
-    ComPtr<ID3D11ComputeShader> shaders[3];
-    const char* entries[]{"encode","resolve","meter"};
-    for(unsigned i=0;i<3;++i){
+    ComPtr<ID3D11ComputeShader> shaders[4];
+    const char* entries[]{"encode","resolve","meter","clampPass"};
+    for(unsigned i=0;i<4;++i){
         ComPtr<ID3DBlob> code;
         if(FAILED(D3DCompile(nrPhotometricShader,sizeof(nrPhotometricShader)-1,nullptr,nullptr,nullptr,entries[i],"cs_5_0",
             D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code.GetAddressOf(),nullptr))||
@@ -221,8 +221,8 @@ bool reducedPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
     std::array<P,sw*sh> reducedBase{},answer{};
     for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){const float v=.1f+.02f*((x+y)%2);original[y*w+x]={v,v*.5f,v*.25f,.25f};}
     original[0]={-.25f,.1f,.05f,.75f};
-    ComPtr<ID3D11ComputeShader> shader[2];const char* entries[]{"downsample","residual"};
-    for(unsigned i=0;i<2;++i){ComPtr<ID3DBlob> code;
+    ComPtr<ID3D11ComputeShader> shader[3];const char* entries[]{"downsample","residual","deferred"};
+    for(unsigned i=0;i<3;++i){ComPtr<ID3DBlob> code;
         if(FAILED(D3DCompile(nrReducedShader,sizeof(nrReducedShader)-1,nullptr,nullptr,nullptr,entries[i],"cs_5_0",0,0,code.GetAddressOf(),nullptr))||
            FAILED(d->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,shader[i].GetAddressOf())))return false;
     }

@@ -322,8 +322,8 @@ struct NrHdrGuard12 {
 
 class HybridPreBackend final:public Backend {
 public:
-    explicit HybridPreBackend(bool ldr,bool post=false,bool nr=true,bool qualify=false,bool continuous=false,bool photo=false,bool reduced=false,unsigned modelPreset=0) noexcept:
-        qualifyNr_(qualify),continuousNr_(qualify&&continuous),photometric_(photo&&!ldr&&nr),reduced_(reduced&&photo&&!ldr&&nr&&post&&!qualify),modelPreset_(nrModelPresetValue(int(modelPreset),photo&&!ldr&&nr)),ldr_(ldr),post_(post),nrEnabled_(nr){}
+    explicit HybridPreBackend(bool ldr,bool post=false,bool nr=true,bool qualify=false,bool continuous=false,bool photo=false,bool reduced=false,unsigned modelPreset=0,bool deferred=false,unsigned passes=1) noexcept:
+        qualifyNr_(qualify),continuousNr_(qualify&&continuous),photometric_(photo&&!ldr&&nr),reduced_(reduced&&photo&&!ldr&&nr&&post&&!qualify),deferred_(deferred&&photo&&!ldr&&nr&&!post),modelPreset_(nrModelPresetValue(int(modelPreset),photo&&!ldr&&nr)),passes_(photo&&!ldr&&nr&&passes==2?2u:1u),ldr_(ldr),post_(post),nrEnabled_(nr){}
     // Process-lifetime owner. Never switch to the native backend or re-init
     // another NGX session after uncertain create/evaluate/retirement.
     HRESULT prepare(ID3D11DeviceContext* c,UINT w,UINT h,UINT ow,UINT oh) noexcept override {
@@ -347,10 +347,12 @@ public:
                 session_=true;
             }
             w_=w;h_=h;ow_=ow;oh_=oh;
-            if(reduced_&&!nrReducedExtent(w_,h_,ow_,oh_))return stop(E_INVALIDARG);
+            if((reduced_||deferred_)&&!nrReducedExtent(w_,h_,ow_,oh_))return stop(E_INVALIDARG);
             if(!allocateFeatures())return stop(E_FAIL);
             HRESULT hr=S_OK;
-            if(nrEnabled_) {hr=transport_->setup(&createNR,this);if(FAILED(hr))return stop(hr);}
+            if(nrEnabled_) {hr=transport_->setup(&createNR,this);if(FAILED(hr))return stop(hr);
+                if(passes_==2){hr=transport_->setup(&createNR2,this);if(FAILED(hr))return stop(hr);}}
+            if(deferred_)note("hybrid_nr_deferred_pre original_sr=1 paired_residual=1 experimental\r\n");
             hr=transport_->setup(&createSR,this);if(FAILED(hr))return stop(hr);
             if(!modules(true))return stop(E_FAIL);
             first_=true;ready_=true;
@@ -415,7 +417,7 @@ public:
         try {
             if(!warpModules())return false;
             const auto format=b.fp16Qualification?DXGI_FORMAT_R16G16B16A16_FLOAT:DXGI_FORMAT_R8G8B8A8_UNORM;
-            if(warp_)return transport_->warpColorFormat()==format&&warpMap_&&warpMap_!=srMap_&&warpMap_!=nrMap_&&warp_!=sr_&&warp_!=nr_;
+            if(warp_)return transport_->warpColorFormat()==format&&warpMap_&&warpMap_!=srMap_&&warpMap_!=nrMap_&&warpMap_!=nrMap2_&&warp_!=sr_&&warp_!=nr_&&warp_!=nr2_;
             if(warpMap_||FAILED(transport_->prepareWarp(c,w,h,format)))return false;
             if(FAILED(transport_->setup(&createWarp,this))||!warpModules()){stop(E_FAIL);return false;}
             return true;
@@ -424,7 +426,7 @@ public:
     bool evaluateLatewarp(ID3D11DeviceContext* c,const fc4warp::Inputs<ID3D11Texture2D>& in,
                          const WarpLiveBoundary& b)noexcept override {
         if(!b.verified()||b.nativeWithoutSr||b.frame!=in.frame||!fc4warp::newerFrame(warpFrame_,in.frame)||
-           !ready_||broken_||!warp_||!warpMap_||warp_==sr_||warp_==nr_||warpMap_==srMap_||warpMap_==nrMap_||
+           !ready_||broken_||!warp_||!warpMap_||warp_==sr_||warp_==nr_||warp_==nr2_||warpMap_==srMap_||warpMap_==nrMap_||warpMap_==nrMap2_||
            !transport_||!fc4nr::sameObject(c,context_.Get())||
            in.width!=ow_||in.height!=oh_||in.depthConvention!=fc4warp::DepthConvention::reverseZ||
            transport_->warpColorFormat()!=(b.fp16Qualification?DXGI_FORMAT_R16G16B16A16_FLOAT:DXGI_FORMAT_R8G8B8A8_UNORM))return false;
@@ -484,8 +486,8 @@ private:
     bool releaseWarp() {
         if(!transport_||!transport_->retired())return false;
         if(warp_||warpMap_){
-            if(!warpModules()||!warp_||!warpMap_||warp_==sr_||warp_==nr_||
-               warpMap_==srMap_||warpMap_==nrMap_)return false;
+            if(!warpModules()||!warp_||!warpMap_||warp_==sr_||warp_==nr_||warp_==nr2_||
+               warpMap_==srMap_||warpMap_==nrMap_||warpMap_==nrMap2_)return false;
             if(!ok(NVSDK_NGX_D3D12_ReleaseFeature(warp_)))return false;
             warp_=nullptr;
             if(!ok(NVSDK_NGX_D3D12_DestroyParameters(warpMap_)))return false;
@@ -497,11 +499,11 @@ private:
         auto& b=*static_cast<HybridPreBackend*>(self);
         try {
             if(!b.warpModules()||b.warp_||b.warpMap_||!ok(NVSDK_NGX_D3D12_AllocateParameters(&b.warpMap_))||
-               !b.warpMap_||b.warpMap_==b.srMap_||b.warpMap_==b.nrMap_)return E_FAIL;
+               !b.warpMap_||b.warpMap_==b.srMap_||b.warpMap_==b.nrMap_||b.warpMap_==b.nrMap2_)return E_FAIL;
             WarpSink12 sink{b.warpMap_};
             if(!fc4warp::writeCreation(sink,b.ow_,b.oh_))return E_FAIL;
             return ok(NVSDK_NGX_D3D12_CreateFeature(list,NVSDK_NGX_Feature_Reserved15,b.warpMap_,&b.warp_))&&
-                b.warp_&&b.warp_!=b.sr_&&b.warp_!=b.nr_&&b.warpModules()?S_OK:E_FAIL;
+                b.warp_&&b.warp_!=b.sr_&&b.warp_!=b.nr_&&b.warp_!=b.nr2_&&b.warpModules()?S_OK:E_FAIL;
         }catch(...){return E_FAIL;}
     }
     static HRESULT recordWarp(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::WarpResources& r)noexcept {
@@ -521,6 +523,11 @@ private:
            !sr_||(nrEnabled_&&!nr_)||!srMap_||!nrMap_||sr_==nr_||srMap_==nrMap_)return false;
         ready_=false;
         if(!releaseWarp())return false;
+        if(passes_==2&&(!nr2_||!nrMap2_||nr2_==nr_||nr2_==sr_||nrMap2_==nrMap_||nrMap2_==srMap_))return false;
+        if(nr2_&&!ok(NVSDK_NGX_D3D12_ReleaseFeature(nr2_)))return false;
+        nr2_=nullptr;
+        if(nrMap2_&&!ok(NVSDK_NGX_D3D12_DestroyParameters(nrMap2_)))return false;
+        nrMap2_=nullptr;
         if(!ok(NVSDK_NGX_D3D12_ReleaseFeature(sr_)))return false;
         sr_=nullptr;
         if(nr_&&!ok(NVSDK_NGX_D3D12_ReleaseFeature(nr_)))return false;
@@ -533,7 +540,7 @@ private:
         // and descriptor heaps. Same NGX session/device remains resident.
         expansion_=NrMotionExpand12{};
         postGuides_=PostGuides12{};
-        motion_.Reset();intermediate_.Reset();postDepth_.Reset();nrRaw_.Reset();nrProxy_.Reset();nrWhite_.Reset();nrSmallBase_.Reset();nrSmallAnswer_.Reset();nrGuard_=NrHdrGuard12{};nrEncoder_=NrHdrGuard12{};nrMeter_=NrHdrGuard12{};nrDown_=NrHdrGuard12{};nrResidual_=NrHdrGuard12{};
+        motion_.Reset();intermediate_.Reset();postDepth_.Reset();nrRaw_.Reset();nrProxy_.Reset();nrWhite_.Reset();nrSmallBase_.Reset();nrSmallAnswer_.Reset();nrRaw2_.Reset();nrPassInput_.Reset();nrSecond_=NrHdrGuard12{};nrPassClamp_=NrHdrGuard12{};nrGuard_=NrHdrGuard12{};nrEncoder_=NrHdrGuard12{};nrMeter_=NrHdrGuard12{};nrDown_=NrHdrGuard12{};nrResidual_=NrHdrGuard12{};
         nrReadback_.Reset();nrPrior_.clear();nrAuditFrame_=0;nrLayout_={};nrReadbackBytes_=0;
         first_=true;return modules(true);
     }
@@ -633,7 +640,7 @@ private:
     UINT modelHeight()const noexcept{return post_&&!reduced_?oh_:h_;}
     bool allocateFeatures() {
         auto* d12=transport_->device12();
-        if(!d12||nrMap_||srMap_||nr_||sr_||motion_||intermediate_||postDepth_||nrRaw_||nrProxy_||nrWhite_||nrSmallBase_||nrSmallAnswer_)return false;
+        if(!d12||nrMap_||srMap_||nr_||sr_||motion_||intermediate_||postDepth_||nrRaw_||nrProxy_||nrWhite_||nrSmallBase_||nrSmallAnswer_||nrRaw2_||nrPassInput_||nrMap2_||nr2_)return false;
         if(!ok(NVSDK_NGX_D3D12_GetCapabilityParameters(&nrMap_))||!nrMap_)return false;
         int srAvailable=0;
         if(!ok(NVSDK_NGX_Parameter_GetI(nrMap_,NVSDK_NGX_Parameter_SuperSampling_Available,&srAvailable))||srAvailable!=1)return false;
@@ -647,7 +654,7 @@ private:
         modelSnapshot_=qualifyNr_?nrModelPack(4,4,0,0):nrModelSnapshot();
         const UINT nw=modelWidth(),nh=modelHeight();
         return privateTexture(d12,DXGI_FORMAT_R32G32_FLOAT,nw,nh,motion_)&&
-            privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,post_?ow_:w_,post_?oh_:h_,intermediate_)&&
+            privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,(post_||deferred_)?ow_:w_,(post_||deferred_)?oh_:h_,intermediate_)&&
             (!post_||privateTexture(d12,DXGI_FORMAT_R32_FLOAT,nw,nh,postDepth_))&&
             privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrRaw_)&&
             nrGuard_.open(d12,nrRaw_.Get(),photometric_?nrPhotometricShader:guardedNrShader,photometric_?"resolve":"main")&&
@@ -656,8 +663,12 @@ private:
                 privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,1,1,nrWhite_)&&
                 nrMeter_.open(d12,nrRaw_.Get(),nrPhotometricShader,"meter")))&&
             (!reduced_||(privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrSmallBase_)&&
-                privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrSmallAnswer_)&&
-                nrDown_.open(d12,nrRaw_.Get(),nrReducedShader,"downsample")&&nrResidual_.open(d12,nrRaw_.Get(),nrReducedShader,"residual")))&&
+                nrDown_.open(d12,nrRaw_.Get(),nrReducedShader,"downsample")))&&
+            (!(reduced_||deferred_)||(privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrSmallAnswer_)&&
+                nrResidual_.open(d12,nrRaw_.Get(),nrReducedShader,deferred_?"deferred":"residual")))&&
+            (passes_!=2||(privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrRaw2_)&&
+                privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrPassInput_)&&
+                nrSecond_.open(d12,nrRaw2_.Get())&&nrPassClamp_.open(d12,nrRaw_.Get(),nrPhotometricShader,"clampPass")))&&
             (!qualifyNr_||openNrAudit(d12));
     }
     void setModelTuning(NVSDK_NGX_Parameter* p) const noexcept {
@@ -668,6 +679,24 @@ private:
         NVSDK_NGX_Parameter_SetF(p,"DLSSNR.LocalToneStrength",tuning.tone);
         NVSDK_NGX_Parameter_SetF(p,"DLSSNR.SkinStructureStrength",tuning.skin);
         NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.UseAutoMask",1u);
+    }
+    static HRESULT createNR2(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources&) noexcept {
+        auto& b=*static_cast<HybridPreBackend*>(self);
+        try {
+            if(!b.photometric_||!b.nr_||!b.nrMap_||b.nr2_||b.nrMap2_||!b.modules(true)||
+               !ok(NVSDK_NGX_D3D12_AllocateParameters(&b.nrMap2_))||!b.nrMap2_||b.nrMap2_==b.nrMap_)return E_FAIL;
+            auto* p=b.nrMap2_;
+            NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Enabled",1u);
+            NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Width",b.modelWidth());
+            NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Height",b.modelHeight());
+            NVSDK_NGX_Parameter_SetUI(p,NVSDK_NGX_Parameter_CreationNodeMask,1u);
+            NVSDK_NGX_Parameter_SetUI(p,NVSDK_NGX_Parameter_VisibilityNodeMask,1u);
+            NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Hint.Render.Preset",b.modelPreset_);
+            b.setModelTuning(p);
+            const auto result=NVSDK_NGX_D3D12_CreateFeature(list,NVSDK_NGX_Feature_Reserved18,p,&b.nr2_);
+            char line[160];std::snprintf(line,sizeof(line),"hybrid_nr_model_create preset_requested=%u pass=2 result=0x%08x\r\n",b.modelPreset_,unsigned(result));note(line);
+            return ok(result)&&b.nr2_&&b.nr2_!=b.nr_&&b.modules(true)?S_OK:E_FAIL;
+        }catch(...){return E_FAIL;}
     }
     static HRESULT createNR(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
         auto& b=*static_cast<HybridPreBackend*>(self);
@@ -694,7 +723,7 @@ private:
     static HRESULT createSR(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources&) noexcept {
         auto& b=*static_cast<HybridPreBackend*>(self);
         try {
-            if(!b.modules(true)||!ok(NVSDK_NGX_D3D12_AllocateParameters(&b.srMap_))||!b.srMap_||b.srMap_==b.nrMap_)return E_FAIL;
+            if(!b.modules(true)||!ok(NVSDK_NGX_D3D12_AllocateParameters(&b.srMap_))||!b.srMap_||b.srMap_==b.nrMap_||(b.nrMap2_&&b.srMap_==b.nrMap2_))return E_FAIL;
             NVSDK_NGX_DLSS_Create_Params create{};
             create.Feature.InWidth=b.w_;create.Feature.InHeight=b.h_;
             create.Feature.InTargetWidth=b.ow_;create.Feature.InTargetHeight=b.oh_;
@@ -703,7 +732,7 @@ private:
             if(!b.ldr_)create.InFeatureCreateFlags|=NVSDK_NGX_DLSS_Feature_Flags_IsHDR|NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
             NVSDK_NGX_Parameter_SetUI(b.srMap_,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
                 b.preset_=='K'?NVSDK_NGX_DLSS_Hint_Render_Preset_K:b.preset_=='L'?NVSDK_NGX_DLSS_Hint_Render_Preset_L:NVSDK_NGX_DLSS_Hint_Render_Preset_M);
-            return ok(NGX_D3D12_CREATE_DLSS_EXT(list,1,1,&b.sr_,b.srMap_,&create))&&b.sr_&&b.sr_!=b.nr_&&b.modules(true)?S_OK:E_FAIL;
+            return ok(NGX_D3D12_CREATE_DLSS_EXT(list,1,1,&b.sr_,b.srMap_,&create))&&b.sr_&&b.sr_!=b.nr_&&(!b.nr2_||b.sr_!=b.nr2_)&&b.modules(true)?S_OK:E_FAIL;
         }catch(...){return E_FAIL;}
     }
     bool recordSR(ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r,
@@ -764,10 +793,7 @@ private:
         const float sx=guideScale(in.mvScaleX,w_,nw),sy=guideScale(in.mvScaleY,h_,nh);
         if(!std::isfinite(sx)||!std::isfinite(sy))return false;
         auto* p=nrMap_;
-        // Explicitly scoped model proxy, never passed to the SR path.
-        NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Color",color);
-        NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Depth",depth);
-        NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.MVec",motion_.Get());
+        ID3D12Resource* modelInput=color;
         // Keep raw NR pixels out of the SR history / presented image.
         const auto settings=nrGuardParameters(guardSnapshot_);
         if(!runNr())return false;
@@ -787,23 +813,40 @@ private:
             // descriptors still needed by the queued encode dispatch.
             if(!nrEncoder_.record(device,list,color,raw,proxy,settings,white,photo))return false;
             transition(list,proxy,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-            NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Color",proxy);
+            modelInput=proxy;
             // Exact keys/types seen in the pinned community implementation.
             // Explicit experimental defaults; no speculative exposure ABI.
-            setModelTuning(p);
         }
-        transition(list,raw,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        if(!nrGuard_.poison(device,list,raw))return false;
-        NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Output",raw);
-        NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Enabled",1u);
-        NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.DepthInverted",1u);
-        // Live instances are always reset-only. Isolated probe can test continuity.
-        NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Reset",(!continuousNr_||first_||in.reset)?1u:0u);
-        NVSDK_NGX_Parameter_SetF(p,"DLSSNR.MVecScaleX",sx);
-        NVSDK_NGX_Parameter_SetF(p,"DLSSNR.MVecScaleY",sy);
-        probeRegions(p,nw,nh);
-        if(!ok(NVSDK_NGX_D3D12_EvaluateFeature(list,nr_,p,nullptr))||!modules(true))return false;
-        transition(list,raw,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        auto evaluateModel=[&](NVSDK_NGX_Parameter* map,NVSDK_NGX_Handle* feature,ID3D12Resource* input,
+                                  ID3D12Resource* result,NrHdrGuard12& poison){
+            if(!map||!feature||!input||!result||input==result)return false;
+            transition(list,result,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if(!poison.poison(device,list,result))return false;
+            NVSDK_NGX_Parameter_SetD3d12Resource(map,"DLSSNR.Color",input);
+            NVSDK_NGX_Parameter_SetD3d12Resource(map,"DLSSNR.Depth",depth);
+            NVSDK_NGX_Parameter_SetD3d12Resource(map,"DLSSNR.MVec",motion_.Get());
+            NVSDK_NGX_Parameter_SetD3d12Resource(map,"DLSSNR.Output",result);
+            NVSDK_NGX_Parameter_SetUI(map,"DLSSNR.Enabled",1u);
+            NVSDK_NGX_Parameter_SetUI(map,"DLSSNR.DepthInverted",1u);
+            NVSDK_NGX_Parameter_SetUI(map,"DLSSNR.Reset",(!continuousNr_||first_||in.reset)?1u:0u);
+            NVSDK_NGX_Parameter_SetF(map,"DLSSNR.MVecScaleX",sx);
+            NVSDK_NGX_Parameter_SetF(map,"DLSSNR.MVecScaleY",sy);
+            if(photometric_)setModelTuning(map);
+            probeRegions(map,nw,nh);
+            if(!ok(NVSDK_NGX_D3D12_EvaluateFeature(list,feature,map,nullptr))||!modules(true))return false;
+            transition(list,result,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            return true;
+        };
+        if(!evaluateModel(p,nr_,modelInput,raw,nrGuard_))return false;
+        if(passes_==2){
+            auto* next=nrPassInput_.Get();auto* answer=nrRaw2_.Get();
+            if(!next||!answer||!photometric_||!nr2_||nr2_==nr_||!nrMap2_||nrMap2_==p)return false;
+            transition(list,next,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if(!nrPassClamp_.record(device,list,modelInput,raw,next,settings))return false;
+            transition(list,next,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            if(!evaluateModel(nrMap2_,nr2_,next,answer,nrSecond_))return false;
+            raw=answer;
+        }
         return copyRawNr(list,raw)&&nrGuard_.record(device,list,color,raw,out,settings,photometric_?nrWhite_.Get():nullptr,nrPhotoControls(photoSnapshot_));
     }
     bool runNr() const noexcept {
@@ -815,7 +858,7 @@ private:
             if(!b.current_||(b.nrEnabled_&&!b.nr_)||!b.sr_||!b.modules(true))return E_FAIL;
             const auto& in=*b.current_;
             if(!b.runNr())return b.recordSR(list,r,r.color,r.output,in)?S_OK:E_FAIL;
-            auto* mid=b.intermediate_.Get();
+            auto* mid=b.deferred_?b.nrSmallAnswer_.Get():b.intermediate_.Get();
             transition(list,mid,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             const bool good=b.post_?b.recordSR(list,r,r.color,mid,in):
                 b.expansion_.record(list,b.motion_.Get(),b.w_,b.h_)&&b.recordNR(list,r.color,r.depth,mid,in);
@@ -829,6 +872,15 @@ private:
         try {
             if(!b.current_||!b.nr_||!b.sr_||!b.modules(true))return E_FAIL;
             const auto& in=*b.current_;auto* mid=b.intermediate_.Get();
+            if(b.deferred_){
+                auto* d=b.transport_->device12();auto* answer=b.nrSmallAnswer_.Get();
+                if(!d||!answer||!std::isfinite(in.rasterX)||!std::isfinite(in.rasterY)||std::abs(in.rasterX)>.5f||std::abs(in.rasterY)>.5f)return E_FAIL;
+                transition(list,mid,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                if(!b.recordSR(list,r,r.color,mid,in))return E_FAIL;
+                transition(list,mid,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                return b.nrResidual_.record(d,list,mid,r.color,r.output,nrGuardParameters(b.guardSnapshot_),answer,
+                    NrPhotoControls{in.rasterX,in.rasterY,0.f},NrGrid::residual)?S_OK:E_FAIL;
+            }
             if(b.reduced_){
                 auto* d=b.transport_->device12();auto* base=b.nrSmallBase_.Get();auto* answer=b.nrSmallAnswer_.Get();
                 const auto settings=nrGuardParameters(b.guardSnapshot_);
@@ -848,16 +900,16 @@ private:
         }catch(...){return E_FAIL;}
     }
     HybridTransport* transport_{};ComPtr<ID3D11DeviceContext> context_;
-    ComPtr<ID3D12Resource> motion_,intermediate_,postDepth_,nrRaw_,nrProxy_,nrWhite_,nrSmallBase_,nrSmallAnswer_;NrMotionExpand12 expansion_;PostGuides12 postGuides_;NrHdrGuard12 nrGuard_,nrEncoder_,nrMeter_,nrDown_,nrResidual_;
+    ComPtr<ID3D12Resource> motion_,intermediate_,postDepth_,nrRaw_,nrProxy_,nrWhite_,nrSmallBase_,nrSmallAnswer_,nrRaw2_,nrPassInput_;NrMotionExpand12 expansion_;PostGuides12 postGuides_;NrHdrGuard12 nrGuard_,nrEncoder_,nrMeter_,nrDown_,nrResidual_,nrSecond_,nrPassClamp_;
     fc4::VerifiedFile srPin_,nrPin_,warpPin_;fs::path srPath_,nrPath_,warpPath_;std::wstring directory_,data_;
     std::string project_;const wchar_t* paths_[1]{};NVSDK_NGX_FeatureCommonInfo common_{};
-    NVSDK_NGX_Parameter* nrMap_{},*srMap_{},*warpMap_{};NVSDK_NGX_Handle* nr_{},*sr_{},*warp_{};
+    NVSDK_NGX_Parameter* nrMap_{},*srMap_{},*warpMap_{},*nrMap2_{};NVSDK_NGX_Handle* nr_{},*sr_{},*warp_{},*nr2_{};
     alignas(16) std::array<std::array<float,16>,4> warpMatrices_{};
     unsigned warpFrame_{},warpPendingFrame_{};bool warpDiscovered_{};
     ComPtr<ID3D12Resource> nrReadback_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT nrLayout_{};
     UINT64 nrReadbackBytes_{};unsigned nrAuditFrame_{};std::vector<std::uint16_t> nrPrior_;
-    bool qualifyNr_{},continuousNr_{},photometric_{},reduced_{};
-    unsigned modelPreset_{};
+    bool qualifyNr_{},continuousNr_{},photometric_{},reduced_{},deferred_{};
+    unsigned modelPreset_{},passes_{1};
     std::uint32_t guardSnapshot_{UINT32_MAX},modelSnapshot_{UINT32_MAX},photoSnapshot_{UINT32_MAX};
     const BackendInputs* current_{};UINT w_{},h_{},ow_{},oh_{};
     char preset_{};bool ldr_{},post_{},nrEnabled_{true},nrStaged_{},warpStaged_{},attempted_{},session_{},ready_{},broken_{},first_{true};
@@ -865,11 +917,11 @@ private:
 }
 // Only the explicit experimental proxy selects these. Ownership is process lifetime,
 // same convention as createBackend in the established direct route.
-Backend* createHybridPreBackend(bool ldr,bool photometric,unsigned modelPreset) noexcept {return new(std::nothrow) HybridPreBackend(ldr,false,true,false,false,photometric,false,modelPreset);}
-Backend* createHybridPostBackend(bool ldr,bool photometric,bool reduced,unsigned modelPreset) noexcept {return new(std::nothrow) HybridPreBackend(ldr,true,true,false,false,photometric,reduced,modelPreset);}
+Backend* createHybridPreBackend(bool ldr,bool photometric,unsigned modelPreset,bool deferred,unsigned passes) noexcept {return new(std::nothrow) HybridPreBackend(ldr,false,true,false,false,photometric,false,modelPreset,deferred,passes);}
+Backend* createHybridPostBackend(bool ldr,bool photometric,bool reduced,unsigned modelPreset,unsigned passes) noexcept {return new(std::nothrow) HybridPreBackend(ldr,true,true,false,false,photometric,reduced,modelPreset,false,passes);}
 Backend* createHybridSrBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr,false,false);}
-Backend* createHybridNrTemporalQualification(bool post,bool continuous,bool photometric,unsigned modelPreset) noexcept {
-    return new(std::nothrow) HybridPreBackend(false,post,true,true,continuous,photometric,false,modelPreset);
+Backend* createHybridNrTemporalQualification(bool post,bool continuous,bool photometric,unsigned modelPreset,unsigned passes,bool deferred) noexcept {
+    return new(std::nothrow) HybridPreBackend(false,post,true,true,continuous,photometric,false,modelPreset,deferred,passes);
 }
 bool finishHybridQualification(Backend* backend,ID3D11DeviceContext* c) noexcept {
     auto* candidate=dynamic_cast<HybridPreBackend*>(backend);

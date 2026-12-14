@@ -73,6 +73,12 @@ void encode(uint3 id:SV_DispatchThreadID){
     Result[id.xy]=float4(proxy(max(v,0.0)/whitePoint()),1.0);
 }
 [numthreads(8,8,1)]
+void clampPass(uint3 id:SV_DispatchThreadID){
+    uint w,h;Result.GetDimensions(w,h);if(id.x>=w||id.y>=h)return;
+    float3 r=Reference.Load(int3(id.xy,0)).rgb,n=Candidate.Load(int3(id.xy,0)).rgb;
+    Result[id.xy]=float4(all(isfinite(n))&&all(n>=0)&&all(n<=1)?n:r,1.0);
+}
+[numthreads(8,8,1)]
 void resolve(uint3 id:SV_DispatchThreadID){
     uint w,h;Result.GetDimensions(w,h);if(id.x>=w||id.y>=h)return;
     float4 r=Reference.Load(int3(id.xy,0));

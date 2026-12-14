@@ -37,6 +37,8 @@ constexpr NrPhotoControls nrPhotoControls(std::uint32_t p=288u) noexcept {
 // HDR source. Never silently apply the HDR encoder to that route.
 constexpr bool nrPhotometricAllowed(int requested,bool ldr) noexcept {return requested==1&&!ldr;}
 constexpr unsigned nrModelPresetValue(int requested,bool photo) noexcept {return photo&&requested>=0&&requested<=2?unsigned(requested):0u;}
+constexpr bool nrDeferredPreAllowed(int requested,bool photo,bool post) noexcept {return requested==1&&photo&&!post;}
+constexpr unsigned nrPassCount(int requested,bool photo) noexcept {return photo&&requested==1?2u:1u;}
 constexpr bool nrReducedPostAllowed(int requested,bool photo,bool post) noexcept {return requested==1&&photo&&post;}
 constexpr bool nrReducedExtent(unsigned w,unsigned h,unsigned ow,unsigned oh) noexcept {
     return w&&h&&ow>w&&oh>h&&ow<=16384&&oh<=16384&&ow<=2ull*w&&oh<=2ull*h;

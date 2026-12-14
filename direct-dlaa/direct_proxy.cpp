@@ -286,11 +286,12 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     if(choice==HybridAdmission::pre||choice==HybridAdmission::post)
         proxyNote("proxy_nr_photometric requested=%d effective=%d ldr=%d experimental=1",menu.nrPhotometric,int(photo),int(cfg.subres));
     const unsigned modelPreset=nrModelPresetValue(menu.nrModelPreset,photo);
-    if(choice==HybridAdmission::pre)backend=createHybridPreBackend(cfg.subres,photo,modelPreset);
+    const unsigned passes=nrPassCount(menu.nrPasses,photo);
+    if(choice==HybridAdmission::pre)backend=createHybridPreBackend(cfg.subres,photo,modelPreset,nrDeferredPreAllowed(menu.nrDeferredPre,photo,false),passes);
     else if(choice==HybridAdmission::post){
         const bool reduced=nrReducedPostAllowed(menu.nrResolution,photo,true);
         proxyNote("proxy_nr_work_extent requested=%d render_extent=%d experimental=1",menu.nrResolution,int(reduced));
-        backend=createHybridPostBackend(cfg.subres,photo,reduced,modelPreset);
+        backend=createHybridPostBackend(cfg.subres,photo,reduced,modelPreset,passes);
     }
     else if(choice==HybridAdmission::srOnly)backend=createHybridSrBackend(cfg.subres);
     if(choice==HybridAdmission::pre||choice==HybridAdmission::post||choice==HybridAdmission::srOnly) {
