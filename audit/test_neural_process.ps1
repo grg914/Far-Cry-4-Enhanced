@@ -101,3 +101,24 @@ foreach ($bad in @(
     ($hdr+"`nhybrid_latewarp_fixed_hdr phase=identity pixels=2073600 mismatches=0 inputs_preserved=1")
 )) { if ((Get-FC4HybridLatewarpEvidence $bad -RequireFp16).all_required) { throw 'Invalid FP16 evidence accepted.' } }
 Write-Host 'Hybrid FP16 capability evidence: format, highlight counts and refusal passed.'
+
+$temporal=@('hybrid_nr_temporal_mode route=pre policy=continuous')
+foreach ($i in 0..5) {
+    $reset=if ($i%3 -eq 0) {1} else {0}
+    $compare=1-$reset
+    $temporal+="hybrid_nr_temporal_raw frame=$i reset=$reset pixels=921600 invalid=0 nonzero=921600 bright=450000 compare=$compare changed=0 mean_micro=0 max_micro=0"
+    $temporal+="hybrid_latewarp_sr_pixels phase=temporal_$i pixels=2073600 nonzero=2073600 invalid=0 varied=100000 inputs_preserved=1"
+    $temporal+="hybrid_nr_temporal_frame frame=$i returned=1 inputs_preserved=1"
+}
+$temporal=($temporal+@('hybrid_nr_temporal_execution_positive')) -join "`n"
+if (-not (Get-FC4NrTemporalEvidence $temporal pre continuous).all_required -or (Get-FC4NrTemporalEvidence $temporal pre reset).all_required) { throw 'NR temporal mode regression.' }
+foreach ($bad in @(
+    $temporal.Replace('frame=3 reset=1','frame=3 reset=0'),
+    $temporal.Replace('invalid=0','invalid=1'),
+    $temporal.Replace('changed=0','changed=921601'),
+    $temporal.Replace('mean_micro=0','mean_micro=1'),
+    $temporal.Replace('phase=temporal_2','phase=temporal_1'),
+    $temporal.Replace('hybrid_nr_temporal_frame frame=5','missing_frame frame=5'),
+    ($temporal+"`nhybrid_nr_temporal_execution_positive")
+)) { if ((Get-FC4NrTemporalEvidence $bad pre continuous).all_required) { throw 'Bad temporal evidence accepted.' } }
+Write-Host 'NR temporal evidence: exact schedule, raw pixels, return audits and fail-closed report passed.'

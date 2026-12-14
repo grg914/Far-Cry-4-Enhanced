@@ -5,6 +5,7 @@
 #include "latewarp_parameter_contract.hpp"
 #include "../direct-dlaa/latewarp_fixed_layers.hpp"
 #include "../direct-dlaa/latewarp_hdr_range.hpp"
+#include "../direct-dlaa/nr_hdr_guard_policy.hpp"
 #include <DirectXMath.h>
 #include <wrl/client.h>
 #include <dxgi.h>
@@ -118,9 +119,12 @@ template<class Pixel> Score rotationScore(const std::vector<Pixel>& scene,const 
 int wmain(int argc,wchar_t** argv) {
     if((argc!=6&&argc!=7)||std::wcscmp(argv[1],L"--confirm-authorized-hybrid-warp-use"))return 2;
     const bool fp16=argc==7&&!std::wcscmp(argv[6],L"--fp16");
-    if(argc==7&&!fp16)return 2;
+    const bool resetOnly=argc==7&&!std::wcscmp(argv[6],L"--nr-reset-only");
+    const bool continuous=argc==7&&!std::wcscmp(argv[6],L"--nr-continuous");
+    const bool temporal=resetOnly||continuous;
+    if(argc==7&&!fp16&&!temporal)return 2;
     const bool sr=!std::wcscmp(argv[2],L"sr"),pre=!std::wcscmp(argv[2],L"pre"),post=!std::wcscmp(argv[2],L"post");
-    if((!sr&&!pre&&!post)||(fp16&&!sr))return 2; // first HDR capability probe: SR-only
+    if((!sr&&!pre&&!post)||(fp16&&!sr)||(temporal&&sr))return 2; // first HDR capability probe: SR-only
     if(!SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_PROJECT_GUID",argv[3])||
        !SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_HYBRID_RUNTIME",argv[4])||
        !SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_DATA",argv[5])||
@@ -141,7 +145,8 @@ int wmain(int argc,wchar_t** argv) {
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(!adapter||FAILED(D3D11CreateDevice(adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,0,nullptr,0,D3D11_SDK_VERSION,
         d.GetAddressOf(),nullptr,c.GetAddressOf())))return 2;
-    auto* backend=sr?createHybridSrBackend(false):pre?createHybridPreBackend(false):createHybridPostBackend(false);
+    setNrGuardPreferences(1,1,1);
+    auto* backend=temporal?createHybridNrTemporalQualification(post,continuous):sr?createHybridSrBackend(false):pre?createHybridPreBackend(false):createHybridPostBackend(false);
     if(!backend)return 2;
     std::array<ComPtr<Texture>,4> t;
     const DXGI_FORMAT sf[]{DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT};
@@ -159,6 +164,28 @@ int wmain(int argc,wchar_t** argv) {
     si.width=rw;si.height=rh;si.mvScaleX=rw;si.mvScaleY=rh;si.frameTimeMs=16.f;si.reset=true;si.physicalDesc=physical;
     if(backend->prepare(c.Get(),rw,rh,ow,oh)!=S_OK)fail("sr_prepare");
     const std::vector<uint16_t> srPoison(size_t(ow)*oh*4,0x7e00u);
+    if(temporal){
+        std::printf("hybrid_nr_temporal_mode route=%s policy=%s\n",pre?"pre":"post",continuous?"continuous":"reset");
+        for(unsigned frame=0;frame<6;++frame){
+            if(frame==0||frame==3){
+                for(UINT y=0;y<rh;++y)for(UINT x=0;x<rw;++x){
+                    const size_t k=(size_t(y)*rw+x)*4;
+                    const bool stripe=(((x/23)+(y/31))&1)!=(frame==3);
+                    sc[k]=stripe?0x4400:0x3400;sc[k+1]=stripe?0x3600:0x3800;
+                    sc[k+2]=stripe?0x3400:0x4000;sc[k+3]=0x3c00;
+                }
+                c->UpdateSubresource(t[0].Get(),0,nullptr,sc.data(),rw*8,0);
+            }
+            si.reset=frame==0||frame==3;
+            c->UpdateSubresource(t[3].Get(),0,nullptr,srPoison.data(),ow*8,0);
+            if(backend->evaluate(c.Get(),si)!=S_OK)fail("nr_temporal_evaluate");
+            char phase[20];std::snprintf(phase,sizeof(phase),"temporal_%u",frame);
+            if(!auditSrReturn(d.Get(),c.Get(),t[3].Get(),t,sc,sd,sm,phase))fail("nr_temporal_return");
+            std::printf("hybrid_nr_temporal_frame frame=%u returned=1 inputs_preserved=1\n",frame);
+        }
+        if(!finishHybridQualification(backend,c.Get()))fail("nr_temporal_shutdown");
+        delete backend;std::puts("hybrid_nr_temporal_execution_positive");return 0;
+    }
     c->UpdateSubresource(t[3].Get(),0,nullptr,srPoison.data(),ow*8,0);
     if(backend->evaluate(c.Get(),si)!=S_OK)fail("sr_before");
     if(!auditSrReturn(d.Get(),c.Get(),t[3].Get(),t,sc,sd,sm,"before"))fail("sr_before_pixels");

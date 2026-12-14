@@ -293,7 +293,8 @@ struct NrHdrGuard12 {
 
 class HybridPreBackend final:public Backend {
 public:
-    explicit HybridPreBackend(bool ldr,bool post=false,bool nr=true) noexcept:ldr_(ldr),post_(post),nrEnabled_(nr){}
+    explicit HybridPreBackend(bool ldr,bool post=false,bool nr=true,bool qualify=false,bool continuous=false) noexcept:
+        qualifyNr_(qualify),continuousNr_(qualify&&continuous),ldr_(ldr),post_(post),nrEnabled_(nr){}
     // Process-lifetime owner. Never switch to the native backend or re-init
     // another NGX session after uncertain create/evaluate/retirement.
     HRESULT prepare(ID3D11DeviceContext* c,UINT w,UINT h,UINT ow,UINT oh) noexcept override {
@@ -348,6 +349,7 @@ public:
             // The existing SR roundtrip follows the queued warp return.
             // Retire its separate slot before the next warp preparation.
             if(transport_->pollWarp()!=S_OK)return stop(E_FAIL);
+            if(qualifyNr_&&(!transport_->retired()||!auditRawNr(effective.reset||first_)))return stop(E_FAIL);
             if(audit) {char line[128]{};std::snprintf(line,sizeof(line),"hybrid_output_rgb_audit pixels=%llu invalid_or_poison=0\r\n",static_cast<unsigned long long>(transport_->auditedPixels()));note(line);}
             if(first_)note(!nrEnabled_?"hybrid_backend_first_evaluation_retired sr_only\r\n":post_?"hybrid_backend_first_evaluation_retired post\r\n":"hybrid_backend_first_evaluation_retired pre\r\n");
             first_=false;return S_OK;
@@ -488,6 +490,7 @@ private:
         expansion_=NrMotionExpand12{};
         postGuides_=PostGuides12{};
         motion_.Reset();intermediate_.Reset();postDepth_.Reset();nrRaw_.Reset();nrGuard_=NrHdrGuard12{};
+        nrReadback_.Reset();nrPrior_.clear();nrAuditFrame_=0;nrLayout_={};nrReadbackBytes_=0;
         first_=true;return modules(true);
     }
     static void note(const char* line) noexcept {
@@ -599,7 +602,8 @@ private:
         return privateTexture(d12,DXGI_FORMAT_R32G32_FLOAT,nw,nh,motion_)&&
             privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,intermediate_)&&
             (!post_||privateTexture(d12,DXGI_FORMAT_R32_FLOAT,nw,nh,postDepth_))&&
-            privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrRaw_)&&nrGuard_.open(d12,nrRaw_.Get());
+            privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrRaw_)&&nrGuard_.open(d12,nrRaw_.Get())&&
+            (!qualifyNr_||openNrAudit(d12));
     }
     static HRESULT createNR(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
         auto& b=*static_cast<HybridPreBackend*>(self);
@@ -643,6 +647,67 @@ private:
         eval.InFrameTimeDeltaInMsec=in.frameTimeMs;
         return ok(NGX_D3D12_EVALUATE_DLSS_EXT(list,sr_,srMap_,&eval))&&modules(true);
     }
+    // Raw readback is allocated only in the standalone qualification.
+    bool openNrAudit(ID3D12Device* d) noexcept {
+        if(!d||!nrRaw_||nrReadback_)return false;
+        const auto desc=nrRaw_->GetDesc();UINT rows=0;UINT64 rowBytes=0;
+        d->GetCopyableFootprints(&desc,0,1,0,&nrLayout_,&rows,&rowBytes,&nrReadbackBytes_);
+        if(rows!=desc.Height||rowBytes!=desc.Width*8||!nrReadbackBytes_||nrReadbackBytes_>64ull*1024*1024)return false;
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_READBACK;heap.CreationNodeMask=heap.VisibleNodeMask=1;
+        D3D12_RESOURCE_DESC b{};b.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;b.Width=nrReadbackBytes_;
+        b.Height=b.DepthOrArraySize=b.MipLevels=b.SampleDesc.Count=1;b.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        return SUCCEEDED(d->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&b,D3D12_RESOURCE_STATE_COPY_DEST,
+            nullptr,IID_PPV_ARGS(nrReadback_.GetAddressOf())));
+    }
+    bool copyRawNr(ID3D12GraphicsCommandList* l,ID3D12Resource* raw) noexcept {
+        if(!qualifyNr_)return true;
+        if(!l||!raw||!nrReadback_)return false;
+        D3D12_TEXTURE_COPY_LOCATION src{},dst{};src.pResource=raw;src.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        dst.pResource=nrReadback_.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;dst.PlacedFootprint=nrLayout_;
+        transition(l,raw,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_SOURCE);
+        l->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+        transition(l,raw,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        return true;
+    }
+    static double halfValue(std::uint16_t v)noexcept {
+        const unsigned e=(v>>10)&31u,m=v&1023u;
+        const double value=e?std::ldexp(double(1024+m),int(e)-25):std::ldexp(double(m),-24);
+        return v&0x8000u?-value:value;
+    }
+    bool auditRawNr(bool reset) {
+        if(!nrReadback_||!nrRaw_||nrAuditFrame_>=6)return false;
+        const auto desc=nrRaw_->GetDesc();const size_t count=size_t(desc.Width)*desc.Height;
+        std::vector<std::uint16_t> current(count*4);
+        void* mapped=nullptr;D3D12_RANGE read{0,SIZE_T(nrReadbackBytes_)},written{0,0};
+        if(FAILED(nrReadback_->Map(0,&read,&mapped)))return false;
+        if(!mapped){nrReadback_->Unmap(0,&written);return false;}
+        for(UINT y=0;y<desc.Height;++y)std::memcpy(current.data()+size_t(y)*size_t(desc.Width)*4,
+            static_cast<const unsigned char*>(mapped)+nrLayout_.Offset+size_t(y)*nrLayout_.Footprint.RowPitch,size_t(desc.Width)*8);
+        nrReadback_->Unmap(0,&written);
+        const bool compare=nrAuditFrame_%3!=0&&nrPrior_.size()==current.size();
+        size_t invalid=0,nonzero=0,bright=0,changed=0;
+        double sum=0,maximum=0;
+        for(size_t i=0;i<count;++i){
+            bool good=true,lit=false,highlight=false,diff=false;
+            for(unsigned k=0;k<4;++k){
+                const auto v=current[4*i+k];good&=(v&0x7c00u)!=0x7c00u&&v!=0xfbffu;
+                if(k<3){lit|=(v&0x7fffu)!=0;highlight|=v>0x3c00u&&v<0x7c00u;}
+            }
+            if(!good){++invalid;continue;}
+            nonzero+=lit;bright+=highlight;
+            if(compare)for(unsigned k=0;k<3;++k){
+                const double delta=std::abs(halfValue(current[4*i+k])-halfValue(nrPrior_[4*i+k]));
+                diff|=delta!=0;sum+=delta;if(delta>maximum)maximum=delta;
+            }
+            changed+=diff;
+        }
+        std::printf("hybrid_nr_temporal_raw frame=%u reset=%u pixels=%zu invalid=%zu nonzero=%zu bright=%zu compare=%u changed=%zu mean_micro=%llu max_micro=%llu\n",
+            nrAuditFrame_,(!continuousNr_||reset)?1u:0u,count,invalid,nonzero,bright,compare?1u:0u,changed,
+            static_cast<unsigned long long>(std::llround(sum*1000000.0/double(count*3))),
+            static_cast<unsigned long long>(std::llround(maximum*1000000.0)));
+        if(invalid||!nonzero)return false;
+        nrPrior_.swap(current);++nrAuditFrame_;return true;
+    }
     bool recordNR(ID3D12GraphicsCommandList* list,ID3D12Resource* color,ID3D12Resource* depth,
                   ID3D12Resource* out,const BackendInputs& in) {
         const UINT nw=post_?ow_:w_,nh=post_?oh_:h_;
@@ -675,14 +740,14 @@ private:
         NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Output",raw);
         NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Enabled",1u);
         NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.DepthInverted",1u);
-        // No speculative temporal/jitter keys. Reset-only NR remains.
-        NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Reset",1u);
+        // Live instances are always reset-only. Isolated probe can test continuity.
+        NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Reset",(!continuousNr_||first_||in.reset)?1u:0u);
         NVSDK_NGX_Parameter_SetF(p,"DLSSNR.MVecScaleX",sx);
         NVSDK_NGX_Parameter_SetF(p,"DLSSNR.MVecScaleY",sy);
         probeRegions(p,nw,nh);
         if(!ok(NVSDK_NGX_D3D12_EvaluateFeature(list,nr_,p,nullptr))||!modules(true))return false;
         transition(list,raw,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        return nrGuard_.record(device,list,color,raw,out,settings);
+        return copyRawNr(list,raw)&&nrGuard_.record(device,list,color,raw,out,settings);
     }
     static HRESULT recordFirst(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
         auto& b=*static_cast<HybridPreBackend*>(self);
@@ -716,6 +781,9 @@ private:
     NVSDK_NGX_Parameter* nrMap_{},*srMap_{},*warpMap_{};NVSDK_NGX_Handle* nr_{},*sr_{},*warp_{};
     alignas(16) std::array<std::array<float,16>,4> warpMatrices_{};
     unsigned warpFrame_{},warpPendingFrame_{};bool warpDiscovered_{};
+    ComPtr<ID3D12Resource> nrReadback_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT nrLayout_{};
+    UINT64 nrReadbackBytes_{};unsigned nrAuditFrame_{};std::vector<std::uint16_t> nrPrior_;
+    bool qualifyNr_{},continuousNr_{};
     std::uint32_t guardSnapshot_{UINT32_MAX};
     const BackendInputs* current_{};UINT w_{},h_{},ow_{},oh_{};
     char preset_{};bool ldr_{},post_{},nrEnabled_{true},nrStaged_{},warpStaged_{},attempted_{},session_{},ready_{},broken_{},first_{true};
@@ -726,6 +794,9 @@ private:
 Backend* createHybridPreBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr);}
 Backend* createHybridPostBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr,true);}
 Backend* createHybridSrBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr,false,false);}
+Backend* createHybridNrTemporalQualification(bool post,bool continuous) noexcept {
+    return new(std::nothrow) HybridPreBackend(false,post,true,true,continuous);
+}
 bool finishHybridQualification(Backend* backend,ID3D11DeviceContext* c) noexcept {
     auto* candidate=dynamic_cast<HybridPreBackend*>(backend);
     return candidate&&candidate->finishQualification(c);
