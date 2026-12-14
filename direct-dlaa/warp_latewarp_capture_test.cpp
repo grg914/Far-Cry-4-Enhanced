@@ -12,7 +12,7 @@ int main(){
     td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     std::array<ComPtr<ID3D11Texture2D>,4> t;
     const DXGI_FORMAT formats[]{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT};
-    for(unsigned i=0;i<4;++i){td.Format=formats[i];if(i==2)td.Width=td.Height=4;
+    for(unsigned i=0;i<4;++i){td.Format=formats[i];td.BindFlags=D3D11_BIND_SHADER_RESOURCE|(i==0?D3D11_BIND_RENDER_TARGET:0);if(i==2)td.Width=td.Height=4;
         if(FAILED(d->CreateTexture2D(&td,nullptr,t[i].GetAddressOf())))return 1;}
     LatewarpCapture cap;using Seam=LatewarpCapture::Seam;
     auto capture=[&](unsigned frame){return cap.capture(c.Get(),t[0].Get(),t[0].Get(),t[2].Get(),t[3].Get(),frame,Seam::engineEnlarge,desc);};
@@ -31,6 +31,28 @@ int main(){
         if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return 1;
         bool equal=true;for(unsigned y=0;y<8;++y)equal&=std::memcmp(static_cast<unsigned char*>(m.pData)+y*m.RowPitch,(i?after:before).data()+y*8,32)==0;
         c->Unmap(stage.Get(),0);if(!equal)return 1;}
-    cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
+    // Real WARP bindings and source snapshot; no claim of shader semantics.
+    ComPtr<ID3D11RenderTargetView> rtv;ComPtr<ID3D11ShaderResourceView> srv;ComPtr<ID3D11BlendState> blend;
+    D3D11_BLEND_DESC bd{};auto& b=bd.RenderTarget[0];b.BlendEnable=TRUE;b.SrcBlend=D3D11_BLEND_ONE;
+    b.DestBlend=D3D11_BLEND_INV_SRC_ALPHA;b.BlendOp=D3D11_BLEND_OP_ADD;
+    b.SrcBlendAlpha=D3D11_BLEND_ONE;b.DestBlendAlpha=D3D11_BLEND_INV_SRC_ALPHA;b.BlendOpAlpha=D3D11_BLEND_OP_ADD;b.RenderTargetWriteMask=15;
+    if(FAILED(d->CreateRenderTargetView(t[0].Get(),nullptr,rtv.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(t[1].Get(),nullptr,srv.GetAddressOf()))||
+       FAILED(d->CreateBlendState(&bd,blend.GetAddressOf())))return 2;
+    c->UpdateSubresource(t[1].Get(),0,nullptr,before.data(),32,0);
+    cap.invalidate();if(!capture(5))return 3;
+    c->OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);c->OMSetBlendState(blend.Get(),nullptr,0xffffffffu);
+    D3D11_VIEWPORT vp{0,0,8,8,0,1};c->RSSetViewports(1,&vp);c->PSSetShaderResources(0,1,srv.GetAddressOf());
+    cap.noteDraw(c.Get(),true,desc);
+    if(!cap.finish(c.Get(),t[0].Get(),5,desc)||cap.tailDraws()!=1||!cap.hudSourceCandidate())return 4;
+    c->CopyResource(stage.Get(),cap.hudSourceCandidate());D3D11_MAPPED_SUBRESOURCE hm{};
+    if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&hm)))return 5;
+    bool equal=true;for(unsigned y=0;y<8;++y)equal&=std::memcmp(static_cast<unsigned char*>(hm.pData)+y*hm.RowPitch,before.data()+y*8,32)==0;
+    c->Unmap(stage.Get(),0);if(!equal)return 6;
+    cap.invalidate();if(!capture(6))return 7;cap.noteDraw(c.Get(),true,desc);cap.noteDraw(c.Get(),true,desc);
+    if(!cap.finish(c.Get(),t[0].Get(),6,desc)||cap.hudSourceCandidate()||cap.tailDraws()!=2)return 8;
+    cap.invalidate();if(!capture(7))return 9;cap.noteDraw(c.Get(),true,desc);cap.noteOpaque();
+    if(!cap.finish(c.Get(),t[0].Get(),7,desc)||cap.hudSourceCandidate()||!cap.tailOpaque())return 10;
+    c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     std::puts("Latewarp same-frame private capture: identity, stale, ambiguous and pixel checks passed.");return 0;
 }

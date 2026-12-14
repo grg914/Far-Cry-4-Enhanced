@@ -1504,7 +1504,14 @@ bool scaledCopy(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT dsub, UINT x, 
     return true;
 }
 ID3D11Resource* twinResource(ID3D11DeviceContext* c, ID3D11Resource* r, bool write) noexcept;
+void warpTailWrite(ID3D11DeviceContext* c,ID3D11Resource* res) noexcept {
+    if(gCfg.latewarpCapture&&onRender(c))gR->warpCapture.noteWrite(res);
+}
+void warpTailOpaque(ID3D11DeviceContext* c) noexcept {
+    if(gCfg.latewarpCapture&&onRender(c))gR->warpCapture.noteOpaque();
+}
 void STDMETHODCALLTYPE hkCopySubresourceRegion(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, UINT x, UINT y, UINT z, ID3D11Resource* src, UINT ss, const D3D11_BOX* box) {
+    warpTailWrite(c,dst);
     CpuHook cpu(cpuCopy);
     if (gCfg.quality && gR && gR->fullPhase && onRender(c)) {
         ID3D11Resource* s2 = twinResource(c, src, false); ID3D11Resource* d2 = twinResource(c, dst, true);
@@ -1515,6 +1522,7 @@ void STDMETHODCALLTYPE hkCopySubresourceRegion(ID3D11DeviceContext* c, ID3D11Res
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* dst, ID3D11Resource* src) {
+    warpTailWrite(c,dst);
     CpuHook cpu(cpuCopy);
     if (gCfg.quality && gR && gR->fullPhase && onRender(c)) {
         ID3D11Resource* s2 = twinResource(c, src, false); ID3D11Resource* d2 = twinResource(c, dst, true);
@@ -1540,6 +1548,7 @@ void clearedView(ID3D11View* v) noexcept {
     sourceDepthWritten(r.Get());
 }
 void STDMETHODCALLTYPE hkClearRenderTargetView(ID3D11DeviceContext* c, ID3D11RenderTargetView* v, const FLOAT color[4]) {
+    if(gCfg.latewarpCapture&&onRender(c)&&v){ComPtr<ID3D11Resource> res;v->GetResource(res.GetAddressOf());gR->warpCapture.noteWrite(res.Get());}
     CpuHook cpu(cpuCopy);
     { CpuOrig o; oClearRenderTargetView(c, v, color); }
     if (gCfg.quality && onRender(c)) clearedView(v);
@@ -1550,6 +1559,7 @@ void STDMETHODCALLTYPE hkClearDepthStencilView(ID3D11DeviceContext* c, ID3D11Dep
     if (gCfg.quality && onRender(c)) clearedView(v);
 }
 void STDMETHODCALLTYPE hkResolveSubresource(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, ID3D11Resource* src, UINT ss, DXGI_FORMAT f) {
+    warpTailWrite(c,dst);
     oResolveSubresource(c, dst, ds, src, ss, f);
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
@@ -1559,6 +1569,7 @@ ID3D11ShaderResourceView* twinSrvForCompute(ID3D11DeviceContext* c, ID3D11Shader
 // constants (all full size) match what it reads.
 bool bisectSkip(const void* shader, bool compute) noexcept;
 void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z) {
+    if(x&&y&&z)warpTailOpaque(c);
     if (!(gCfg.quality && onRender(c))) { oDispatch(c, x, y, z); return; }
     CpuHook cpu(cpuDispatch);
     if (gDiagKeys && !gR->fullPhase && gR->sceneStarted) {
@@ -2281,6 +2292,7 @@ void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
 // is left in its default state (D3D11 spec), as after ClearState.
 PFN_ExecuteCommandList oExecuteCommandList{};
 void STDMETHODCALLTYPE hkExecuteCommandList(ID3D11DeviceContext* c, ID3D11CommandList* list, BOOL restore) {
+    warpTailOpaque(c);
     oExecuteCommandList(c, list, restore);
     if (!gR || c != gR->ctx.Get()) return;
     gCmdLists.fetch_add(1, std::memory_order_relaxed);
@@ -2533,10 +2545,11 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     if(!gCfg.latewarpCapture)return;
     Inside inside;
     std::uint64_t witnessFrame=0;
-    const auto witness=gR->warpCamera.poll(gR->ctx.Get(),witnessFrame);
+    unsigned lateUpdates=0;
+    const auto witness=gR->warpCamera.poll(gR->ctx.Get(),witnessFrame,&lateUpdates);
     if(witness!=WarpCameraResult::none&&witness!=WarpCameraResult::pending&&gR->warpCameraLogs++<12){
-        char line[192];std::snprintf(line,sizeof(line),"latewarp_camera_witness frame=%llu result=%d candidate_only no_late_input_proof\r\n",
-            static_cast<unsigned long long>(witnessFrame),int(witness));logRaw(line);
+        char line[192];std::snprintf(line,sizeof(line),"latewarp_camera_witness frame=%llu result=%d full_updates_after_last_draw=%u candidate_only no_late_input_proof\r\n",
+            static_cast<unsigned long long>(witnessFrame),int(witness),lateUpdates);logRaw(line);
     }
     ComPtr<ID3D11Texture2D> back;
     const bool paired=gR->published&&!gR->backendFailed&&
@@ -2547,6 +2560,10 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
         logLine(gR->warpCapture.seam()==LatewarpCapture::Seam::compose?
             "latewarp_capture_pair compose candidate_only no_camera_or_ui_alpha":
             "latewarp_capture_pair engine_enlarge candidate_only no_camera_or_ui_alpha");
+    if(paired&&gR->warpCaptureLogs<=8){
+        char line[192];std::snprintf(line,sizeof(line),"latewarp_tail draws=%u opaque=%d alpha_source_candidate=%d no_hud_proof\r\n",
+            gR->warpCapture.tailDraws(),gR->warpCapture.tailOpaque()?1:0,gR->warpCapture.hudSourceCandidate()?1:0);logRaw(line);
+    }
     // Sample the same source at the final boundary, never fabricate input.
     gR->warpCamera.seal(gR->ctx.Get(),gR->frameNo,paired);
     // No warp evaluation or publication until real late camera and HUD contract.
@@ -3175,6 +3192,7 @@ HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT 
     return hr;
 }
 void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub) {
+    warpTailWrite(c,r);
     CpuHook cpu(cpuConst);
     vtBeforeUnmap(r, sub);
     // Not onRender(): a shadow handed out at Map must reach the driver even
@@ -3193,6 +3211,7 @@ void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resourc
     CpuHook cpu(cpuConst);
     data = vtUpdateData(r, sub, box, data);
     { CpuOrig o; oUpdateSubresource(c, r, sub, box, data, pitch, depth); }
+    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r);}
     if (!box && data && gCfg.quality && onRender(c)) {
         UINT w = 0;
         if (auto* b = constantBuffer(r, &w)) noteConstants(b, data, w);
@@ -3619,6 +3638,10 @@ void swapPublishedScene() noexcept {
     }
 }
 void restoreConstants() noexcept;
+void observeWarpTail() noexcept {
+    if(!gCfg.latewarpCapture||gR->warpCapture.state()!=LatewarpCapture::State::candidate)return;
+    Inside inside;gR->warpCapture.noteDraw(gR->ctx.Get(),gR->fsDraw,realDesc);
+}
 void afterDraw() noexcept {
     if (gR->warpComposePending) {
         gR->warpComposePending=false;
@@ -3863,7 +3886,7 @@ void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     beforeDraw();
     probeBeforeDraw();
     captureDraw("draw", a, 1, b);
-    if (!diagSkip()) { if(a)observeWarpCamera(); CpuOrig o; oDraw(c, a, b); }
+    if (!diagSkip()) { if(a){observeWarpCamera();observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDraw(c, a, b); }else gR->warpComposePending=false;
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
@@ -3874,7 +3897,7 @@ void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed", a, 1, b);
-    if (!diagSkip()) { if(a)observeWarpCamera(); CpuOrig o; oDrawIndexed(c, a, b, v); }
+    if (!diagSkip()) { if(a){observeWarpCamera();observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexed(c, a, b, v); }else gR->warpComposePending=false;
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
@@ -3885,7 +3908,7 @@ void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, U
     beforeDraw();
     probeBeforeDraw();
     captureDraw("instanced", a, b, d);
-    if (!diagSkip()) { if(a&&b)observeWarpCamera(); CpuOrig o; oDrawInstanced(c, a, b, d, e); }
+    if (!diagSkip()) { if(a&&b){observeWarpCamera();observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawInstanced(c, a, b, d, e); }else gR->warpComposePending=false;
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
@@ -3896,7 +3919,7 @@ void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UI
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed_instanced", a, b, d);
-    if (!diagSkip()) { if(a&&b)observeWarpCamera(); CpuOrig o; oDrawIndexedInstanced(c, a, b, d, v, e); }
+    if (!diagSkip()) { if(a&&b){observeWarpCamera();observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexedInstanced(c, a, b, d, v, e); }else gR->warpComposePending=false;
     afterDraw();
 }
 

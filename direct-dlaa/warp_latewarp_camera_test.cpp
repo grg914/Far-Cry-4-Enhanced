@@ -17,12 +17,14 @@ int main(){
     if(!cap.begin(c.Get(),buffer.Get(),1,64,36)||cap.seal(c.Get(),2,true))return 3;
     if(!cap.begin(c.Get(),buffer.Get(),2,64,36)||cap.begin(c.Get(),other.Get(),2,64,36)||cap.seal(c.Get(),2,true))return 4;
     if(!cap.begin(c.Get(),buffer.Get(),3,64,36))return 5;
-    c->UpdateSubresource(buffer.Get(),0,nullptr,b.data(),0,0);
+    cap.noteFullUpdate(c.Get(),other.Get());cap.noteFullUpdate(c.Get(),buffer.Get());
+    if(!cap.begin(c.Get(),buffer.Get(),3,64,36))return 9;
+    c->UpdateSubresource(buffer.Get(),0,nullptr,b.data(),0,0);cap.noteFullUpdate(c.Get(),buffer.Get());
     if(!cap.seal(c.Get(),3,true)||cap.begin(c.Get(),buffer.Get(),4,64,36))return 6;
-    c->Flush();std::uint64_t frame=0;WarpCameraResult result=WarpCameraResult::pending;
+    c->Flush();std::uint64_t frame=0;unsigned updates=0;WarpCameraResult result=WarpCameraResult::pending;
     const auto start=GetTickCount64();
-    while(result==WarpCameraResult::pending&&GetTickCount64()-start<2000){result=cap.poll(c.Get(),frame);if(result==WarpCameraResult::pending)Sleep(1);}
-    if(result!=WarpCameraResult::viewChanged||frame!=3||cap.pending())return 7;
+    while(result==WarpCameraResult::pending&&GetTickCount64()-start<2000){result=cap.poll(c.Get(),frame,&updates);if(result==WarpCameraResult::pending)Sleep(1);}
+    if(result!=WarpCameraResult::viewChanged||frame!=3||updates!=1||cap.pending())return 7;
     if(!cap.begin(c.Get(),buffer.Get(),4,64,36)||cap.seal(c.Get(),4,false))return 8;
     std::puts("Latewarp GPU camera snapshots: changed view, stale/ambiguous refusal, nonblocking poll passed.");return 0;
 }
