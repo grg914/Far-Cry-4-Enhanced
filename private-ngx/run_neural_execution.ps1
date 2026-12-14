@@ -178,12 +178,10 @@ function ExecuteProbe([string]$Name,[string]$Exe,[string[]]$Arguments,[string]$E
         $groupedEvidence=[ordered]@{ external_hud_case=$caseOk; retired_marker=$retired; all_required=($caseOk -and $retired) }
     }
     if ($Name -like 'hybrid-latewarp-*') {
-        $lines=@($out -split '\r?\n')
-        $markerObserved=@($lines | Where-Object { $_ -ceq $Expected }).Count -eq 1
-        $before=@($lines | Where-Object { $_ -ceq 'hybrid_latewarp_sr_before=1' }).Count -eq 1
-        $after=@($lines | Where-Object { $_ -ceq 'hybrid_latewarp_sr_after_async=1' }).Count -eq 1
-        $identity=@($lines | Where-Object { $_ -ceq 'hybrid_latewarp_identity pixels=2073600 matched=2073600' }).Count -eq 1
-        $rotations=@($lines | Where-Object { $_ -cmatch '^hybrid_latewarp_rotation eligible=([0-9]+) matched=([0-9]+) -and $markerObserved -and ($null -eq $groupedEvidence -or $groupedEvidence.all_required)
+        $groupedEvidence=Get-FC4HybridLatewarpEvidence $out
+        $markerObserved=$groupedEvidence.marker
+    }
+    $positive = -not $stop -and $code -eq 0 -and $markerObserved -and ($null -eq $groupedEvidence -or $groupedEvidence.all_required)
     $results.Add([ordered]@{ name=$Name; exit_code=$code; timed_out=$timeout; process_exited=$result.Exited; output_complete=$result.OutputComplete; expected_marker_observed=$markerObserved; positive=$positive; stop_remaining=$stop; unsafe_marker_observed=[bool]$unsafe; grouped_evidence=$groupedEvidence })
     Write-Host "$Name exit=$code positive=$positive timeout=$timeout stop_remaining=$stop"
     return [bool]$stop

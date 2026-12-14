@@ -14,3 +14,42 @@ if ($result.ExitCode -ne 0 -or -not $result.OutputComplete -or $result.Stdout.Le
 $result=Invoke-FC4NeuralProcess $exe @('-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 60') $dir 500
 if (-not $result.TimedOut -or -not $result.Exited) { throw 'Bounded timeout/kill regression.' }
 Write-Host 'Neural process: real exit codes, both pipes and timeout passed.'
+
+# Parse the exact production scripts before any owner campaign, and print
+# actual messages with source locations rather than an Extent-only table.
+foreach ($name in @('run_neural_execution.ps1','run_direct_dlaa.ps1','neural_process.ps1')) {
+    $tokens=$null
+    $errors=$null
+    $path=Join-Path $PSScriptRoot ('..\private-ngx\'+$name)
+    [void][System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
+    if ($errors.Count -ne 0) {
+        $detail=@($errors | ForEach-Object { '{0}:{1}:{2}: {3}' -f $name,$_.Extent.StartLineNumber,$_.Extent.StartColumnNumber,$_.Message })
+        throw ($detail -join [Environment]::NewLine)
+    }
+}
+$good=@(
+    'hybrid_latewarp_sr_before=1',
+    'hybrid_latewarp_sr_after_async=1',
+    'hybrid_latewarp_identity pixels=2073600 matched=2073600',
+    'hybrid_latewarp_rotation eligible=100000 matched=80000',
+    'hybrid_latewarp_qualification_positive'
+) -join "`n"
+if (-not (Get-FC4HybridLatewarpEvidence $good).all_required) { throw 'Valid hybrid report refused.' }
+if (-not (Get-FC4HybridLatewarpEvidence ($good.Replace("`n","`r`n"))).all_required) { throw 'CRLF hybrid report refused.' }
+foreach ($bad in @(
+    $good.Replace('matched=80000','matched=79999'),
+    $good.Replace('matched=80000','matched=100001'),
+    $good.Replace('eligible=100000 matched=80000','eligible=20736 matched=20736'),
+    $good.Replace('eligible=100000 matched=80000','eligible=2073601 matched=2073601'),
+    $good.Replace('eligible=100000','eligible=99999999999999999999999'),
+    $good.Replace('matched=80000','matched=80000 trailing'),
+    $good.Replace('matched=2073600','matched=2073599'),
+    $good.Replace('hybrid_latewarp_sr_after_async=1','hybrid_latewarp_sr_after_async=0'),
+    $good.Replace('hybrid_latewarp_qualification_positive','prefix_hybrid_latewarp_qualification_positive'),
+    ($good+"`nhybrid_latewarp_qualification_positive"),
+    ($good+"`nhybrid_latewarp_rotation eligible=100000 matched=80000"),
+    ($good+"`nhybrid_latewarp_rotation broken")
+)) {
+    if ((Get-FC4HybridLatewarpEvidence $bad).all_required) { throw "Invalid hybrid report accepted: $bad" }
+}
+Write-Host 'Hybrid Latewarp report: script parsing, exact markers and pixel thresholds passed.'

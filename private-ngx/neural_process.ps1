@@ -37,3 +37,24 @@ function Invoke-FC4NeuralProcess([string]$Exe,[string[]]$Arguments,[string]$Work
         return [pscustomobject]@{ ExitCode=$code; TimedOut=$timeout; Exited=$exited; OutputComplete=($outDone -and $errDone); Stdout=$out; Stderr=$err }
     } finally { $proc.Dispose() }
 }
+
+# Pure report parser: no process creation, SDK calls or file access.
+# A positive run needs one exact terminal marker and all required evidence.
+function Get-FC4HybridLatewarpEvidence([string]$Text) {
+    $lines=@($Text -split '\r?\n')
+    $marker=@($lines | Where-Object { $_ -ceq 'hybrid_latewarp_qualification_positive' }).Count -eq 1
+    $before=@($lines | Where-Object { $_ -ceq 'hybrid_latewarp_sr_before=1' }).Count -eq 1
+    $after=@($lines | Where-Object { $_ -ceq 'hybrid_latewarp_sr_after_async=1' }).Count -eq 1
+    $identity=@($lines | Where-Object { $_ -ceq 'hybrid_latewarp_identity pixels=2073600 matched=2073600' }).Count -eq 1
+    $rows=@($lines | Where-Object { $_ -clike 'hybrid_latewarp_rotation*' })
+    $rotation=$false
+    if ($rows.Count -eq 1) {
+        $m=[regex]::Match($rows[0], '\Ahybrid_latewarp_rotation eligible=([0-9]{1,7}) matched=([0-9]{1,7})\z')
+        if ($m.Success) {
+            $eligible=[long]$m.Groups[1].Value
+            $matched=[long]$m.Groups[2].Value
+            $rotation=$eligible -gt 20736 -and $eligible -le 2073600 -and $matched -le $eligible -and $matched*100 -ge $eligible*80
+        }
+    }
+    return [ordered]@{marker=$marker;sr_before=$before;sr_after_async=$after;identity=$identity;rotation=$rotation;all_required=($marker -and $before -and $after -and $identity -and $rotation)}
+}
