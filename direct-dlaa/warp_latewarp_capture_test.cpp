@@ -167,12 +167,15 @@ int main(){
         c->RSSetViewports(1,&vp);c->PSSetShaderResources(0,1,srv.GetAddressOf());
         cap.noteDraw(c.Get(),true,desc);
         c->ClearState();c->UpdateSubresource(t[0].Get(),0,nullptr,final.data(),32,0);
-        if(!cap.finish(c.Get(),t[0].Get(),10+mode,desc)||!witness.begin(c.Get(),cap,10+mode))return 13;
+        if(!cap.finish(c.Get(),t[0].Get(),10+mode,desc)||witness.begin(c.Get(),cap,11+mode)||!witness.begin(c.Get(),cap,10+mode))return 13;
         cap.invalidate();c->Flush();fc4direct::LatewarpHudWitness::Report report{};
         auto result=Status::pending;const auto start=GetTickCount64();
         while(result==Status::pending&&GetTickCount64()-start<2000){result=witness.poll(c.Get(),report);if(result==Status::pending)Sleep(1);}
         if(result!=(mode==2?Status::mismatch:Status::agrees)||report.pixels!=64||report.partialAlpha!=64||
            report.visibleChange!=64||report.mismatches!=(mode==2?1u:0u)||report.frame!=10+mode)return 14;
+        if(!report.guidesPrepared||report.guidesNative||report.guideWidth!=8||report.guideHeight!=8||
+           !report.gpuSubmitted||!report.gpuCompared||report.gpuExpectedMismatch||report.gpuAlphaMismatch||
+           report.gpuNativeMismatch!=(mode==2?1u:0u))return 19;
     }
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     if(!compositeTest(d.Get(),c.Get()))return 15;

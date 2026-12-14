@@ -2609,6 +2609,10 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
             static_cast<unsigned long long>(hud.frame),int(hudResult),sha,hud.premultiplied?1:0,
             static_cast<unsigned long long>(hud.pixels),static_cast<unsigned long long>(hud.mismatches),
             static_cast<unsigned long long>(hud.partialAlpha),static_cast<unsigned long long>(hud.visibleChange));logRaw(line);
+        char gpu[384];std::snprintf(gpu,sizeof(gpu),"latewarp_gpu_join frame=%llu guides_prepared=%d native=%d guide_extent=%ux%u hud_submitted=%d hud_compared=%d expected_mismatch=%llu native_mismatch=%llu alpha_mismatch=%llu diagnostic_only_no_publication\r\n",
+            static_cast<unsigned long long>(hud.frame),hud.guidesPrepared?1:0,hud.guidesNative?1:0,hud.guideWidth,hud.guideHeight,
+            hud.gpuSubmitted?1:0,hud.gpuCompared?1:0,static_cast<unsigned long long>(hud.gpuExpectedMismatch),
+            static_cast<unsigned long long>(hud.gpuNativeMismatch),static_cast<unsigned long long>(hud.gpuAlphaMismatch));logRaw(gpu);
     }
     std::uint64_t witnessFrame=0;
     unsigned lateUpdates=0,lateDiscards=0;
@@ -2647,7 +2651,9 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
         char line[192];std::snprintf(line,sizeof(line),"latewarp_tail draws=%u opaque=%d alpha_source_candidate=%d no_hud_proof\r\n",
             gR->warpCapture.tailDraws(),gR->warpCapture.tailOpaque()?1:0,gR->warpCapture.hudSourceCandidate()?1:0);logRaw(line);
     }
-    // At most two readback attempts per process, no waits or game writes.
+    // At most two attempts per process: actual captured guides and private
+    // T41 GPU recomposition, asynchronous comparison to native final. No
+    // waits, NGX call or game writes. Query epoch remains mandatory.
     if(paired&&gWarpQueries.clearSince(epoch)&&gR->warpCapture.hudSourceCandidate()&&!gR->warpHud.pending()&&gR->warpHudAttempts<2){
         ++gR->warpHudAttempts;gR->warpHud.begin(gR->ctx.Get(),gR->warpCapture,gR->frameNo);
     }

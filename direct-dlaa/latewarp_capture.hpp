@@ -18,6 +18,7 @@ public:
     void invalidate() noexcept {identity_.Reset();state_=State::empty;tailDraws_=0;opaque_=sourceReady_=premultiplied_=false;shaderHash_.fill(0);}
     void release() noexcept {invalidate();before_.Reset();after_.Reset();depth_.Reset();motion_.Reset();hudSource_.Reset();}
     State state()const noexcept{return state_;}
+    bool pairedFrame(std::uint64_t frame)const noexcept{return frame&&state_==State::paired&&frame_==frame;}
     Texture* before()const noexcept{return state_==State::paired?before_.Get():nullptr;}
     Texture* after()const noexcept{return state_==State::paired?after_.Get():nullptr;}
     Texture* depth()const noexcept{return state_==State::paired?depth_.Get():nullptr;}
@@ -26,7 +27,7 @@ public:
     // Caller must retire any submitted work before the capture is reused.
     bool prepareDisplayGuides(ID3D11DeviceContext* c,std::uint64_t frame,LatewarpDisplayGuides& pass,
                               LatewarpDisplayGuidePair& out)const noexcept {
-        if(state_!=State::paired||frame!=frame_||!before_)return false;
+        if(!pairedFrame(frame)||!before_)return false;
         D3D11_TEXTURE2D_DESC d{};before_->GetDesc(&d);
         return pass.submit(c,depth_.Get(),motion_.Get(),d.Width,d.Height,frame,out);
     }
