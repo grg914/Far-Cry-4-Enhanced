@@ -570,7 +570,7 @@ int main(){
         c->Flush();fc4direct::LatewarpHudWitness::Report report{};auto result=Status::pending;
         const auto start=GetTickCount64();
         while(result==Status::pending&&GetTickCount64()-start<2000){result=witness.poll(c.Get(),report,&cap);if(result==Status::pending)Sleep(1);}
-        if(result!=Status::noHudAgrees||report.pixels!=64||report.mismatches||!cap.hudAbsentQualified())return 79;
+        if(result!=Status::noHudAgrees||report.pixels!=64||report.mismatches||cap.hudAbsentQualified()||cap.hudReadyForWarp())return 79;
         proof.frame=80;composed.Reset();const auto calls=mock.calls;
         if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls!=calls||composed||
            cap.publishQualified(c.Get(),bgra.Get(),t[1].Get(),80,desc))return 80;
