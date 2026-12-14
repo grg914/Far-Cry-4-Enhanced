@@ -537,7 +537,7 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur gpt-test (Claude Pass274 996fea6). Lis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/private-ngx-validation-gates.md et provenance. Vérifie HEAD/CI exactes. Ne modifie ni main, ni claude/* ni chatgpt/enhanced-features. Préserver les 36 réglages Claude, les deux méthodes Enhanced/Moteur, DLAA suit Enhanced; corriger bandes bleues bas/droite sans recadrage et persistance INI (T01/T02/T06/T10/T14, non vérifiées en jeu). 16 branches Claude intégrées sur base. T18 CI49179814768 5/5, archive exacte a0f39266fc86, NR D3D12 Create et 2/2 évaluations 1920x1080, 0 pixels invalides/poison/entrées modifiées, exit0 shutdown OK. Ne pas répéter T18. T16 Latewarp D3D11 deux évaluations positives, 520346 pixels changés/921600, shutdown OK mais exit absent; pas jeu. T17 SR-first réel D3D11 réussi mais NR Create NotInitialized 0xbad00007; pas impossibilité générale. T19 propriétaire accepte troisième méthode Hybride, NR off/pre/post par méthode, D3D12 NR/SR cible, aucun FG. T19 -NrSharedReturn candidat: vrai output NR UAV FP16 partagé, COMMON, D3D11 même LUID, fence et readback RGBA comparé pixel à pixel; pas de preuve GPU nouvelle, pas de shader consumer ni input sharing ni SR. T19 CI49181050669 annulée après 4/5 réussis. T20 -NrSharedRoundTrip ajoute couleur FP16, profondeur R32F, mouvement RG32F partagés depuis D3D11, fence d'entrée indépendante, COMMON et guides variant par image, vérification des octets et retour direct. Non compilé SDK privé, non exécuté RTX. T20 CI49181363981 4/5 observés. T21 chaînes D3D12 NR+SR dans même session NGX, maps/handles distincts, NR puis création SR preset M, 1280x720->1920x1080. Pre NR output directement SR; Post SR output directement NR, guides synthétiques taille sortie. HDR/LDR séparés, vérification RGB et préservation du producteur, reset frames. -NrHybridCampaign groupe roundtrip et 4 chaînes isolées, pas encore combinés. T21 CI pending, SDK privé non compilé, RTX non exécuté. Prochain: audit/CI, qualification groupée puis raccordement pont+SR et jeu. Ne pas exposer Hybride ou NR comme disponibles avant preuve, conserver repli natif et les options existantes. Pont présentation Claude et banc interop E30-E33 à réutiliser, aucun import tiers global. Moteur 29770 publications médiane 11.41ms vs Enhanced 14.585ms non A/B; bandes/persistance encore à vérifier. HDR DX12 demandé mais non utilisé (swap_chain). T15 paires DLL exactes isolées, destination finale SDK lib/Windows_x86_64/rel après qualification seulement. Aucun SDK privé, binaire, secret, identité empruntée, force-push ni activation implicite. Une campagne privée groupée après contrôles, rollback; ne pas demander diagnostic redondant. Actualiser registre, journal, prompts identiques et limites, tests SDK-free ne prouvent pas inférence RTX.",
+  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur gpt-test (Claude Pass274 996fea6). Lis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/private-ngx-validation-gates.md et provenance. Vérifie HEAD/CI exactes. Ne modifie ni main, ni claude/* ni chatgpt/enhanced-features. Préserver les 36 réglages Claude, les deux méthodes Enhanced/Moteur, DLAA suit Enhanced; corriger bandes bleues bas/droite sans recadrage et persistance INI (T01/T02/T06/T10/T14, non vérifiées en jeu). 16 branches Claude intégrées sur base. T18 CI49179814768 5/5, archive exacte a0f39266fc86, NR D3D12 Create et 2/2 évaluations 1920x1080, 0 pixels invalides/poison/entrées modifiées, exit0 shutdown OK. Ne pas répéter T18. T16 Latewarp D3D11 deux évaluations positives, 520346 pixels changés/921600, shutdown OK mais exit absent; pas jeu. T17 SR-first réel D3D11 réussi mais NR Create NotInitialized 0xbad00007; pas impossibilité générale. T19 propriétaire accepte troisième méthode Hybride, NR off/pre/post par méthode, D3D12 NR/SR cible, aucun FG. T19 -NrSharedReturn candidat: vrai output NR UAV FP16 partagé, COMMON, D3D11 même LUID, fence et readback RGBA comparé pixel à pixel; pas de preuve GPU nouvelle, pas de shader consumer ni input sharing ni SR. T19 CI49181050669 annulée après 4/5 réussis. T20 -NrSharedRoundTrip ajoute couleur FP16, profondeur R32F, mouvement RG32F partagés depuis D3D11, fence d'entrée indépendante, COMMON et guides variant par image, vérification des octets et retour direct. Non compilé SDK privé, non exécuté RTX. T20 CI49181363981 5/5 vérifiés. T21 chaînes D3D12 NR+SR dans même session NGX, maps/handles distincts, NR puis création SR preset M, 1280x720->1920x1080. Pre NR output directement SR; Post SR output directement NR, guides synthétiques taille sortie. HDR/LDR séparés, vérification RGB et préservation du producteur, reset frames. T21 CI49181878097 4/5 observés. T22 combine les quatre chaînes avec le pont T20: entrées D3D11 720p, NR/SR D3D12, sortie 1080p partagée SR (Pre) ou NR (Post), contrôle octets D3D11. Guides synthétiques, motion zéro, reset; pas jeu/temporalité. -NrHybridCampaign groupe roundtrip et 4 chaînes combinées, arrêt sur exit13/9. SDK privé non compilé, RTX non exécuté, T22 CI pending. Prochain: CI exacte, qualification privée groupée, raccordement ressources réelles et validation finale jeu. Ne pas exposer Hybride ou NR comme disponibles avant preuve, conserver repli natif et les options existantes. Pont présentation Claude et banc interop E30-E33 à réutiliser, aucun import tiers global. Moteur 29770 publications médiane 11.41ms vs Enhanced 14.585ms non A/B; bandes/persistance encore à vérifier. HDR DX12 demandé mais non utilisé (swap_chain). T15 paires DLL exactes isolées, destination finale SDK lib/Windows_x86_64/rel après qualification seulement. Aucun SDK privé, binaire, secret, identité empruntée, force-push ni activation implicite. Une campagne privée groupée après contrôles, rollback; ne pas demander diagnostic redondant. Actualiser registre, journal, prompts identiques et limites, tests SDK-free ne prouvent pas inférence RTX.",
   "last_work": {
     "scope": "Pass 93 — fix actual private VS parent-solution MSB1009. Owner actual 8d1bb53 private Windows MSVC19.52/VS18/CMake4.3.1-msvc1 log: 75 Python tests OK, SDK configure and all three DLLs linked, second build fails MSB1009 native_geometry_warmup_test.vcxproj. No receipt, no game launch established. Test-generated temporary base/group reports and crash warnings are fixtures, not actual game events. Root cause: parent Visual Studio solution does not expose direct excluded child target build names. Add parent FC4PrivatePrototypeChecks aggregate with explicit dependencies and exact TARGET_FILE commands for all four existing fixtures. Script invokes only parent aggregate, propagates nonzero exit, receipt remains after checks. SDK-free Windows CI reproduces excluded nested projects using same include and verifies child failure propagation. No renderer changes, no bypass, no reuse/relabel of previous binaries. CI796 exact 8d1bb53 5/5 verified, but private parent graph was not covered. New CI pending; actual private rebuild not yet executed. No original console log or private SDK/assets in Git.",
     "validation": "CI796 5/5; owner private SDK DLL compile/link succeeded, targeted fixture build failed MSB1009; corrected source CI pending.",
@@ -704,7 +704,7 @@
       "jobs": "5/5",
       "verified": true
     },
-    "source_checkpoint": "537e7cdfd46964816a76ab06f6de9c96bc0b5c4b",
+    "source_checkpoint": "dabbc88232c8b51d0196946d3467d570fcc29fd8",
     "claude_branches_checked": 16,
     "t01": "a0c5e28783b9e99b7b19c4a2f7741b85db4d2053",
     "t02": "eebc57bab37d4efd0f54f5f406742a1c4e0b8985",
@@ -725,13 +725,13 @@
     "band_fix_verified": false,
     "menu_persistence_game_verified": false,
     "ci": {
-      "run": 49179814768,
+      "run": 49181363981,
       "jobs": "5/5",
       "verified": true,
-      "source_commit": "a0f39266fc86a3b0a7a5fcd6a807c20f5c776dda",
-      "new_ci": "T19 cancelled; T20 49181363981 4/5 observed, Windows pending; T21 pending"
+      "source_commit": "537e7cdfd46964816a76ab06f6de9c96bc0b5c4b",
+      "new_ci": "T21 4/5 observed; T22 pending"
     },
-    "next": "Verify exact CI and private grouped campaign readiness, then integrate bridge+SR and real game resource contract. No live options promoted.",
+    "next": "Verify T22 CI and grouped private RTX campaign; no game activation until actual chain, resource and rollback qualification.",
     "owner_trial": {
       "archive_sha256": "63f45b8495ec94265f0668c9ade88e1c0172c45767f9dbf8750540f6a13dde8b",
       "runtime_exact_commit": null,
@@ -953,6 +953,21 @@
       "synthetic_hdr_ldr": true,
       "grouped_campaign": "-NrHybridCampaign",
       "roundtrip_and_chain_combined": false,
+      "private_compiled": false,
+      "rtx_executed": false,
+      "game_verified": false
+    },
+    "t22": {
+      "source_commit": "dabbc88232c8b51d0196946d3467d570fcc29fd8",
+      "combined_hybrid_candidate": true,
+      "combined_modes": [
+        "pre_hdr",
+        "post_hdr",
+        "pre_ldr",
+        "post_ldr"
+      ],
+      "grouped_campaign": "-NrHybridCampaign",
+      "stop_on_exit13": true,
       "private_compiled": false,
       "rtx_executed": false,
       "game_verified": false

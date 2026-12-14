@@ -129,12 +129,12 @@ function ExecuteProbe([string]$Name,[string]$Exe,[string[]]$Arguments,[string]$E
     $err | Set-Content -LiteralPath $stderr -Encoding UTF8
     SaveReportText (Join-Path $report "$Name.txt") ($out + [Environment]::NewLine + '--- stderr ---' + [Environment]::NewLine + $err)
     $combined = $out + [Environment]::NewLine + $err
-    # Exit 9 means a parameter/shutdown/ownership cleanup failure. An
+    # Exit 9 or 13 means a cleanup/ownership or explicit fail-stop. An
     # ordinary feature refusal with a terminated process remains inconclusive
     # but does not suppress unrelated modes. Never continue on GPU reset,
     # uncertain ownership, failed GPU retirement or failed release.
     $unsafe = $combined -match 'retir(e|ement)_[^\s]*(failed|timeout|unproven)|modules?_changed|device_(removed|failure|reset|hung)|ownership_unconfirmed|refused_or_alias|refused_or_partial|release_failed|destroy(_map)?_failed|0x887a000[567]'
-    $stop = $timeout -or -not $result.Exited -or -not $result.OutputComplete -or $null -eq $code -or $code -lt 0 -or $code -eq 9 -or $unsafe
+    $stop = $timeout -or -not $result.Exited -or -not $result.OutputComplete -or $null -eq $code -or $code -lt 0 -or $code -in @(9,13) -or $unsafe
     $positive = -not $stop -and $code -eq 0 -and $out.Contains($Expected)
     $results.Add([ordered]@{ name=$Name; exit_code=$code; timed_out=$timeout; process_exited=$result.Exited; output_complete=$result.OutputComplete; expected_marker_observed=$out.Contains($Expected); positive=$positive; stop_remaining=$stop; unsafe_marker_observed=[bool]$unsafe })
     Write-Host "$Name exit=$code positive=$positive timeout=$timeout stop_remaining=$stop"
@@ -199,10 +199,10 @@ try {
     $cases = if ($NrHybridCampaign) {
         @(
             @{ name='nr-shared-roundtrip'; mode='--nr-shared-roundtrip-d3d12'; marker='nr_d3d12_shared_roundtrip_positive_only' },
-            @{ name='nr12-pre-hdr'; mode='--chain-pre-hdr-d3d12'; marker='nr_sr_d3d12_chain=pre_hdr synthetic=positive' },
-            @{ name='nr12-post-hdr'; mode='--chain-post-hdr-d3d12'; marker='nr_sr_d3d12_chain=post_hdr synthetic=positive' },
-            @{ name='nr12-pre-ldr'; mode='--chain-pre-ldr-d3d12'; marker='nr_sr_d3d12_chain=pre_ldr synthetic=positive' },
-            @{ name='nr12-post-ldr'; mode='--chain-post-ldr-d3d12'; marker='nr_sr_d3d12_chain=post_ldr synthetic=positive' }
+            @{ name='nr12-pre-hdr'; mode='--hybrid-pre-hdr'; marker='nr_sr_hybrid_chain=pre_hdr synthetic=positive' },
+            @{ name='nr12-post-hdr'; mode='--hybrid-post-hdr'; marker='nr_sr_hybrid_chain=post_hdr synthetic=positive' },
+            @{ name='nr12-pre-ldr'; mode='--hybrid-pre-ldr'; marker='nr_sr_hybrid_chain=pre_ldr synthetic=positive' },
+            @{ name='nr12-post-ldr'; mode='--hybrid-post-ldr'; marker='nr_sr_hybrid_chain=post_ldr synthetic=positive' }
         )
     } elseif ($NrSharedRoundTrip) {
         @(@{ name='nr-shared-roundtrip'; mode='--nr-shared-roundtrip-d3d12'; marker='nr_d3d12_shared_roundtrip_positive_only' })
@@ -229,7 +229,7 @@ try {
     Write-Warning $failure
 } finally {
     $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; nr_only=[bool]$NrOnly; nr_d3d12_comparison=[bool]($NrD3D12 -and -not $NrSharedReturn -and -not $NrHybridCampaign); nr_hybrid_campaign=[bool]$NrHybridCampaign; nr_shared_return=[bool]($NrSharedReturn -and -not $NrSharedRoundTrip); nr_shared_roundtrip=[bool]$NrSharedRoundTrip; compiled=$built; game_verified=$false;
-        scope=$(if ($NrHybridCampaign) { 'grouped synthetic shared roundtrip and isolated NR/SR D3D12 chains; no combined live bridge+SR or game' } elseif ($NrSharedRoundTrip) { 'synthetic D3D11 inputs -> D3D12 NR -> D3D11 shared readback; no SR or game' } elseif ($NrSharedReturn) { 'synthetic NR D3D12 direct shared output readback under D3D11; no SR or game' } elseif ($NrD3D12) { 'isolated synthetic D3D12 comparison only; no interop' } else { 'isolated synthetic native D3D11 execution only' }); failure=$failure; tests=@($results.ToArray()) }
+        scope=$(if ($NrHybridCampaign) { 'grouped synthetic shared roundtrip and combined D3D11/D3D12 NR/SR chains; no game or temporal proof' } elseif ($NrSharedRoundTrip) { 'synthetic D3D11 inputs -> D3D12 NR -> D3D11 shared readback; no SR or game' } elseif ($NrSharedReturn) { 'synthetic NR D3D12 direct shared output readback under D3D11; no SR or game' } elseif ($NrD3D12) { 'isolated synthetic D3D12 comparison only; no interop' } else { 'isolated synthetic native D3D11 execution only' }); failure=$failure; tests=@($results.ToArray()) }
     $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $report 'neural-execution-report.json') -Encoding UTF8
     # Only text and report files; raw driver data, DLLs, executables, game
     # resources and settings remain local. Review the ZIP before sharing.
