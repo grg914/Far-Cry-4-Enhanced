@@ -9,6 +9,15 @@ namespace fc4warp {
 // UI case. Changing the flags or formats is NOT covered by that evidence.
 enum class DepthConvention {forwardZ,reverseZ};
 enum class FeatureState {empty,allocated,ready,terminal};
+// Native warp-only startup never creates SR, and cannot transition into
+// another session or retry a partially initialized process.
+enum class SessionState {fresh,sr,warpOnly,terminal};
+enum class SessionAction {refuse,start,reuse};
+inline constexpr SessionAction sessionAction(SessionState state,bool nativeWithoutSr,bool exactOwner) noexcept {
+    if(state==SessionState::fresh)return SessionAction::start;
+    if(!exactOwner||state==SessionState::terminal)return SessionAction::refuse;
+    return ((state==SessionState::warpOnly)==nativeWithoutSr)?SessionAction::reuse:SessionAction::refuse;
+}
 enum class ExtentAction {refuse,reuse,create,retireThenCreate};
 inline constexpr bool validExtent(unsigned w,unsigned h) noexcept {
     return w&&h&&w<=16384&&h<=16384;

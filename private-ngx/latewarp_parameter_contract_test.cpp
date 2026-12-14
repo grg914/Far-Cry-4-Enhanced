@@ -49,5 +49,16 @@ int main(){
        extentAction(FeatureState::empty,0,0,16385,720,true)!=ExtentAction::refuse)return 13;
     if(!fc4warp::newerFrame(4,5)||fc4warp::newerFrame(4,4)||fc4warp::newerFrame(4,3)||
        fc4warp::newerFrame(0xffffffffu,0)||fc4warp::newerFrame(0,0))return 14;
-    std::puts("Latewarp original D3D11 parameter recipe and extent/retirement policy passed.");return 0;
+    using fc4warp::SessionState;using fc4warp::SessionAction;using fc4warp::sessionAction;
+    if(sessionAction(SessionState::fresh,true,false)!=SessionAction::start||
+       sessionAction(SessionState::fresh,false,false)!=SessionAction::start||
+       sessionAction(SessionState::warpOnly,true,true)!=SessionAction::reuse||
+       sessionAction(SessionState::sr,false,true)!=SessionAction::reuse||
+       sessionAction(SessionState::warpOnly,false,true)!=SessionAction::refuse||
+       sessionAction(SessionState::sr,true,true)!=SessionAction::refuse||
+       sessionAction(SessionState::warpOnly,true,false)!=SessionAction::refuse||
+       sessionAction(SessionState::sr,false,false)!=SessionAction::refuse||
+       sessionAction(SessionState::terminal,true,true)!=SessionAction::refuse||
+       sessionAction(SessionState::terminal,false,true)!=SessionAction::refuse)return 15;
+    std::puts("Latewarp original parameter recipe, session and extent/retirement policy passed.");return 0;
 }

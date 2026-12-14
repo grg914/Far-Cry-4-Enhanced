@@ -27,6 +27,9 @@ struct WarpLiveBoundary {
     unsigned frame{};
     bool querySafe{},isolatedState{},privateResources{},independentLatePose{};
     bool hudSemantics{},guideAbi{},previousWorkRetired{};
+    // Explicit future native-render route, never inferred from missing SR.
+    // The normal SR route must already own an initialized NGX session.
+    bool nativeWithoutSr{};
     bool verified()const noexcept {
         return frame&&querySafe&&isolatedState&&privateResources&&independentLatePose&&
             hudSemantics&&guideAbi&&previousWorkRetired;
