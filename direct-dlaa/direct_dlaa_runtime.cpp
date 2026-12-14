@@ -399,7 +399,7 @@ struct Render {
     LatewarpCapture warpCapture;
     LatewarpHudWitness warpHud;unsigned warpHudAttempts{};
     LatewarpCameraCapture warpCamera;
-    unsigned warpCameraLogs{};
+    unsigned warpCameraLogs{},warpCameraAttempts{};
     unsigned warpCaptureLogs{};
     bool warpComposePending{},warpBoundaryRefused{};
     unsigned warpBoundaryLogs{};
@@ -2563,8 +2563,8 @@ void captureWarpCandidate(ID3D11Texture2D* scene,LatewarpCapture::Seam seam) noe
     gR->warpCapture.capture(gR->ctx.Get(),scene,back.Get(),gR->depth.Get(),gR->motion.Get(),gR->frameNo,seam,realDesc);
     if(!gWarpQueries.clearSince(epoch))rejectWarpBoundary();
 }
-void observeWarpCamera() noexcept {
-    if(!gCfg.latewarpCapture||gR->warpCamera.pending()||!gR->mainBound||
+void observeWarpCamera(const void* caller) noexcept {
+    if(!gCfg.latewarpCapture||gR->warpCamera.pending()||(!gR->warpCamera.observing()&&gR->warpCameraAttempts>=24)||!gR->mainBound||
        !gR->mainDepth||gR->postAnchor||!gR->ctx1||!gR->width||!gR->height)return;
     auto* c=gR->ctx.Get();
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
@@ -2582,7 +2582,8 @@ void observeWarpCamera() noexcept {
     Inside inside;
     std::uint64_t epoch=0;
     if(!warpQueryReady(epoch)){rejectWarpBoundary();return;}
-    gR->warpCamera.begin(c,cb.Get(),gR->frameNo,gR->width,gR->height);
+    const bool already=gR->warpCamera.observing();
+    if(gR->warpCamera.begin(c,cb.Get(),gR->frameNo,gR->width,gR->height,caller)&&!already)++gR->warpCameraAttempts;
     if(!gWarpQueries.clearSince(epoch))rejectWarpBoundary();
 }
 void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
@@ -2612,11 +2613,26 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     std::uint64_t witnessFrame=0;
     unsigned lateUpdates=0,lateDiscards=0;
     WarpCameraObservation cameraObservation{};
-    const auto witness=gR->warpCamera.poll(gR->ctx.Get(),witnessFrame,&lateUpdates,&cameraObservation,&lateDiscards);
+    LatewarpCameraCapture::ProducerWitness producer{};
+    const auto witness=gR->warpCamera.poll(gR->ctx.Get(),witnessFrame,&lateUpdates,&cameraObservation,&lateDiscards,&producer);
     if(witness!=WarpCameraResult::none&&witness!=WarpCameraResult::pending&&gR->warpCameraLogs++<12){
         const bool decoded=witness!=WarpCameraResult::invalid&&gBackend&&gBackend->inspectLatewarpCamera(cameraObservation);
         char line[280];std::snprintf(line,sizeof(line),"latewarp_camera_witness frame=%llu result=%d full_updates_after_last_draw=%u completed_discards_after_last_draw=%u canonical_dunia_pair=%d candidate_only no_late_input_proof\r\n",
             static_cast<unsigned long long>(witnessFrame),int(witness),lateUpdates,lateDiscards,decoded?1:0);logRaw(line);
+        // Bounded provenance linked to the exact same asynchronous camera
+        // witness. StartupCaller emits only process_exe/fc64/unknown and
+        // relative executable PC and runtime-function metadata.
+        const auto site=[&](const char* phase,const fc4native::StartupCaller& s)noexcept{
+            char row[240];std::snprintf(row,sizeof(row),"latewarp_camera_producer frame=%llu phase=%s module=%s return_rva=%u begin_rva=%u end_rva=%u candidate_only\r\n",
+                static_cast<unsigned long long>(witnessFrame),phase,s.module,s.rva,s.beginRva,s.endRva);logRaw(row);
+        };
+        if(witness!=WarpCameraResult::invalid){
+            site("draw",producer.draw);site("render_update",producer.renderUpdate);site("render_map",producer.renderMap);
+            site("render_unmap",producer.renderUnmap);site("late_update",producer.lateUpdate);
+            site("late_map",producer.lateMap);site("late_unmap",producer.lateUnmap);
+            char row[192];std::snprintf(row,sizeof(row),"latewarp_camera_producer_summary frame=%llu late_events=%u unknown_sites=%u budget_exceeded=%u no_input_or_abi_proof\r\n",
+                static_cast<unsigned long long>(witnessFrame),producer.lateEvents,producer.unknownSites,producer.budgetExceeded);logRaw(row);
+        }
     }
     ComPtr<ID3D11Texture2D> back;
     const bool paired=gWarpQueries.clearSince(epoch)&&gR->published&&!gR->backendFailed&&
@@ -3261,7 +3277,7 @@ HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT 
         }
     }
     vtAfterMap(r, sub, type, m, hr);
-    if(gCfg.latewarpCapture&&onRender(c)&&SUCCEEDED(hr))gR->warpCamera.noteMap(c,r,sub,type);
+    if(gCfg.latewarpCapture&&onRender(c)&&SUCCEEDED(hr))gR->warpCamera.noteMap(c,r,sub,type,FC4_CALLER());
     return hr;
 }
 void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub) {
@@ -3279,13 +3295,13 @@ void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s
         }
     }
     { CpuOrig o; oUnmap(c, r, sub); }
-    if(gCfg.latewarpCapture&&onRender(c))gR->warpCamera.noteUnmap(c,r,sub);
+    if(gCfg.latewarpCapture&&onRender(c))gR->warpCamera.noteUnmap(c,r,sub,FC4_CALLER());
 }
 void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub, const D3D11_BOX* box, const void* data, UINT pitch, UINT depth) {
     CpuHook cpu(cpuConst);
     data = vtUpdateData(r, sub, box, data);
     { CpuOrig o; oUpdateSubresource(c, r, sub, box, data, pitch, depth); }
-    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r);else gR->warpCamera.noteOpaqueWrite(c,r);}
+    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r,FC4_CALLER());else gR->warpCamera.noteOpaqueWrite(c,r);}
     if (!box && data && gCfg.quality && onRender(c)) {
         UINT w = 0;
         if (auto* b = constantBuffer(r, &w)) noteConstants(b, data, w);
@@ -3963,7 +3979,7 @@ void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     beforeDraw();
     probeBeforeDraw();
     captureDraw("draw", a, 1, b);
-    if (!diagSkip()) { if(a){observeWarpCamera();observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDraw(c, a, b); }else gR->warpComposePending=false;
+    if (!diagSkip()) { if(a){observeWarpCamera(FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDraw(c, a, b); }else gR->warpComposePending=false;
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
@@ -3974,7 +3990,7 @@ void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed", a, 1, b);
-    if (!diagSkip()) { if(a){observeWarpCamera();observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexed(c, a, b, v); }else gR->warpComposePending=false;
+    if (!diagSkip()) { if(a){observeWarpCamera(FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexed(c, a, b, v); }else gR->warpComposePending=false;
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
@@ -3985,7 +4001,7 @@ void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, U
     beforeDraw();
     probeBeforeDraw();
     captureDraw("instanced", a, b, d);
-    if (!diagSkip()) { if(a&&b){observeWarpCamera();observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawInstanced(c, a, b, d, e); }else gR->warpComposePending=false;
+    if (!diagSkip()) { if(a&&b){observeWarpCamera(FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawInstanced(c, a, b, d, e); }else gR->warpComposePending=false;
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
@@ -3996,7 +4012,7 @@ void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UI
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed_instanced", a, b, d);
-    if (!diagSkip()) { if(a&&b){observeWarpCamera();observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexedInstanced(c, a, b, d, v, e); }else gR->warpComposePending=false;
+    if (!diagSkip()) { if(a&&b){observeWarpCamera(FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexedInstanced(c, a, b, d, v, e); }else gR->warpComposePending=false;
     afterDraw();
 }
 
