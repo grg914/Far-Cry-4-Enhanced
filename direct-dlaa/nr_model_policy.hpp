@@ -17,6 +17,22 @@ constexpr NrModelTuning nrModelTuning(std::uint32_t p=36u) noexcept {
     if(p>4095u||i>4||s>4||t>4||k>5)return {1.f,1.f,0.f,-1.f};
     return {float(i)*.25f,float(s)*.25f,float(t)*.25f,k?float(k-1)*.25f:-1.f};
 }
+struct NrPhotoControls {float white,detail,color;};
+constexpr std::uint32_t nrPhotoPack(int white,int detail,int color) noexcept {
+    return white>=0&&white<=4&&detail>=0&&detail<=4&&color>=0&&color<=4?
+        std::uint32_t(white|(detail<<3)|(color<<6)):288u;
+}
+inline std::atomic<std::uint32_t> nrPhotoPreference{288u};
+inline void setNrPhotoPreferences(int white,int detail,int color) noexcept {
+    nrPhotoPreference.store(nrPhotoPack(white,detail,color),std::memory_order_relaxed);
+}
+inline std::uint32_t nrPhotoSnapshot() noexcept {return nrPhotoPreference.load(std::memory_order_relaxed);}
+constexpr NrPhotoControls nrPhotoControls(std::uint32_t p=288u) noexcept {
+    const unsigned w=p&7u,d=(p>>3)&7u,c=(p>>6)&7u;
+    constexpr float whites[]{1.f,0.f,.5f,2.f,4.f};
+    if(p>511u||w>4||d>4||c>4)return {1.f,1.f,1.f};
+    return {whites[w],d*.25f,c*.25f};
+}
 // The Moteur scene is already display-referred, not a verified linear
 // HDR source. Never silently apply the HDR encoder to that route.
 constexpr bool nrPhotometricAllowed(int requested,bool ldr) noexcept {return requested==1&&!ldr;}

@@ -242,6 +242,8 @@ struct PostGuides12 {
 
 // All resources and descriptors are private to the synchronous hybrid
 // queue. Exactly one NR call per frame; transport retires before reuse.
+struct NrPhotoConstants {NrGuardParameters guard;float white,detail,color,padding;};
+static_assert(sizeof(NrPhotoConstants)==32,"eight root constants");
 struct NrHdrGuard12 {
     ComPtr<ID3D12DescriptorHeap> heap,cpu;
     ComPtr<ID3D12RootSignature> root;
@@ -249,14 +251,14 @@ struct NrHdrGuard12 {
     bool open(ID3D12Device* d,ID3D12Resource* raw,const char* source=guardedNrShader,const char* entry="main") {
         if(!d||!raw)return false;
         D3D12_DESCRIPTOR_RANGE ranges[2]{};
-        ranges[0].RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;ranges[0].NumDescriptors=2;
+        ranges[0].RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;ranges[0].NumDescriptors=3;
         ranges[1].RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_UAV;ranges[1].NumDescriptors=1;
-        ranges[1].OffsetInDescriptorsFromTableStart=2;
+        ranges[1].OffsetInDescriptorsFromTableStart=3;
         D3D12_ROOT_PARAMETER param{};param.ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         param.DescriptorTable={2,ranges};param.ShaderVisibility=D3D12_SHADER_VISIBILITY_ALL;
         D3D12_ROOT_PARAMETER params[2]{};params[0]=param;
         params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        params[1].Constants={0,0,4};params[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_ALL;
+        params[1].Constants={0,0,8};params[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_ALL;
         D3D12_ROOT_SIGNATURE_DESC rd{};rd.NumParameters=2;rd.pParameters=params;
         ComPtr<ID3DBlob> sig,code;
         if(FAILED(D3D12SerializeRootSignature(&rd,D3D_ROOT_SIGNATURE_VERSION_1,sig.GetAddressOf(),nullptr))||!sig||
@@ -267,42 +269,46 @@ struct NrHdrGuard12 {
         pd.CS={code->GetBufferPointer(),code->GetBufferSize()};
         if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(pipeline.GetAddressOf()))))return false;
         D3D12_DESCRIPTOR_HEAP_DESC hd{};hd.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        hd.NumDescriptors=4;hd.NodeMask=1;hd.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        hd.NumDescriptors=5;hd.NodeMask=1;hd.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         if(FAILED(d->CreateDescriptorHeap(&hd,IID_PPV_ARGS(heap.GetAddressOf()))))return false;
         hd.NumDescriptors=1;hd.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
         if(FAILED(d->CreateDescriptorHeap(&hd,IID_PPV_ARGS(cpu.GetAddressOf()))))return false;
         D3D12_UNORDERED_ACCESS_VIEW_DESC uv{};uv.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;uv.ViewDimension=D3D12_UAV_DIMENSION_TEXTURE2D;
         d->CreateUnorderedAccessView(raw,nullptr,&uv,cpu->GetCPUDescriptorHandleForHeapStart());
-        auto slot=heap->GetCPUDescriptorHandleForHeapStart();slot.ptr+=3ull*d->GetDescriptorHandleIncrementSize(hd.Type);
+        auto slot=heap->GetCPUDescriptorHandleForHeapStart();slot.ptr+=4ull*d->GetDescriptorHandleIncrementSize(hd.Type);
         d->CopyDescriptorsSimple(1,slot,cpu->GetCPUDescriptorHandleForHeapStart(),hd.Type);return true;
     }
     bool poison(ID3D12Device* d,ID3D12GraphicsCommandList* l,ID3D12Resource* raw) noexcept {
         if(!d||!l||!raw||!heap||!cpu)return false;
-        auto gpu=heap->GetGPUDescriptorHandleForHeapStart();gpu.ptr+=3ull*d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        auto gpu=heap->GetGPUDescriptorHandleForHeapStart();gpu.ptr+=4ull*d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         ID3D12DescriptorHeap* heaps[]{heap.Get()};l->SetDescriptorHeaps(1,heaps);
         const float bad[]{-65504.f,-65504.f,-65504.f,-65504.f};
         l->ClearUnorderedAccessViewFloat(gpu,cpu->GetCPUDescriptorHandleForHeapStart(),raw,bad,0,nullptr);
         D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;b.UAV.pResource=raw;l->ResourceBarrier(1,&b);return true;
     }
-    bool record(ID3D12Device* d,ID3D12GraphicsCommandList* l,ID3D12Resource* ref,ID3D12Resource* raw,ID3D12Resource* out,NrGuardParameters settings) noexcept {
+    bool record(ID3D12Device* d,ID3D12GraphicsCommandList* l,ID3D12Resource* ref,ID3D12Resource* raw,ID3D12Resource* out,NrGuardParameters settings,ID3D12Resource* white=nullptr,NrPhotoControls photo=nrPhotoControls(),bool meter=false) noexcept {
         if(!d||!l||!ref||!raw||!out||ref==raw||ref==out||raw==out||!heap||!pipeline||!root)return false;
         const auto a=ref->GetDesc(),b=raw->GetDesc(),c=out->GetDesc();
+        if(a.Width!=b.Width||a.Height!=b.Height||(meter?(c.Width!=1||c.Height!=1):(c.Width!=a.Width||c.Height!=a.Height)))return false;
         for(const auto& v:{a,b,c})if(v.Dimension!=D3D12_RESOURCE_DIMENSION_TEXTURE2D||
-            v.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||v.Width!=a.Width||v.Height!=a.Height||
+            v.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||
             !v.Width||!v.Height||v.Width>16384||v.Height>16384||v.MipLevels!=1||v.DepthOrArraySize!=1||
             v.SampleDesc.Count!=1||v.SampleDesc.Quality)return false;
         if(!(c.Flags&D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))return false;
+        if(white){const auto q=white->GetDesc();if(white==out||white==raw||white==ref||q.Dimension!=D3D12_RESOURCE_DIMENSION_TEXTURE2D||q.Width!=1||q.Height!=1||q.Format!=a.Format||q.MipLevels!=1||q.DepthOrArraySize!=1||q.SampleDesc.Count!=1)return false;}
         auto slot=heap->GetCPUDescriptorHandleForHeapStart();const auto step=d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         D3D12_SHADER_RESOURCE_VIEW_DESC sv{};sv.Format=a.Format;sv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
         sv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;sv.Texture2D.MipLevels=1;
         d->CreateShaderResourceView(ref,&sv,slot);slot.ptr+=step;d->CreateShaderResourceView(raw,&sv,slot);slot.ptr+=step;
+        d->CreateShaderResourceView(white?white:ref,&sv,slot);slot.ptr+=step;
         D3D12_UNORDERED_ACCESS_VIEW_DESC uv{};uv.Format=a.Format;uv.ViewDimension=D3D12_UAV_DIMENSION_TEXTURE2D;
         d->CreateUnorderedAccessView(out,nullptr,&uv,slot);
         ID3D12DescriptorHeap* heaps[]{heap.Get()};l->SetDescriptorHeaps(1,heaps);
         l->SetComputeRootSignature(root.Get());l->SetPipelineState(pipeline.Get());
         l->SetComputeRootDescriptorTable(0,heap->GetGPUDescriptorHandleForHeapStart());
-        l->SetComputeRoot32BitConstants(1,4,&settings,0);
-        l->Dispatch((UINT(a.Width)+7)/8,(a.Height+7)/8,1);return true;
+        const NrPhotoConstants constants{settings,photo.white,photo.detail,photo.color,0.f};
+        l->SetComputeRoot32BitConstants(1,8,&constants,0);
+        l->Dispatch(meter?1u:(UINT(c.Width)+7)/8,meter?1u:(c.Height+7)/8,1);return true;
     }
 };
 
@@ -364,6 +370,12 @@ public:
                     const auto tuning=nrModelTuning(model);char line[180];
                     std::snprintf(line,sizeof(line),"hybrid_nr_model intensity=%.2f structure=%.2f tone=%.2f skin=%.2f sr_reset=1\r\n",
                         double(tuning.intensity),double(tuning.structure),double(tuning.tone),double(tuning.skin));note(line);}
+            }
+            if(photometric_){
+                const auto photo=qualifyNr_?nrPhotoPack(0,4,4):nrPhotoSnapshot();
+                if(photo!=photoSnapshot_){photoSnapshot_=photo;effective.reset=true;
+                    const auto p=nrPhotoControls(photo);char line[160];
+                    std::snprintf(line,sizeof(line),"hybrid_nr_photo white=%.2f detail=%.2f color=%.2f sr_reset=1\r\n",double(p.white),double(p.detail),double(p.color));note(line);}
             }
             current_=&effective;
             const bool audit=first_||effective.reset;
@@ -516,7 +528,7 @@ private:
         // and descriptor heaps. Same NGX session/device remains resident.
         expansion_=NrMotionExpand12{};
         postGuides_=PostGuides12{};
-        motion_.Reset();intermediate_.Reset();postDepth_.Reset();nrRaw_.Reset();nrProxy_.Reset();nrGuard_=NrHdrGuard12{};nrEncoder_=NrHdrGuard12{};
+        motion_.Reset();intermediate_.Reset();postDepth_.Reset();nrRaw_.Reset();nrProxy_.Reset();nrWhite_.Reset();nrGuard_=NrHdrGuard12{};nrEncoder_=NrHdrGuard12{};nrMeter_=NrHdrGuard12{};
         nrReadback_.Reset();nrPrior_.clear();nrAuditFrame_=0;nrLayout_={};nrReadbackBytes_=0;
         first_=true;return modules(true);
     }
@@ -614,7 +626,7 @@ private:
     }
     bool allocateFeatures() {
         auto* d12=transport_->device12();
-        if(!d12||nrMap_||srMap_||nr_||sr_||motion_||intermediate_||postDepth_||nrRaw_||nrProxy_)return false;
+        if(!d12||nrMap_||srMap_||nr_||sr_||motion_||intermediate_||postDepth_||nrRaw_||nrProxy_||nrWhite_)return false;
         if(!ok(NVSDK_NGX_D3D12_GetCapabilityParameters(&nrMap_))||!nrMap_)return false;
         int srAvailable=0;
         if(!ok(NVSDK_NGX_Parameter_GetI(nrMap_,NVSDK_NGX_Parameter_SuperSampling_Available,&srAvailable))||srAvailable!=1)return false;
@@ -632,7 +644,9 @@ private:
             privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrRaw_)&&
             nrGuard_.open(d12,nrRaw_.Get(),photometric_?nrPhotometricShader:guardedNrShader,photometric_?"resolve":"main")&&
             (!photometric_||(privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrProxy_)&&
-                nrEncoder_.open(d12,nrRaw_.Get(),nrPhotometricShader,"encode")))&&
+                nrEncoder_.open(d12,nrRaw_.Get(),nrPhotometricShader,"encode")&&
+                privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,1,1,nrWhite_)&&
+                nrMeter_.open(d12,nrRaw_.Get(),nrPhotometricShader,"meter")))&&
             (!qualifyNr_||openNrAudit(d12));
     }
     static HRESULT createNR(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
@@ -736,10 +750,15 @@ private:
         if(photometric_){
             auto* proxy=nrProxy_.Get();
             if(!proxy||proxy==raw||proxy==color||proxy==out)return false;
+            auto* white=nrWhite_.Get();if(!white)return false;
+            const auto photo=nrPhotoControls(photoSnapshot_);
+            transition(list,white,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if(!nrMeter_.record(device,list,color,raw,white,settings,nullptr,photo,true))return false;
+            transition(list,white,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             transition(list,proxy,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             // A separate descriptor heap/PSO prevents CPU overwriting
             // descriptors still needed by the queued encode dispatch.
-            if(!nrEncoder_.record(device,list,color,raw,proxy,settings))return false;
+            if(!nrEncoder_.record(device,list,color,raw,proxy,settings,white,photo))return false;
             transition(list,proxy,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Color",proxy);
             // Exact keys/types seen in the pinned community implementation.
@@ -764,7 +783,7 @@ private:
         probeRegions(p,nw,nh);
         if(!ok(NVSDK_NGX_D3D12_EvaluateFeature(list,nr_,p,nullptr))||!modules(true))return false;
         transition(list,raw,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        return copyRawNr(list,raw)&&nrGuard_.record(device,list,color,raw,out,settings);
+        return copyRawNr(list,raw)&&nrGuard_.record(device,list,color,raw,out,settings,photometric_?nrWhite_.Get():nullptr,nrPhotoControls(photoSnapshot_));
     }
     bool runNr() const noexcept {
         return nrEnabled_ && nrGuardParameters(guardSnapshot_).strength>0.f;
@@ -795,7 +814,7 @@ private:
         }catch(...){return E_FAIL;}
     }
     HybridTransport* transport_{};ComPtr<ID3D11DeviceContext> context_;
-    ComPtr<ID3D12Resource> motion_,intermediate_,postDepth_,nrRaw_,nrProxy_;NrMotionExpand12 expansion_;PostGuides12 postGuides_;NrHdrGuard12 nrGuard_,nrEncoder_;
+    ComPtr<ID3D12Resource> motion_,intermediate_,postDepth_,nrRaw_,nrProxy_,nrWhite_;NrMotionExpand12 expansion_;PostGuides12 postGuides_;NrHdrGuard12 nrGuard_,nrEncoder_,nrMeter_;
     fc4::VerifiedFile srPin_,nrPin_,warpPin_;fs::path srPath_,nrPath_,warpPath_;std::wstring directory_,data_;
     std::string project_;const wchar_t* paths_[1]{};NVSDK_NGX_FeatureCommonInfo common_{};
     NVSDK_NGX_Parameter* nrMap_{},*srMap_{},*warpMap_{};NVSDK_NGX_Handle* nr_{},*sr_{},*warp_{};
@@ -804,7 +823,7 @@ private:
     ComPtr<ID3D12Resource> nrReadback_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT nrLayout_{};
     UINT64 nrReadbackBytes_{};unsigned nrAuditFrame_{};std::vector<std::uint16_t> nrPrior_;
     bool qualifyNr_{},continuousNr_{},photometric_{};
-    std::uint32_t guardSnapshot_{UINT32_MAX},modelSnapshot_{UINT32_MAX};
+    std::uint32_t guardSnapshot_{UINT32_MAX},modelSnapshot_{UINT32_MAX},photoSnapshot_{UINT32_MAX};
     const BackendInputs* current_{};UINT w_{},h_{},ow_{},oh_{};
     char preset_{};bool ldr_{},post_{},nrEnabled_{true},nrStaged_{},warpStaged_{},attempted_{},session_{},ready_{},broken_{},first_{true};
 };

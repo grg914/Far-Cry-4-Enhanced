@@ -83,6 +83,13 @@ int main(){
         if(nrModelSnapshot()!=p||v.intensity!=i*.25f||v.structure!=j*.25f||v.tone!=t*.25f||v.skin!=(k?(k-1)*.25f:-1.f))return 26;
     }
     if(nrModelPack(5,0,0,0)!=36u||nrModelTuning(0xffffu).skin!=-1.f)return 27;
+    for(int w=0;w<5;++w)for(int d=0;d<5;++d)for(int c=0;c<5;++c){
+        constexpr float whites[]{1.f,0.f,.5f,2.f,4.f};
+        setNrPhotoPreferences(w,d,c);const auto p=nrPhotoControls(nrPhotoSnapshot());
+        if(p.white!=whites[w]||p.detail!=d*.25f||p.color!=c*.25f)return 28;
+    }
+    if(nrPhotoPack(5,4,4)!=288u||nrPhotoControls(0xffffu).white!=1.f)return 29;
+    setNrPhotoPreferences(0,4,4);
     setNrModelPreferences(4,4,0,0);
     setNrGuardPreferences(1,1,1);
     std::puts("Post guide center mapping, UV scale, preset and NR HDR safety envelope passed.");return 0;

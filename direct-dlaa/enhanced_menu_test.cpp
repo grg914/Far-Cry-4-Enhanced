@@ -14,7 +14,7 @@ int main() {
     using fc4menu::detail::Group;
     // Exercise every pair of persisted controls, including nonzero defaults.
     constexpr int maxValue[]{5,3,2,3,1,2,1,2,2,2,2,2,2,2,4,1,1,1,2,2,2,1,5,
-                             5,3,1,1,1,5,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,2,1,4,4,4,5};
+                             5,3,1,1,1,5,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,2,1,4,4,4,5,4,4,4};
     static_assert(sizeof(maxValue)/sizeof(int)==kRows && kRows<=64);
     for(int a=0;a<kRows;++a) for(int b=a+1;b<kRows;++b) {
         for(int x=0;x<=maxValue[a];++x) for(int y=0;y<=maxValue[b];++y) {
@@ -56,7 +56,7 @@ int main() {
     check(ourRow(0x7E26, &row) && row == 37, "NR Motor");
     check(ourRow(0x7E27, &row) && row == 38, "Latewarp Enhanced");
     check(ourRow(0x7E28, &row) && row == 39, "Latewarp Motor");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E33, &row) && !ourRow(0x48, &row), "game rows");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E36, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -140,7 +140,7 @@ int main() {
     s = withValue(s, 34, 1); check(s.lighting == 1 && s.vignette == 1, "lighting");
     s = withValue(s, 35, 1); check(s.waterColor == 1 && s.lighting == 1, "water color");
     s = withValue(s, 35, 2); check(s.waterColor == 1, "water color range");
-    s = withValue(s, 50, 0); check(s.waterColor == 1 && s.lighting == 1 && s.vignette == 1 && s.exposure == 4 && s.saturation == 3 && s.contrast == 2 && s.route == 1 && s.hdrWhite == 5 && s.hdr == 1 && s.dx12 == 1 && s.water == 1 && s.adsZoom == 3 && s.adsSens == 1 && s.weaponFov == 5 && s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
+    s = withValue(s, 53, 0); check(s.waterColor == 1 && s.lighting == 1 && s.vignette == 1 && s.exposure == 4 && s.saturation == 3 && s.contrast == 2 && s.route == 1 && s.hdrWhite == 5 && s.hdr == 1 && s.dx12 == 1 && s.water == 1 && s.adsZoom == 3 && s.adsSens == 1 && s.weaponFov == 5 && s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
     check(groupFactor(Group::Lod, 0, 0) == 1.f && groupFactor(Group::Lod, 1, 0) == 0.7f && groupFactor(Group::Lod, 2, 0) == 0.5f &&
         groupFactor(Group::Lod, 2, 1) == 1.f && groupFactor(Group::Lod, 1, 1) == 1.f, "lod factor (kill scale kept)");
     check(groupFactor(Group::Vegetation, 2, 0) == 0.3f && groupFactor(Group::Vegetation, 3, 0) == 1.f, "vegetation factor");
@@ -166,6 +166,10 @@ int main() {
     check(s.nrPhotometric==0&&s.nrModelIntensity==4&&s.nrModelStructure==4&&s.nrModelTone==0&&s.nrModelSkin==0,"legacy model defaults");
     s=withValue(withValue(withValue(withValue(withValue(s,45,1),46,3),47,2),48,1),49,5);
     check(s.nrPhotometric==1&&s.nrModelIntensity==3&&s.nrModelStructure==2&&s.nrModelTone==1&&s.nrModelSkin==5,"independent model choices");
+    check(ourRow(0x7E33,&row)&&row==50&&ourRow(0x7E35,&row)&&row==52,"photo transfer IDs");
+    check(s.nrWhitePoint==0&&s.nrDetailTransfer==4&&s.nrColorTransfer==4,"legacy photo defaults");
+    s=withValue(withValue(withValue(s,50,1),51,3),52,0);
+    check(s.nrWhitePoint==1&&s.nrDetailTransfer==3&&s.nrColorTransfer==0,"independent photo controls");
     check(s.latewarpEnhanced == 1 && s.latewarpMotor == 0 && s.nrMotor == 2, "independent Latewarp choices");
     check(withValue(s, 38, 2).latewarpEnhanced == 1 && withValue(s, 39, 1).latewarpMotor == 1, "Latewarp ranges");
     check(withValue(s, 36, 3).nrEnhanced == 1 && withValue(s, 37, -1).nrMotor == 2, "NR ranges");

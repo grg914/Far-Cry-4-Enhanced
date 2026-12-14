@@ -278,6 +278,7 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
         menu.mode==1&&(cfg.quality||cfg.subres),cfg.jitter,copyStage()||cfg.diag||cfg.keepMask!=0);
     setNrGuardPreferences(menu.nrStrength,menu.nrLimit,menu.nrHighlights);
     setNrModelPreferences(menu.nrModelIntensity,menu.nrModelStructure,menu.nrModelTone,menu.nrModelSkin);
+    setNrPhotoPreferences(menu.nrWhitePoint,menu.nrDetailTransfer,menu.nrColorTransfer);
     cfg.hybrid=choice;
     Backend* backend=nullptr;
 #ifdef FC4_DIRECT_HYBRID_EXPERIMENT

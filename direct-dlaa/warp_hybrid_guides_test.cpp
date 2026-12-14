@@ -135,9 +135,9 @@ bool photometricPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
     using P=std::array<float,4>;
     constexpr UINT w=4,h=1;
     const std::array<P,w> original{{{.20f,.10f,.05f,.25f},{4.f,2.f,1.f,.5f},{-.25f,.1f,.05f,.75f},{0.f,0.f,0.f,1.f}}};
-    ComPtr<ID3D11ComputeShader> shaders[2];
-    const char* entries[]{"encode","resolve"};
-    for(unsigned i=0;i<2;++i){
+    ComPtr<ID3D11ComputeShader> shaders[3];
+    const char* entries[]{"encode","resolve","meter"};
+    for(unsigned i=0;i<3;++i){
         ComPtr<ID3DBlob> code;
         if(FAILED(D3DCompile(nrPhotometricShader,sizeof(nrPhotometricShader)-1,nullptr,nullptr,nullptr,entries[i],"cs_5_0",
             D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code.GetAddressOf(),nullptr))||
@@ -155,13 +155,32 @@ bool photometricPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
         if(i<2&&FAILED(d->CreateShaderResourceView(t[i].Get(),nullptr,srv[i].GetAddressOf())))return false;
     }
     if(FAILED(d->CreateUnorderedAccessView(t[2].Get(),nullptr,uav.GetAddressOf())))return false;
-    D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(NrGuardParameters);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    ComPtr<ID3D11Texture2D> white,whiteRead;
+    ComPtr<ID3D11ShaderResourceView> whiteSrv;ComPtr<ID3D11UnorderedAccessView> whiteUav;
+    td.Width=td.Height=1;td.Usage=D3D11_USAGE_DEFAULT;td.CPUAccessFlags=0;
+    td.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,white.GetAddressOf()))||FAILED(d->CreateShaderResourceView(white.Get(),nullptr,whiteSrv.GetAddressOf()))||
+       FAILED(d->CreateUnorderedAccessView(white.Get(),nullptr,whiteUav.GetAddressOf())))return false;
+    td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;td.BindFlags=0;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,whiteRead.GetAddressOf())))return false;
+    struct Constants{NrGuardParameters p;float white,detail,color,pad;};
+    D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(Constants);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     ComPtr<ID3D11Buffer> cb;if(FAILED(d->CreateBuffer(&bd,nullptr,cb.GetAddressOf())))return false;
-    auto run=[&](unsigned phase,NrGuardParameters p,std::array<P,w>& output){
-        c->UpdateSubresource(cb.Get(),0,nullptr,&p,0,0);
+    auto meter=[&](float fixed,float& value){
+        Constants p{nrGuardParameters(),fixed,1,1,0};c->UpdateSubresource(cb.Get(),0,nullptr,&p,0,0);
+        c->CSSetConstantBuffers(0,1,cb.GetAddressOf());c->CSSetShader(shaders[2].Get(),nullptr,0);
+        c->CSSetShaderResources(0,1,srv[0].GetAddressOf());c->CSSetUnorderedAccessViews(0,1,whiteUav.GetAddressOf(),nullptr);
+        c->Dispatch(1,1,1);c->ClearState();c->CopyResource(whiteRead.Get(),white.Get());
+        D3D11_MAPPED_SUBRESOURCE map{};if(FAILED(c->Map(whiteRead.Get(),0,D3D11_MAP_READ,0,&map)))return false;
+        std::memcpy(&value,map.pData,sizeof(value));c->Unmap(whiteRead.Get(),0);return std::isfinite(value);
+    };
+    float measured=0;
+    if(!meter(0.f,measured)||measured<.25f||measured>8.f||!meter(2.f,measured)||measured!=2.f||!meter(1.f,measured)||measured!=1.f)return false;
+    auto run=[&](unsigned phase,NrGuardParameters p,std::array<P,w>& output,float detail=1.f,float color=1.f){
+        Constants params{p,1.f,detail,color,0};c->UpdateSubresource(cb.Get(),0,nullptr,&params,0,0);
         c->CSSetConstantBuffers(0,1,cb.GetAddressOf());c->CSSetShader(shaders[phase].Get(),nullptr,0);
-        ID3D11ShaderResourceView* reads[]{srv[0].Get(),phase?srv[1].Get():nullptr};
-        c->CSSetShaderResources(0,2,reads);c->CSSetUnorderedAccessViews(0,1,uav.GetAddressOf(),nullptr);
+        ID3D11ShaderResourceView* reads[]{srv[0].Get(),phase?srv[1].Get():nullptr,whiteSrv.Get()};
+        c->CSSetShaderResources(0,3,reads);c->CSSetUnorderedAccessViews(0,1,uav.GetAddressOf(),nullptr);
         c->Dispatch(1,1,1);c->ClearState();c->CopyResource(t[3].Get(),t[2].Get());
         D3D11_MAPPED_SUBRESOURCE map{};
         if(FAILED(c->Map(t[3].Get(),0,D3D11_MAP_READ,0,&map)))return false;
@@ -187,6 +206,11 @@ bool photometricPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
     for(unsigned k=0;k<3;++k)if(std::abs(out[0][k]-original[0][k])>.20001f)return false;
     auto strong=out;
     if(!run(1,nrGuardParameters(nrGuardPack(4,1,1)),out)||!(out[0][0]<strong[0][0]))return false;
+    if(!run(1,full,out,0.f,0.f)||out!=original)return false;
+    if(!run(1,full,out,1.f,0.f)||std::abs(out[0][0]-2*out[0][1])>1e-6f||std::abs(out[0][1]-2*out[0][2])>1e-6f)return false;
+    if(!meter(2.f,measured)||!run(0,full,encoded))return false;
+    c->UpdateSubresource(t[1].Get(),0,nullptr,encoded.data(),sizeof(encoded),0);
+    if(!run(1,full,out)||out!=original)return false;
     std::puts("NR photometric encode/resolve: bounded proxy, identity, zero mix, signed/poison refusal and stronger correction passed.");
     return true;
 }
