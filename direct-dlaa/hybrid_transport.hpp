@@ -4,6 +4,7 @@
 // render context; process lifetime on uncertain retirement.
 #include "direct_dlaa_runtime.hpp"
 #include "../neural-rendering/nr_d3d11_preflight.hpp"
+#include "../private-ngx/latewarp_parameter_contract.hpp"
 #include <d3d11_4.h>
 #include <d3d12.h>
 #include <dxgi1_4.h>
@@ -27,6 +28,67 @@ public:
     // access. Inputs enter/leave NON_PIXEL_SHADER_RESOURCE, output UAV.
     // S_OK is a recorder's assertion of full output, not proof of inference.
     using Recorder=HRESULT(*)(void*,ID3D12GraphicsCommandList*,const Resources&) noexcept;
+    struct WarpResources {R12* scene{},*ui{},*depth{},*motion{},*output{};};
+    using WarpRecorder=HRESULT(*)(void*,ID3D12GraphicsCommandList*,const WarpResources&) noexcept;
+    // Separate display-sized SDR surfaces on the same device/queue/session.
+    // Caller releases the vendor feature before clearing or replacing them.
+    HRESULT prepareWarp(ID3D11DeviceContext* c,UINT w,UINT h) noexcept {
+        if(!retired()||!fc4nr::sameObject(c,context_.Get())||w!=ow_||h!=oh_)return E_INVALIDARG;
+        if(warpWidth_==w&&warpHeight_==h)return S_OK;
+        if(warpWidth_||warpHeight_)return E_INVALIDARG;
+        Ptr<ID3D11Device5> d5;if(FAILED(device11_.As(&d5)))return E_NOINTERFACE;
+        std::array<Shared,5> next{};
+        for(unsigned i=0;i<5;++i){
+            auto hr=share(d5.Get(),next[i],warpFormats_[i],w,h,i==4);
+            if(FAILED(hr))return hr; // no GPU work, leave SR transport intact
+        }
+        warpSurfaces_.swap(next);warpWidth_=w;warpHeight_=h;return S_OK;
+    }
+    bool releaseWarp() noexcept {
+        if(!retired())return false;
+        for(auto& s:warpSurfaces_)s=Shared{};
+        warpWidth_=warpHeight_=0;return true;
+    }
+    // Qualification path: reuse the existing bounded synchronous fences.
+    // Never claim low-latency suitability or publish directly to swapchain.
+    // Four inputs D3D11 -> D3D12; private output returns D3D11 after fence.
+    HRESULT runWarp(ID3D11DeviceContext* c,const fc4warp::Inputs<T11>& in,
+                    WarpRecorder record,void* owner) noexcept {
+        if(!record||!retired()||!fc4nr::sameObject(c,context_.Get())||!admitWarp(in))return E_INVALIDARG;
+        if(serial_>=(UINT64_MAX-2)/2)return fail(E_FAIL);
+        HRESULT hr=allocator_->Reset();if(FAILED(hr))return fail(hr);
+        hr=list_->Reset(allocator_.Get(),nullptr);if(FAILED(hr))return fail(hr);
+        T11* textures[]{in.scene,in.ui,in.depth,in.motion,in.output};
+        for(unsigned i=0;i<5;++i)warpHeld_[i]=textures[i];
+        // Retain the entire operation even on uncertain recorder failure.
+        inFlight_=true;
+        for(unsigned i=0;i<5;++i)barrier(warpSurfaces_[i].twelve.Get(),D3D12_RESOURCE_STATE_COMMON,
+            i==4?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        const WarpResources resources{warpSurfaces_[0].twelve.Get(),warpSurfaces_[1].twelve.Get(),
+            warpSurfaces_[2].twelve.Get(),warpSurfaces_[3].twelve.Get(),warpSurfaces_[4].twelve.Get()};
+        hr=record(owner,list_.Get(),resources);
+        if(hr!=S_OK){list_->Close();return fail(FAILED(hr)?hr:E_FAIL);}
+        for(unsigned i=0;i<5;++i)barrier(warpSurfaces_[i].twelve.Get(),
+            i==4?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);
+        hr=list_->Close();if(FAILED(hr))return fail(hr);
+        for(unsigned i=0;i<4;++i)context_->CopyResource(warpSurfaces_[i].eleven.Get(),textures[i]);
+        const UINT64 input=2*serial_+1,result=serial_+1,retiredValue=input+1;
+        if(FAILED(hr=context4_->Signal(from11_.eleven.Get(),input)))return fail(hr);
+        context_->Flush();
+        if(!bounded(from11_.eleven.Get(),input)||FAILED(device11_->GetDeviceRemovedReason()))return fail(E_FAIL);
+        if(FAILED(hr=queue_->Wait(from11_.twelve.Get(),input)))return fail(hr);
+        ID3D12CommandList* lists[]{list_.Get()};queue_->ExecuteCommandLists(1,lists);
+        if(FAILED(hr=queue_->Signal(from12_.twelve.Get(),result)))return fail(hr);
+        if(!bounded(from12_.twelve.Get(),result)||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
+        if(FAILED(hr=context4_->Wait(from12_.eleven.Get(),result)))return fail(hr);
+        context_->CopyResource(in.output,warpSurfaces_[4].eleven.Get());
+        if(FAILED(hr=context4_->Signal(from11_.eleven.Get(),retiredValue)))return fail(hr);
+        context_->Flush();
+        if(!bounded(from11_.eleven.Get(),retiredValue)||FAILED(device11_->GetDeviceRemovedReason()))return fail(E_FAIL);
+        ++serial_;inFlight_=false;
+        for(auto& p:warpHeld_)p.Reset();
+        return S_OK; // transport retirement, not output pixel correctness
+    }
     static HybridTransport* create() noexcept {return new(std::nothrow) HybridTransport;}
     // If work was submitted and retirement is uncertain, quarantine the
     // entire owner including held caller resources until process exit.
@@ -79,6 +141,7 @@ public:
         if(!retired()||!fc4nr::sameObject(context,context_.Get())||!w||!h||ow<w||oh<h||ow>16384||oh>16384)
             return E_INVALIDARG;
         if(w==w_&&h==h_&&ow==ow_&&oh==oh_)return S_OK;
+        if(warpWidth_||warpHeight_)return E_INVALIDARG; // release warp feature first
         Ptr<ID3D11Device5> d5;
         HRESULT hr=device11_.As(&d5);if(FAILED(hr))return fail(hr);
         std::array<Shared,4> replacement{};
@@ -247,6 +310,23 @@ private:
         }
         return true;
     }
+    bool admitWarp(const fc4warp::Inputs<T11>& in)const noexcept {
+        if(!warpWidth_||!warpHeight_||in.width!=warpWidth_||in.height!=warpHeight_||!in.frame||
+           in.depthConvention!=fc4warp::DepthConvention::reverseZ)return false;
+        T11* textures[]{in.scene,in.ui,in.depth,in.motion,in.output};
+        for(unsigned i=0;i<5;++i){
+            if(!textures[i])return false;
+            for(unsigned j=0;j<i;++j)if(fc4nr::sameObject(textures[i],textures[j]))return false;
+            Ptr<ID3D11Device> owner;textures[i]->GetDevice(owner.GetAddressOf());
+            if(!fc4nr::sameObject(owner.Get(),device11_.Get()))return false;
+            D3D11_TEXTURE2D_DESC d{};textures[i]->GetDesc(&d);
+            if(d.Width!=warpWidth_||d.Height!=warpHeight_||d.Format!=warpFormats_[i]||d.MipLevels!=1||
+               d.ArraySize!=1||d.SampleDesc.Count!=1||d.SampleDesc.Quality||d.Usage!=D3D11_USAGE_DEFAULT||
+               d.CPUAccessFlags||d.MiscFlags||!(d.BindFlags&D3D11_BIND_SHADER_RESOURCE)||
+               (i==4&&!(d.BindFlags&D3D11_BIND_UNORDERED_ACCESS)))return false;
+        }
+        return true;
+    }
     HRESULT share(ID3D11Device5* d5,Shared& s,DXGI_FORMAT f,UINT w,UINT h,bool output) noexcept {
         D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;heap.CreationNodeMask=heap.VisibleNodeMask=1;
         D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=w;d.Height=h;
@@ -289,6 +369,10 @@ private:
     Ptr<ID3D12Device> device12_;Ptr<ID3D12CommandQueue> queue_;Ptr<ID3D12CommandAllocator> allocator_;
     Ptr<ID3D12GraphicsCommandList> list_;
     std::array<Shared,4> surfaces_{};std::array<Ptr<T11>,4> held_{};
+    inline static constexpr DXGI_FORMAT warpFormats_[]{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,
+        DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R8G8B8A8_UNORM};
+    std::array<Shared,5> warpSurfaces_{};std::array<Ptr<T11>,5> warpHeld_{};
+    UINT warpWidth_{},warpHeight_{};
     Fence from11_,from12_;Ptr<ID3D12Fence> controlFence_;UINT64 controlTick_{};HANDLE event_{};
     Ptr<R12> auditReadback_;Ptr<ID3D12DescriptorHeap> auditCpu_,auditGpu_;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT auditLayout_{};SIZE_T auditBytes_{};UINT64 auditedPixels_{};

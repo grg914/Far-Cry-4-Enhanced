@@ -7,6 +7,7 @@
 #include "latewarp_capture.hpp"
 #include "latewarp_hud_witness.hpp"
 #include "latewarp_camera_capture.hpp"
+#include "latewarp_camera_sites.hpp"
 #include "latewarp_query_boundary.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include "../native-runtime/final_post.hpp"
@@ -2644,6 +2645,9 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
         !gDx12.load(std::memory_order_relaxed)&&!gPostFinal.load(std::memory_order_relaxed)&&
         SUCCEEDED(chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf())))&&
         gR->warpCapture.finish(gR->ctx.Get(),back.Get(),gR->frameNo,realDesc);
+    // Actual loaded instruction comparison, once per process, only after
+    // an accepted capture. No original bytes or pointers emitted.
+    if(paired){static bool sitesChecked=false;if(!sitesChecked){sitesChecked=true;observeHistoricalCameraSites(logRaw);}}
     if(paired&&gR->warpCaptureLogs++<8)
         logLine(gR->warpCapture.seam()==LatewarpCapture::Seam::compose?
             "latewarp_capture_pair compose candidate_only no_camera_or_ui_alpha":

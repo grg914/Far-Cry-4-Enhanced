@@ -22,6 +22,13 @@ HRESULT copy(void*,ID3D12GraphicsCommandList* l,const HybridTransport::Resources
     barrier(l,r.color,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     return S_OK;
 }
+HRESULT warpCopy(void*,ID3D12GraphicsCommandList* l,const HybridTransport::WarpResources& r) noexcept {
+    if(!r.scene||!r.ui||!r.depth||!r.motion||!r.output||
+       r.scene->GetDesc().Format!=DXGI_FORMAT_R8G8B8A8_UNORM||r.ui->GetDesc().Format!=DXGI_FORMAT_R8G8B8A8_UNORM||
+       r.depth->GetDesc().Format!=DXGI_FORMAT_R32_FLOAT||r.motion->GetDesc().Format!=DXGI_FORMAT_R16G16_FLOAT||
+       r.output->GetDesc().Format!=DXGI_FORMAT_R8G8B8A8_UNORM)return E_FAIL;
+    return copy(nullptr,l,{r.scene,r.depth,r.motion,r.output});
+}
 HRESULT refused(void*,ID3D12GraphicsCommandList*,const HybridTransport::Resources&) noexcept{return E_FAIL;}
 HRESULT noWrite(void*,ID3D12GraphicsCommandList*,const HybridTransport::Resources&) noexcept{return S_OK;}
 HRESULT setup(void* owner,ID3D12GraphicsCommandList*,const HybridTransport::Resources& r) noexcept {
@@ -64,7 +71,39 @@ int main() {
         c->Unmap(stage.Get(),0);if(!same)return 1;
     }
     if(FAILED(p->setup(setup,&creates))||creates!=3||!p->retired())return 1;
+    // Display-format warp shares the SAME D3D12 device/queue/fences;
+    // synthetic copy only, no SDK or latency claim.
     auto* originalDevice=p->device12();
+    constexpr DXGI_FORMAT wf[]{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,
+        DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R8G8B8A8_UNORM};
+    std::array<ComPtr<ID3D11Texture2D>,5> wt;
+    D3D11_TEXTURE2D_DESC wd{};wd.Width=wd.Height=64;wd.MipLevels=wd.ArraySize=wd.SampleDesc.Count=1;
+    wd.Usage=D3D11_USAGE_DEFAULT;wd.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
+    for(unsigned i=0;i<5;++i){wd.Format=wf[i];if(FAILED(d->CreateTexture2D(&wd,nullptr,wt[i].GetAddressOf())))return 1;}
+    wd.Usage=D3D11_USAGE_STAGING;wd.BindFlags=0;wd.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> warpRead;if(FAILED(d->CreateTexture2D(&wd,nullptr,warpRead.GetAddressOf())))return 1;
+    fc4warp::Inputs<ID3D11Texture2D> wi{wt[0].Get(),wt[1].Get(),wt[2].Get(),wt[3].Get(),wt[4].Get(),
+        nullptr,nullptr,nullptr,nullptr,64,64,1,fc4warp::DepthConvention::reverseZ};
+    std::vector<unsigned> rgba(64*64);
+    if(p->prepareWarp(c.Get(),63,64)!=E_INVALIDARG||FAILED(p->prepareWarp(c.Get(),64,64))||
+       p->device12()!=originalDevice||p->resize(c.Get(),65,67,65,67)!=E_INVALIDARG)return 1;
+    auto wrong=wi;wrong.output=wi.scene;
+    if(p->runWarp(c.Get(),wrong,warpCopy,nullptr)!=E_INVALIDARG||p->terminal())return 1;
+    for(unsigned frame=0;frame<2;++frame){
+        for(size_t i=0;i<rgba.size();++i)rgba[i]=0xff000000u|unsigned((i*179+frame*313)&0xffffffu);
+        c->UpdateSubresource(wi.scene,0,nullptr,rgba.data(),64*4,0);
+        c->UpdateSubresource(wi.ui,0,nullptr,rgba.data(),64*4,0);
+        c->UpdateSubresource(wi.depth,0,nullptr,guide.data(),64*4,0);
+        c->UpdateSubresource(wi.motion,0,nullptr,guide.data(),64*4,0);
+        wi.frame=frame+1;
+        if(FAILED(p->runWarp(c.Get(),wi,warpCopy,nullptr))||!p->retired())return 1;
+        c->CopyResource(warpRead.Get(),wi.output);D3D11_MAPPED_SUBRESOURCE m{};
+        if(FAILED(c->Map(warpRead.Get(),0,D3D11_MAP_READ,0,&m)))return 1;
+        bool same=true;for(unsigned y=0;y<64;++y)same&=std::memcmp(static_cast<unsigned char*>(m.pData)+y*m.RowPitch,rgba.data()+y*64,64*4)==0;
+        c->Unmap(warpRead.Get(),0);if(!same)return 1;
+        if(FAILED(p->run(c.Get(),in,copy,nullptr)))return 1; // SR path still works on same serials
+    }
+    if(!p->releaseWarp()||!p->retired())return 1;
     if(p->resize(c.Get(),0,64,64,64)!=E_INVALIDARG||!p->retired())return 1;
     if(FAILED(p->resize(c.Get(),65,67,65,67))||p->device12()!=originalDevice||!p->retired())return 1;
     if(p->run(c.Get(),in,copy,nullptr)!=E_INVALIDARG||p->terminal())return 1;

@@ -6,6 +6,7 @@
 #include "../direct-dlaa/hybrid_guide_policy.hpp"
 #include "../src/streamline_loader.hpp"
 #include "../src/dunia_conversion.hpp"
+#include "latewarp_parameter_contract.hpp"
 #include <nvsdk_ngx_helpers.h>
 #include <d3dcompiler.h>
 #include <filesystem>
@@ -25,6 +26,13 @@ constexpr char srHash[]="d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623
 constexpr char nrHash[]="2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f";
 constexpr char warpHash[]="4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2";
 static_assert(NVSDK_NGX_Feature_Reserved18==18,"Pinned SDK Reserved18 changed");
+static_assert(NVSDK_NGX_Feature_Reserved15==15,"Pinned SDK Reserved15 changed");
+struct WarpSink12 {
+    NVSDK_NGX_Parameter* map;
+    void resource(const char* k,ID3D12Resource* v)noexcept {NVSDK_NGX_Parameter_SetD3d12Resource(map,k,v);}
+    void pointer(const char* k,void* v)noexcept {NVSDK_NGX_Parameter_SetVoidPointer(map,k,v);}
+    void ui(const char* k,unsigned v)noexcept {NVSDK_NGX_Parameter_SetUI(map,k,v);}
+};
 bool ok(NVSDK_NGX_Result r) noexcept {return r==NVSDK_NGX_Result_Success;}
 bool ordinaryDirectory(const fs::path& p) {
     if(!p.is_absolute()||p.root_name().native().size()!=2||p.root_name().native()[1]!=L':'||
@@ -268,6 +276,48 @@ public:
         // calls, no NGX parameter writes and no new session.
         return fc4::deriveDuniaLatewarpPair(observation.rendered,observation.target,observation.width,observation.height,pair);
     }
+    // Dormant until a qualified producer supplies the boundary. Same
+    // already-initialized D3D12 session; no dependency on nrEnabled_.
+    bool prepareLatewarp(ID3D11DeviceContext* c,UINT w,UINT h,const WarpLiveBoundary& b)noexcept override {
+        if(!b.verified()||b.nativeWithoutSr||!ready_||broken_||!warpDiscovered_||
+           !transport_||!transport_->retired()||!fc4nr::sameObject(c,context_.Get())||w!=ow_||h!=oh_)return false;
+        try {
+            if(!warpModules())return false;
+            if(warp_)return warpMap_&&warpMap_!=srMap_&&warpMap_!=nrMap_&&warp_!=sr_&&warp_!=nr_;
+            if(warpMap_||FAILED(transport_->prepareWarp(c,w,h)))return false;
+            if(FAILED(transport_->setup(&createWarp,this))||!warpModules()){stop(E_FAIL);return false;}
+            return true;
+        }catch(...){stop(E_FAIL);return false;}
+    }
+    bool evaluateLatewarp(ID3D11DeviceContext* c,const fc4warp::Inputs<ID3D11Texture2D>& in,
+                         const WarpLiveBoundary& b)noexcept override {
+        if(!b.verified()||b.nativeWithoutSr||b.frame!=in.frame||!fc4warp::newerFrame(warpFrame_,in.frame)||
+           !ready_||broken_||!warp_||!warpMap_||warp_==sr_||warp_==nr_||warpMap_==srMap_||warpMap_==nrMap_||
+           !transport_||!transport_->retired()||!fc4nr::sameObject(c,context_.Get())||
+           in.width!=ow_||in.height!=oh_||in.depthConvention!=fc4warp::DepthConvention::reverseZ)return false;
+        const void* matrices[]{in.targetView,in.targetProjection,in.renderedView,in.renderedProjection};
+        for(unsigned i=0;i<4;++i){
+            if(!matrices[i])return false;
+            std::memcpy(warpMatrices_[i].data(),matrices[i],sizeof(warpMatrices_[i]));
+            for(float x:warpMatrices_[i])if(!std::isfinite(x))return false;
+        }
+        try {
+            if(!warpModules())return false;
+            warpPendingFrame_=in.frame;
+            const auto hr=transport_->runWarp(c,in,&recordWarp,this);
+            warpPendingFrame_=0;
+            if(hr==E_INVALIDARG&&!transport_->terminal())return false;
+            if(FAILED(hr)||!warpModules()){stop(E_FAIL);return false;}
+            warpFrame_=in.frame;
+            return true; // private retired result only, no publication proof
+        }catch(...){stop(E_FAIL);return false;}
+    }
+    bool retireLatewarp(ID3D11DeviceContext* c,bool retired)noexcept override {
+        if(!retired||!transport_||!transport_->retired()||broken_||!fc4nr::sameObject(c,context_.Get()))return false;
+        try {
+            if(!releaseWarp()){stop(E_FAIL);return false;}return true;
+        }catch(...){stop(E_FAIL);return false;}
+    }
     void release(ID3D11DeviceContext* c) noexcept override {
         // Runtime invokes this for scene invalidation and ResizeBuffers.
         // Repeated release and pre-initialization release are benign.
@@ -279,10 +329,47 @@ public:
         }catch(...){stop(E_FAIL);}
     }
 private:
+    bool warpModules() {return warpDiscovered_&&modules(true)&&pinnedModule(L"nvngx_latewarp.dll",warpPath_,true);}
+    bool releaseWarp() {
+        if(!transport_||!transport_->retired())return false;
+        if(warp_||warpMap_){
+            if(!warpModules()||!warp_||!warpMap_||warp_==sr_||warp_==nr_||
+               warpMap_==srMap_||warpMap_==nrMap_)return false;
+            if(!ok(NVSDK_NGX_D3D12_ReleaseFeature(warp_)))return false;
+            warp_=nullptr;
+            if(!ok(NVSDK_NGX_D3D12_DestroyParameters(warpMap_)))return false;
+            warpMap_=nullptr;
+        }
+        return transport_->releaseWarp();
+    }
+    static HRESULT createWarp(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources&)noexcept {
+        auto& b=*static_cast<HybridPreBackend*>(self);
+        try {
+            if(!b.warpModules()||b.warp_||b.warpMap_||!ok(NVSDK_NGX_D3D12_AllocateParameters(&b.warpMap_))||
+               !b.warpMap_||b.warpMap_==b.srMap_||b.warpMap_==b.nrMap_)return E_FAIL;
+            WarpSink12 sink{b.warpMap_};
+            if(!fc4warp::writeCreation(sink,b.ow_,b.oh_))return E_FAIL;
+            return ok(NVSDK_NGX_D3D12_CreateFeature(list,NVSDK_NGX_Feature_Reserved15,b.warpMap_,&b.warp_))&&
+                b.warp_&&b.warp_!=b.sr_&&b.warp_!=b.nr_&&b.warpModules()?S_OK:E_FAIL;
+        }catch(...){return E_FAIL;}
+    }
+    static HRESULT recordWarp(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::WarpResources& r)noexcept {
+        auto& b=*static_cast<HybridPreBackend*>(self);
+        try {
+            if(!b.warpModules()||!b.warp_||!b.warpMap_||!b.warpPendingFrame_)return E_FAIL;
+            fc4warp::Inputs<ID3D12Resource> in{r.scene,r.ui,r.depth,r.motion,r.output,
+                b.warpMatrices_[0].data(),b.warpMatrices_[1].data(),b.warpMatrices_[2].data(),b.warpMatrices_[3].data(),
+                b.ow_,b.oh_,b.warpPendingFrame_,fc4warp::DepthConvention::reverseZ};
+            WarpSink12 sink{b.warpMap_};
+            return fc4warp::writeEvaluation(sink,in)&&ok(NVSDK_NGX_D3D12_EvaluateFeature(list,b.warp_,b.warpMap_,nullptr))&&
+                b.warpModules()?S_OK:E_FAIL;
+        }catch(...){return E_FAIL;}
+    }
     bool releaseFeatures() {
         if(!ready_||!transport_||!transport_->retired()||!modules(true)||
            !sr_||(nrEnabled_&&!nr_)||!srMap_||!nrMap_||sr_==nr_||srMap_==nrMap_)return false;
         ready_=false;
+        if(!releaseWarp())return false;
         if(!ok(NVSDK_NGX_D3D12_ReleaseFeature(sr_)))return false;
         sr_=nullptr;
         if(nr_&&!ok(NVSDK_NGX_D3D12_ReleaseFeature(nr_)))return false;
@@ -319,6 +406,7 @@ private:
             const char requested=requestedPreset();
             if(!requested||!transport_||!transport_->retired()||!modules(true))return stop(E_FAIL);
             if(requested==preset_)return S_OK;
+            if(!releaseWarp())return stop(E_FAIL);
             // No NR recreation or session change. Retire the old SR feature
             // before recording its replacement; reset SR history on success.
             if(!sr_||!ok(NVSDK_NGX_D3D12_ReleaseFeature(sr_)))return stop(E_FAIL);
@@ -382,7 +470,9 @@ private:
         if(warpStaged_){
             const bool warpAfter=featureSupport(adapter.Get(),info,NVSDK_NGX_Feature_Reserved15);
             if(!modules(true)||d12->GetDeviceRemovedReason()!=S_OK)return false;
-            note(warpBefore&&warpAfter?"hybrid_latewarp_d3d12_requirements_supported discovery_only\r\n":
+            warpDiscovered_=warpAfter&&pinnedModule(L"nvngx_latewarp.dll",warpPath_,true);
+            note(warpDiscovered_?(warpBefore?"hybrid_latewarp_d3d12_requirements_supported candidate\r\n":
+                "hybrid_latewarp_d3d12_postinit_supported candidate\r\n"):
                 "hybrid_latewarp_d3d12_requirements_unproven discovery_only\r\n");
         }
         return true;
@@ -495,7 +585,9 @@ private:
     ComPtr<ID3D12Resource> motion_,intermediate_,postDepth_;NrMotionExpand12 expansion_;PostGuides12 postGuides_;
     fc4::VerifiedFile srPin_,nrPin_,warpPin_;fs::path srPath_,nrPath_,warpPath_;std::wstring directory_,data_;
     std::string project_;const wchar_t* paths_[1]{};NVSDK_NGX_FeatureCommonInfo common_{};
-    NVSDK_NGX_Parameter* nrMap_{},*srMap_{};NVSDK_NGX_Handle* nr_{},*sr_{};
+    NVSDK_NGX_Parameter* nrMap_{},*srMap_{},*warpMap_{};NVSDK_NGX_Handle* nr_{},*sr_{},*warp_{};
+    alignas(16) std::array<std::array<float,16>,4> warpMatrices_{};
+    unsigned warpFrame_{},warpPendingFrame_{};bool warpDiscovered_{};
     const BackendInputs* current_{};UINT w_{},h_{},ow_{},oh_{};
     char preset_{};bool ldr_{},post_{},nrEnabled_{true},nrStaged_{},warpStaged_{},attempted_{},session_{},ready_{},broken_{},first_{true};
 };
