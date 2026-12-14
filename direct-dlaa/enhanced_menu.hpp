@@ -55,6 +55,9 @@ struct Settings {
     int latewarpMotor{0};    // independent, default off
     int nrHybrid{0}; // independent third method: off, pre, post
     int latewarpHybrid{0}; // independent Frame Warp preference
+    int nrStrength{1}; // 0/25/50/75/100 percent, live
+    int nrLimit{1}; // 5/10/20/40 percent per-channel edit bound, live
+    int nrHighlights{1}; // strong / standard / light, live
     int waterColor{0}; // Pass 273: vibrant water package of the owner's Golden Path file: 0 game, 1 on (next launch, fc4e_mods.ps1)
 };
 
@@ -74,7 +77,7 @@ HRESULT install(const Settings& active, bool diagnostic = false) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 42;
+constexpr int kRows = 45;
 // Row 0..15 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.

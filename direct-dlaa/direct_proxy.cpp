@@ -9,6 +9,7 @@
 #include "hybrid_backend_factory.hpp"
 #endif
 #include "enhanced_menu.hpp"
+#include "nr_hdr_guard_policy.hpp"
 #include "../neural-rendering/nr_menu_selection.hpp"
 #ifndef FC4_DIRECT_TEST_PROXY
 #include "../native-runtime/game_build_guard.hpp"
@@ -268,6 +269,7 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
 #endif
     const auto choice=admitHybrid(request,hybridCompiled,flag(L"FC4_DIRECT_HYBRID_CONSENT"),
         menu.mode==1&&(cfg.quality||cfg.subres),cfg.jitter,copyStage()||cfg.diag||cfg.keepMask!=0);
+    setNrGuardPreferences(menu.nrStrength,menu.nrLimit,menu.nrHighlights);
     Backend* backend=nullptr;
 #ifdef FC4_DIRECT_HYBRID_EXPERIMENT
     if(choice==HybridAdmission::pre)backend=createHybridPreBackend(cfg.subres);

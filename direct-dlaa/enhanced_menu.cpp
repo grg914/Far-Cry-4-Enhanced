@@ -32,6 +32,7 @@
 //              0x26cfb00): +0x10 SkipMips, +0x14 AlwaysMip0Loading.
 //              Two such objects in the dump (both written here).
 #include "enhanced_menu.hpp"
+#include "nr_hdr_guard_policy.hpp"
 #include "direct_dlaa_runtime.hpp"
 #include "../neural-rendering/nr_menu_selection.hpp"
 #include <atomic>
@@ -97,7 +98,10 @@ constexpr SettingField kFields[] = {
     {"latewarp_enhanced", &Settings::latewarpEnhanced, 1},
     {"latewarp_motor", &Settings::latewarpMotor, 1},
     {"nr_hybrid", &Settings::nrHybrid, 2},
-    {"latewarp_hybrid", &Settings::latewarpHybrid, 1}
+    {"latewarp_hybrid", &Settings::latewarpHybrid, 1},
+    {"nr_strength", &Settings::nrStrength, 4},
+    {"nr_limit", &Settings::nrLimit, 3},
+    {"nr_highlights", &Settings::nrHighlights, 2}
 };
 static_assert(sizeof(kFields)/sizeof(kFields[0]) == kRows, "every menu row must persist");
 }
@@ -385,6 +389,9 @@ const wchar_t* const kHdrWhite[] = {L"Comme Windows", L"100 nits", L"150 nits", 
 const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)", L"Hybride (exp\u00e9rimental)"};
 // Preferences only, deliberately not advertised as available inference.
 const wchar_t* const kNrRequest[] = {L"D\u00e9sactiv\u00e9", L"Pre-SR (exp\u00e9rimental)", L"Post-SR (exp\u00e9rimental)"};
+const wchar_t* const kNrStrength[]={L"0 %",L"25 %",L"50 %",L"75 %",L"100 %"};
+const wchar_t* const kNrLimit[]={L"5 %",L"10 %",L"20 %",L"40 %"};
+const wchar_t* const kNrHighlights[]={L"Forte",L"Standard",L"L\u00e9g\u00e8re"};
 const wchar_t* const kLatewarpRequest[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9 (en attente)"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
 const wchar_t* const kGrade[] = {L"Jeu d'origine", L"L\u00e9ger", L"Fort", L"R\u00e9duit"};
@@ -477,6 +484,12 @@ void addRows() noexcept {
         L"Pre-SR ou Post-SR, exp\u00e9rimental en Qualit\u00e9 avec lanceur Hybrid Menu. D\u00e9sactiv\u00e9 conserve SR D3D11. Relance requise.", kNrRequest, 3, gShown.nrMotor);
     addSelector(kFirstIndex + 40, L"DLSS NR - Hybride",
         L"Ind\u00e9pendant : d\u00e9sactiv\u00e9 conserve SR D3D12, Pre-SR ou Post-SR ajoute NR. Qualit\u00e9 et lanceur Hybrid Menu requis. Relance requise.", kNrRequest, 3, gShown.nrHybrid);
+    addSelector(kFirstIndex + 42,L"DLSS NR - intensit\u00e9",
+        L"M\u00e9lange du r\u00e9sultat NR avec l'image de r\u00e9f\u00e9rence. 0 % suspend l'inf\u00e9rence NR sans relancer le jeu. Commun aux trois m\u00e9thodes si NR actif.",kNrStrength,5,gShown.nrStrength);
+    addSelector(kFirstIndex + 43,L"DLSS NR - limite de variation",
+        L"Variation maximale par canal avant intensit\u00e9 et protection lumineuse. 10 % recommand\u00e9. Appliqu\u00e9 tout de suite si NR actif.",kNrLimit,4,gShown.nrLimit);
+    addSelector(kFirstIndex + 44,L"DLSS NR - protection lumineuse",
+        L"Att\u00e9nue les modifications NR des pixels lumineux. Forte, standard ou l\u00e9g\u00e8re. Protection toujours active. Appliqu\u00e9 tout de suite si NR actif.",kNrHighlights,3,gShown.nrHighlights);
     addSelector(kFirstIndex + 38, L"Reflex 2 - Enhanced (pr\u00e9f\u00e9rence)",
         L"Frame Warp pour la m\u00e9thode Enhanced. Active au minimum Reflex classique, conserve Boost. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpEnhanced);
     addSelector(kFirstIndex + 39, L"Reflex 2 - Moteur (pr\u00e9f\u00e9rence)",
@@ -607,6 +620,8 @@ void applyOurs(int row, uint32_t value) noexcept {
     if (next.contrast != gShown.contrast || next.saturation != gShown.saturation || next.exposure != gShown.exposure)
         fc4direct::setImageGrade(contrastAmount(next.contrast), saturationAmount(next.saturation), exposureEv(next.exposure));
     if (next.vignette != gShown.vignette) fc4direct::setVignetteOff(next.vignette != 0);
+    if(next.nrStrength!=gShown.nrStrength||next.nrLimit!=gShown.nrLimit||next.nrHighlights!=gShown.nrHighlights)
+        fc4direct::setNrGuardPreferences(next.nrStrength,next.nrLimit,next.nrHighlights);
     gShown = next;
     const bool saved = save(next);
     gSettingsDirty = !saved;
@@ -621,6 +636,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
     else if (row == 38 || row == 39 || row == 41) logLine("menu_latewarp_preferences enhanced=%d motor=%d hybrid=%d effective=0 backend_unavailable", next.latewarpEnhanced, next.latewarpMotor, next.latewarpHybrid);
     else if (row == 36 || row == 37 || row == 40) logLine("menu_nr_preferences enhanced=%d motor=%d hybrid=%d pending_restart=%d", next.nrEnhanced, next.nrMotor, next.nrHybrid, int(gLaunchMenuHybrid));
+    else if (row >= 42) logLine("menu_nr_guard strength=%d limit=%d highlights=%d", next.nrStrength, next.nrLimit, next.nrHighlights);
     else if (row >= 34) logLine("menu_apply_golden lighting=%d water_color=%d launch=%d/%d", next.lighting, next.waterColor, gLaunchLighting, gLaunchWaterColor);
     else if (row >= 30) logLine("menu_apply_grade contrast=%d saturation=%d exposure=%d vignette=%d", next.contrast, next.saturation, next.exposure, next.vignette);
     else if (row == 29) logLine("menu_apply_route route=%d launch=%d", next.route, gLaunchRoute);
@@ -1461,6 +1477,7 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
     static std::atomic<bool> once{false};
     if (once.exchange(true)) return S_FALSE;
     gShown = active;
+    fc4direct::setNrGuardPreferences(active.nrStrength,active.nrLimit,active.nrHighlights);
     gLaunchMode = active.mode;
     gLaunchAf = active.af;
     gLaunchMip0 = active.mip0;

@@ -239,7 +239,10 @@ struct NrHdrGuard12 {
         ranges[1].OffsetInDescriptorsFromTableStart=2;
         D3D12_ROOT_PARAMETER param{};param.ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         param.DescriptorTable={2,ranges};param.ShaderVisibility=D3D12_SHADER_VISIBILITY_ALL;
-        D3D12_ROOT_SIGNATURE_DESC rd{};rd.NumParameters=1;rd.pParameters=&param;
+        D3D12_ROOT_PARAMETER params[2]{};params[0]=param;
+        params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[1].Constants={0,0,4};params[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_ALL;
+        D3D12_ROOT_SIGNATURE_DESC rd{};rd.NumParameters=2;rd.pParameters=params;
         ComPtr<ID3DBlob> sig,code;
         if(FAILED(D3D12SerializeRootSignature(&rd,D3D_ROOT_SIGNATURE_VERSION_1,sig.GetAddressOf(),nullptr))||!sig||
            FAILED(d->CreateRootSignature(1,sig->GetBufferPointer(),sig->GetBufferSize(),IID_PPV_ARGS(root.GetAddressOf())))||
@@ -266,7 +269,7 @@ struct NrHdrGuard12 {
         l->ClearUnorderedAccessViewFloat(gpu,cpu->GetCPUDescriptorHandleForHeapStart(),raw,bad,0,nullptr);
         D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;b.UAV.pResource=raw;l->ResourceBarrier(1,&b);return true;
     }
-    bool record(ID3D12Device* d,ID3D12GraphicsCommandList* l,ID3D12Resource* ref,ID3D12Resource* raw,ID3D12Resource* out) noexcept {
+    bool record(ID3D12Device* d,ID3D12GraphicsCommandList* l,ID3D12Resource* ref,ID3D12Resource* raw,ID3D12Resource* out,NrGuardParameters settings) noexcept {
         if(!d||!l||!ref||!raw||!out||ref==raw||ref==out||raw==out||!heap||!pipeline||!root)return false;
         const auto a=ref->GetDesc(),b=raw->GetDesc(),c=out->GetDesc();
         for(const auto& v:{a,b,c})if(v.Dimension!=D3D12_RESOURCE_DIMENSION_TEXTURE2D||
@@ -283,6 +286,7 @@ struct NrHdrGuard12 {
         ID3D12DescriptorHeap* heaps[]{heap.Get()};l->SetDescriptorHeaps(1,heaps);
         l->SetComputeRootSignature(root.Get());l->SetPipelineState(pipeline.Get());
         l->SetComputeRootDescriptorTable(0,heap->GetGPUDescriptorHandleForHeapStart());
+        l->SetComputeRoot32BitConstants(1,4,&settings,0);
         l->Dispatch((UINT(a.Width)+7)/8,(a.Height+7)/8,1);return true;
     }
 };
@@ -319,7 +323,7 @@ public:
             hr=transport_->setup(&createSR,this);if(FAILED(hr))return stop(hr);
             if(!modules(true))return stop(E_FAIL);
             first_=true;ready_=true;
-            if(nrEnabled_&&!ldr_)note("hybrid_nr_hdr_guard active relative_delta_max=0.025 highlight_passthrough=1 alpha_preserved=1 reset_only=1\r\n");
+            if(nrEnabled_)note("hybrid_nr_hdr_guard active configurable=1 alpha_preserved=1 reset_only=1\r\n");
             note(!nrEnabled_?"hybrid_backend_ready sr_only\r\n":post_?"hybrid_backend_ready post\r\n":"hybrid_backend_ready pre\r\n");return S_OK;
         }catch(...){return stop(E_FAIL);}
     }
@@ -328,9 +332,17 @@ public:
         try {
             if(!modules(true))return stop(E_FAIL);
             // Input metadata has a synchronous lifetime through run().
-            current_=&in;
-            const bool audit=first_||in.reset;
-            const auto hr=transport_->run(c,in,&recordFirst,this,nrEnabled_?&recordSecond:nullptr,audit);
+            BackendInputs effective=in;
+            const auto snapshot=nrGuardSnapshot();
+            if(nrEnabled_&&snapshot!=guardSnapshot_){
+                effective.reset=true;guardSnapshot_=snapshot;
+                const auto p=nrGuardParameters(snapshot);
+                char line[180];std::snprintf(line,sizeof(line),"hybrid_nr_guard strength=%.2f limit=%.2f fade=%.2f..%.2f sr_reset=1\r\n",
+                    double(p.strength),double(p.limit),double(p.fadeStart),double(p.fadeEnd));note(line);
+            }
+            current_=&effective;
+            const bool audit=first_||effective.reset;
+            const auto hr=transport_->run(c,effective,&recordFirst,this,nrEnabled_?&recordSecond:nullptr,audit);
             current_=nullptr;
             if(FAILED(hr)||!modules(true))return stop(FAILED(hr)?hr:E_FAIL);
             // The existing SR roundtrip follows the queued warp return.
@@ -587,7 +599,7 @@ private:
         return privateTexture(d12,DXGI_FORMAT_R32G32_FLOAT,nw,nh,motion_)&&
             privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,intermediate_)&&
             (!post_||privateTexture(d12,DXGI_FORMAT_R32_FLOAT,nw,nh,postDepth_))&&
-            (ldr_|| (privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrRaw_)&&nrGuard_.open(d12,nrRaw_.Get())));
+            privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrRaw_)&&nrGuard_.open(d12,nrRaw_.Get());
     }
     static HRESULT createNR(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
         auto& b=*static_cast<HybridPreBackend*>(self);
@@ -641,13 +653,25 @@ private:
         NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Depth",depth);
         NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.MVec",motion_.Get());
         // Keep raw NR pixels out of the SR history / presented image.
-        auto* raw=ldr_?out:nrRaw_.Get();
-        auto* device=transport_->device12();
-        if(!ldr_){
-            if(!raw||raw==color||raw==out)return false;
-            transition(list,raw,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            if(!nrGuard_.poison(device,list,raw))return false;
+        const auto settings=nrGuardParameters(guardSnapshot_);
+        if(settings.strength==0.f){
+            // Same-size private resources; output is UAV at entry and exit.
+            if(!color||!out||color==out)return false;
+            const auto a=color->GetDesc(),b=out->GetDesc();
+            if(a.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||a.Format!=b.Format||a.Width!=b.Width||a.Height!=b.Height||
+               a.MipLevels!=b.MipLevels||a.DepthOrArraySize!=b.DepthOrArraySize||a.SampleDesc.Count!=b.SampleDesc.Count)return false;
+            transition(list,color,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_SOURCE);
+            transition(list,out,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_DEST);
+            list->CopyResource(out,color);
+            transition(list,out,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            transition(list,color,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            return true;
         }
+        auto* raw=nrRaw_.Get();
+        auto* device=transport_->device12();
+        if(!raw||raw==color||raw==out)return false;
+        transition(list,raw,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        if(!nrGuard_.poison(device,list,raw))return false;
         NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Output",raw);
         NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Enabled",1u);
         NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.DepthInverted",1u);
@@ -657,9 +681,8 @@ private:
         NVSDK_NGX_Parameter_SetF(p,"DLSSNR.MVecScaleY",sy);
         probeRegions(p,nw,nh);
         if(!ok(NVSDK_NGX_D3D12_EvaluateFeature(list,nr_,p,nullptr))||!modules(true))return false;
-        if(ldr_)return true;
         transition(list,raw,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        return nrGuard_.record(device,list,color,raw,out);
+        return nrGuard_.record(device,list,color,raw,out,settings);
     }
     static HRESULT recordFirst(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
         auto& b=*static_cast<HybridPreBackend*>(self);
@@ -693,6 +716,7 @@ private:
     NVSDK_NGX_Parameter* nrMap_{},*srMap_{},*warpMap_{};NVSDK_NGX_Handle* nr_{},*sr_{},*warp_{};
     alignas(16) std::array<std::array<float,16>,4> warpMatrices_{};
     unsigned warpFrame_{},warpPendingFrame_{};bool warpDiscovered_{};
+    std::uint32_t guardSnapshot_{UINT32_MAX};
     const BackendInputs* current_{};UINT w_{},h_{},ow_{},oh_{};
     char preset_{};bool ldr_{},post_{},nrEnabled_{true},nrStaged_{},warpStaged_{},attempted_{},session_{},ready_{},broken_{},first_{true};
 };
