@@ -2563,6 +2563,7 @@ void onAnchor() noexcept {
     BackendInputs in{};
     in.color = color; in.depth = gR->depth.Get(); in.motion = gR->motion.Get(); in.output = gR->output.Get();
     in.width = gR->width; in.height = gR->height;
+    in.physicalDesc = realDesc;
     if (gCfg.jitter) { in.jitterX = gR->decision.offset.x * gCfg.jitterSignX; in.jitterY = gR->decision.offset.y * gCfg.jitterSignY; }
     else { in.jitterX = in.jitterY = 0.f; } // A/B trial: DLAA without jitter
     in.mvScaleX = float(gR->width); in.mvScaleY = float(gR->height);
@@ -2839,6 +2840,7 @@ void subresRun(const char* why) noexcept {
     BackendInputs in{};
     in.color = gR->colorCopy.Get(); in.depth = gR->depth.Get(); in.motion = gR->motion.Get(); in.output = gR->output.Get();
     in.width = gR->width; in.height = gR->height;
+    in.physicalDesc = realDesc;
     if (gCfg.jitter) { in.jitterX = gR->decision.offset.x * gCfg.jitterSignX; in.jitterY = gR->decision.offset.y * gCfg.jitterSignY; }
     in.mvScaleX = float(gR->width); in.mvScaleY = float(gR->height);
     in.reset = gR->decision.reset; in.frameTimeMs = gR->frameMs;

@@ -1,0 +1,62 @@
+#define NOMINMAX
+#include "hybrid_transport.hpp"
+#include <cstdio>
+#include <vector>
+#include <cstring>
+using Microsoft::WRL::ComPtr;
+using namespace fc4direct;
+namespace {
+void physical(ID3D11Texture2D* t,D3D11_TEXTURE2D_DESC* d) noexcept {t->GetDesc(d);}
+void barrier(ID3D12GraphicsCommandList* l,ID3D12Resource* t,D3D12_RESOURCE_STATES a,D3D12_RESOURCE_STATES b) noexcept {
+    D3D12_RESOURCE_BARRIER x{};x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    x.Transition.pResource=t;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    x.Transition.StateBefore=a;x.Transition.StateAfter=b;l->ResourceBarrier(1,&x);
+}
+HRESULT copy(void*,ID3D12GraphicsCommandList* l,const HybridTransport::Resources& r) noexcept {
+    if(!r.color||!r.depth||!r.motion||!r.output||r.motion->GetDesc().Format!=DXGI_FORMAT_R16G16_FLOAT||
+       r.depth->GetDesc().Format!=DXGI_FORMAT_R32_FLOAT)return E_FAIL;
+    barrier(l,r.color,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_SOURCE);
+    barrier(l,r.output,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_DEST);
+    l->CopyResource(r.output,r.color);
+    barrier(l,r.output,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    barrier(l,r.color,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    return S_OK;
+}
+HRESULT refused(void*,ID3D12GraphicsCommandList*,const HybridTransport::Resources&) noexcept{return E_FAIL;}
+}
+int main() {
+    ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
+    if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 77;
+    auto* p=HybridTransport::create();if(!p)return 1;
+    struct Owner{HybridTransport*& p;~Owner(){HybridTransport::destroy(p);}} guard{p};
+    const auto hr=p->open(c.Get(),64,64,64,64);
+    if(FAILED(hr)){std::printf("WARP transport preflight refused 0x%08lx\n",static_cast<unsigned long>(hr));return 77;}
+    constexpr DXGI_FORMAT formats[]{DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT};
+    std::array<ComPtr<ID3D11Texture2D>,4> t;
+    D3D11_TEXTURE2D_DESC desc{};desc.Width=desc.Height=64;desc.MipLevels=desc.ArraySize=1;
+    desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_DEFAULT;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
+    for(unsigned i=0;i<4;++i){desc.Format=formats[i];if(FAILED(d->CreateTexture2D(&desc,nullptr,t[i].GetAddressOf())))return 1;}
+    desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> stage;if(FAILED(d->CreateTexture2D(&desc,nullptr,stage.GetAddressOf())))return 1;
+    BackendInputs in{};in.color=t[0].Get();in.depth=t[1].Get();in.motion=t[2].Get();in.output=t[3].Get();
+    in.width=in.height=64;in.mvScaleX=in.mvScaleY=64;in.frameTimeMs=16;in.physicalDesc=physical;
+    auto bad=in;bad.output=bad.color;if(p->run(c.Get(),bad,copy,nullptr)!=E_INVALIDARG||p->terminal())return 1;
+    bad=in;bad.width=63;if(p->run(c.Get(),bad,copy,nullptr)!=E_INVALIDARG||p->terminal())return 1;
+    bad=in;bad.physicalDesc=nullptr;if(p->run(c.Get(),bad,copy,nullptr)!=E_INVALIDARG||p->terminal())return 1;
+    std::vector<unsigned short> pixels(64*64*4),guide(64*64*2);
+    for(unsigned frame=0;frame<3;++frame){
+        for(size_t i=0;i<pixels.size();++i)pixels[i]=static_cast<unsigned short>(0x3000+((i+frame*17)%1024));
+        c->UpdateSubresource(in.color,0,nullptr,pixels.data(),64*8,0);
+        c->UpdateSubresource(in.depth,0,nullptr,guide.data(),64*4,0);
+        c->UpdateSubresource(in.motion,0,nullptr,guide.data(),64*4,0);
+        if(FAILED(p->run(c.Get(),in,copy,nullptr)))return 1;
+        c->CopyResource(stage.Get(),in.output);
+        D3D11_MAPPED_SUBRESOURCE m{};if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return 1;
+        bool same=true;
+        for(UINT y=0;y<64;++y)same&=std::memcmp(static_cast<unsigned char*>(m.pData)+y*m.RowPitch,pixels.data()+y*64*4,64*8)==0;
+        c->Unmap(stage.Get(),0);if(!same)return 1;
+    }
+    if(SUCCEEDED(p->run(c.Get(),in,refused,nullptr))||!p->terminal()||SUCCEEDED(p->run(c.Get(),in,copy,nullptr)))return 1;
+    std::puts("Hybrid BackendInputs: three pixel-exact roundtrips, admission and terminal refusal passed; no NGX.");
+    return 0;
+}

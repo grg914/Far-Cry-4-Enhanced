@@ -28,6 +28,9 @@ struct BackendInputs {
     float mvScaleX{}, mvScaleY{}; // UV -> pixels
     bool reset{};
     float frameTimeMs{};
+    // Optional exact physical descriptor reader, supplied by the runtime.
+    // GetDesc is virtualized for some Dunia textures; no logical sizes here.
+    void (*physicalDesc)(ID3D11Texture2D*, D3D11_TEXTURE2D_DESC*) noexcept {};
 };
 
 // Evaluation backend. The private build wraps NGX DLAA/DLSS (preset K by default); tests use
