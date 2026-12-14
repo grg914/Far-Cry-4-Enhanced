@@ -2553,17 +2553,26 @@ void forgetScene() noexcept {
     refreshViewports(); // never leave the rest of the frame shifted
 }
 
+// Both the original DXGI and the DX12 SDR presenter consume the game's
+// backbuffer AFTER this diagnostic. Final post/overlay also run later.
+// Snapshot options on the render thread; a mid-frame transition refuses
+// the pair. Native HDR has a separate unwarped HDR source contract.
+WarpPresentationRoute warpPresentationRoute() noexcept {
+    return {gDx12.load(std::memory_order_relaxed),gHdrOn.load(std::memory_order_relaxed),
+            gPostFinal.load(std::memory_order_relaxed),gHdrCapture};
+}
 // The source must be the selected chain's actual backbuffer, not an
 // intermediate texture guessed by dimensions. Copies never modify Dunia.
 void captureWarpCandidate(ID3D11Texture2D* scene,LatewarpCapture::Seam seam) noexcept {
-    if(!gCfg.latewarpCapture||!gR->published||!gR->motionSeen||!gR->lastChainOurs||!gR->lastChain||
-       !scene||gDx12.load(std::memory_order_relaxed)||gPostFinal.load(std::memory_order_relaxed))return;
+    if(!gCfg.latewarpCapture||!gR->published||!gR->motionSeen||!gR->lastChainOurs||!gR->lastChain||!scene)return;
+    const auto route=warpPresentationRoute();
+    if(!route.sdrCandidate())return;
     Inside inside;
     std::uint64_t epoch=0;
     if(!warpQueryReady(epoch)){rejectWarpBoundary();return;}
     ComPtr<ID3D11Texture2D> back;
     if(FAILED(gR->lastChain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()))))return;
-    gR->warpCapture.capture(gR->ctx.Get(),scene,back.Get(),gR->depth.Get(),gR->motion.Get(),gR->frameNo,seam,realDesc);
+    gR->warpCapture.capture(gR->ctx.Get(),scene,back.Get(),gR->depth.Get(),gR->motion.Get(),gR->frameNo,seam,realDesc,route);
     if(!gWarpQueries.clearSince(epoch))rejectWarpBoundary();
 }
 void observeWarpCamera(const void* caller) noexcept {
@@ -2649,9 +2658,8 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     }
     ComPtr<ID3D11Texture2D> back;
     const bool paired=gWarpQueries.clearSince(epoch)&&gR->published&&!gR->backendFailed&&
-        !gDx12.load(std::memory_order_relaxed)&&!gPostFinal.load(std::memory_order_relaxed)&&
         SUCCEEDED(chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf())))&&
-        gR->warpCapture.finish(gR->ctx.Get(),back.Get(),gR->frameNo,realDesc);
+        gR->warpCapture.finish(gR->ctx.Get(),back.Get(),gR->frameNo,realDesc,warpPresentationRoute());
     // Actual loaded instruction comparison, once per process, only after
     // an accepted capture. No original bytes or pointers emitted.
     if(paired){static bool sitesChecked=false;if(!sitesChecked){sitesChecked=true;observeHistoricalCameraSites(logRaw);}}
@@ -2660,9 +2668,10 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
             "latewarp_capture_pair compose candidate_only no_camera_or_ui_alpha":
             "latewarp_capture_pair engine_enlarge candidate_only no_camera_or_ui_alpha");
     if(paired&&gR->warpCaptureLogs<=8){
-        char line[280];std::snprintf(line,sizeof(line),"latewarp_tail draws=%u opaque=%d alpha_source_candidate=%d source_hud_role_leads=%u direct_hud_role_leads=%u no_hud_proof layers=%u\r\n",
+        const auto route=gR->warpCapture.presentationRoute();
+        char line[340];std::snprintf(line,sizeof(line),"latewarp_tail draws=%u opaque=%d alpha_source_candidate=%d source_hud_role_leads=%u direct_hud_role_leads=%u no_hud_proof layers=%u dx12_sdr=%d final_post=%d before_grade_overlay_present\r\n",
             gR->warpCapture.tailDraws(),gR->warpCapture.tailOpaque()?1:0,gR->warpCapture.hudSourceCandidate()?1:0,
-            gR->warpCapture.sourceHudRoleLeads(),gR->warpCapture.directHudRoleLeads(),gR->warpCapture.hudLayerCount());logRaw(line);
+            gR->warpCapture.sourceHudRoleLeads(),gR->warpCapture.directHudRoleLeads(),gR->warpCapture.hudLayerCount(),route.dx12?1:0,route.finalPost?1:0);logRaw(line);
     }
     // At most two attempts per process: actual captured guides and private
     // T41 GPU recomposition, asynchronous comparison to native final. No

@@ -214,7 +214,11 @@ int main(){
     TestWarpBackend mock;fc4direct::LatewarpPresentPass pass;ComPtr<ID3D11Texture2D> composed;
     proof.independentLatePose=false;
     if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls||composed)return 27;
-    proof.independentLatePose=true;mock.fail=true;
+    proof.independentLatePose=true;
+    matrices.targetProjection[0]=2.f;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls||composed)return 45;
+    // Identical non-default focal scales are allowed; do not reset FOV.
+    matrices.renderedProjection[0]=2.f;mock.fail=true;
     if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||composed||mock.calls!=1)return 28;
     mock.fail=false;
     if(!pass.submit(c.Get(),mock,cap,proof,matrices,composed)||!composed||mock.calls!=2||
@@ -282,6 +286,27 @@ int main(){
         c->RSSetViewports(1,&vp);c->PSSetShaderResources(0,1,srv.GetAddressOf());
         for(unsigned i=0;i<(mode?5u:3u);++i)cap.noteDraw(c.Get(),mode||i!=1,desc);
         if(!cap.finish(c.Get(),t[0].Get(),f,desc)||cap.hudLayerCount()||witness.begin(c.Get(),cap,f))return 44;
+    }
+    // Verify both SDR display routes and both grade targets without
+    // creating a second presenter. The backbuffer is still D3D11 here.
+    using Route=fc4direct::WarpPresentationRoute;
+    for(unsigned mode=0;mode<4;++mode){
+        c->ClearState();cap.invalidate();const unsigned f=50+mode;
+        Route route{bool(mode&1),false,bool(mode&2),false};
+        if(!cap.capture(c.Get(),t[0].Get(),t[0].Get(),t[2].Get(),t[3].Get(),f,Seam::compose,desc,route)||
+           !cap.finish(c.Get(),t[0].Get(),f,desc,route)||!cap.presentationRoute().same(route))return 46;
+    }
+    for(unsigned mode=0;mode<3;++mode){
+        cap.invalidate();Route old{},changed{};
+        if(mode==0)changed.dx12=true;
+        if(mode==1)changed.finalPost=true;
+        if(mode==2){changed.dx12=true;changed.hdrRequested=true;}
+        if(!cap.capture(c.Get(),t[0].Get(),t[0].Get(),t[2].Get(),t[3].Get(),54+mode,Seam::compose,desc,old)||
+           cap.finish(c.Get(),t[0].Get(),54+mode,desc,changed)||cap.pairedFrame(54+mode))return 47;
+    }
+    for(Route hdr:{Route{true,true,false,false},Route{false,false,false,true}}){
+        cap.invalidate();
+        if(cap.capture(c.Get(),t[0].Get(),t[0].Get(),t[2].Get(),t[3].Get(),57,Seam::compose,desc,hdr))return 48;
     }
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     if(!compositeTest(d.Get(),c.Get()))return 15;

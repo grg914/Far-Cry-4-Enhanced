@@ -24,6 +24,9 @@ public:
            !cap.hudLayerCount()||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
         for(auto* a:{&m.targetView,&m.targetProjection,&m.renderedView,&m.renderedProjection})
             for(float x:*a)if(!std::isfinite(x))return false;
+        // Preserve the actual custom FOV, not a default projection.
+        // ADS/zoom or projection transitions are not yet qualified for warp.
+        if(m.targetProjection!=m.renderedProjection||!cap.presentationRoute().sdrCandidate())return false;
         Microsoft::WRL::ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d||d->GetDeviceRemovedReason()!=S_OK)return false;
         D3D11_TEXTURE2D_DESC a{};cap.before()->GetDesc(&a);

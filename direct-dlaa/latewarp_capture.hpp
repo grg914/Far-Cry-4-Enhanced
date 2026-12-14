@@ -27,6 +27,18 @@ inline unsigned warpHudVertexRole(const unsigned char* digest,std::size_t bytes)
     }
     return 0;
 }
+// This is the original game's SDR backbuffer BEFORE final grading,
+// counter and DX12 transfer. Native HDR reconstruction consumes a separate
+// scene/compose pair and is not qualified by an SDR witness.
+struct WarpPresentationRoute {
+    bool dx12{},hdrRequested{},finalPost{},hdrCaptureActive{};
+    constexpr bool sdrCandidate()const noexcept {
+        return !(dx12&&hdrRequested)&&!hdrCaptureActive;
+    }
+    constexpr bool same(const WarpPresentationRoute& b)const noexcept {
+        return dx12==b.dx12&&hdrRequested==b.hdrRequested&&finalPost==b.finalPost&&hdrCaptureActive==b.hdrCaptureActive;
+    }
+};
 class LatewarpCapture final {
     using Texture=ID3D11Texture2D;
     using Ptr=Microsoft::WRL::ComPtr<Texture>;
@@ -86,6 +98,7 @@ public:
         return pass.submit(c,depth_.Get(),motion_.Get(),d.Width,d.Height,frame,out);
     }
     Seam seam()const noexcept{return seam_;}
+    WarpPresentationRoute presentationRoute()const noexcept{return presentationRoute_;}
     unsigned tailDraws()const noexcept{return tailDraws_;}
     bool tailOpaque()const noexcept{return opaque_;}
     // All target-writing tail draws must qualify individually. Preserve
@@ -190,9 +203,9 @@ public:
         if(!ps||FAILED(ps->GetPrivateData(kWarpTailShaderTag,&bytes,layer.hash.data()))||bytes!=layer.hash.size())layer.hash.fill(0);
     }
     bool capture(ID3D11DeviceContext* c,Texture* scene,Texture* backbuffer,Texture* depth,Texture* motion,
-                 std::uint64_t frame,Seam seam,DescReader describe) noexcept {
+                 std::uint64_t frame,Seam seam,DescReader describe,WarpPresentationRoute route={}) noexcept {
         if(state_!=State::empty){identity_.Reset();state_=State::ambiguous;return false;}
-        if(!c||!scene||scene!=backbuffer||!depth||!motion||!describe||scene==depth||scene==motion||depth==motion)return false;
+        if(!route.sdrCandidate()||!c||!scene||scene!=backbuffer||!depth||!motion||!describe||scene==depth||scene==motion||depth==motion)return false;
         Microsoft::WRL::ComPtr<ID3D11Device> d;
         c->GetDevice(d.GetAddressOf());
         if(!d||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
@@ -206,10 +219,10 @@ public:
            !allocate(d.Get(),b,depth_)||!allocate(d.Get(),m,motion_))return false;
         c->CopyResource(before_.Get(),scene);
         c->CopyResource(depth_.Get(),depth);c->CopyResource(motion_.Get(),motion);
-        identity_=scene;owner_=c;thread_=GetCurrentThreadId();frame_=frame;seam_=seam;state_=State::candidate;return true;
+        identity_=scene;owner_=c;thread_=GetCurrentThreadId();frame_=frame;seam_=seam;presentationRoute_=route;state_=State::candidate;return true;
     }
-    bool finish(ID3D11DeviceContext* c,Texture* backbuffer,std::uint64_t frame,DescReader describe) noexcept {
-        if(state_!=State::candidate||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!describe||!backbuffer||backbuffer!=identity_.Get()||frame!=frame_||owner_.Get()!=c||thread_!=GetCurrentThreadId()){
+    bool finish(ID3D11DeviceContext* c,Texture* backbuffer,std::uint64_t frame,DescReader describe,WarpPresentationRoute route={}) noexcept {
+        if(!route.sdrCandidate()||!presentationRoute_.same(route)||state_!=State::candidate||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!describe||!backbuffer||backbuffer!=identity_.Get()||frame!=frame_||owner_.Get()!=c||thread_!=GetCurrentThreadId()){
             invalidate();return false;
         }
         D3D11_TEXTURE2D_DESC a{},b{};describe(backbuffer,&a);after_->GetDesc(&b);
@@ -242,6 +255,6 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> owner_;DWORD thread_{};
     struct HudLayer {Ptr texture;std::array<unsigned char,32> hash{};bool premultiplied{};};
     std::array<HudLayer,MaxHudLayers> layers_{};
-    Ptr identity_,before_,after_,depth_,motion_;unsigned tailDraws_{},capturedLayers_{};bool opaque_{},published_{};std::uint64_t frame_{};Seam seam_{};State state_{};
+    Ptr identity_,before_,after_,depth_,motion_;unsigned tailDraws_{},capturedLayers_{};bool opaque_{},published_{};std::uint64_t frame_{};Seam seam_{};WarpPresentationRoute presentationRoute_{};State state_{};
 };
 }
