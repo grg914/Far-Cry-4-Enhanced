@@ -44,23 +44,33 @@ try {
     [IO.File]::WriteAllBytes((Join-Path $stash 'sl.dlss_nr.dll'),[byte[]](7,6,5))
     [IO.File]::WriteAllBytes((Join-Path $stash 'ignored.dll'),[byte[]](11))
     $inventory=Join-Path $root 'inventory'
+    $null=New-Item -ItemType Directory -Path $inventory
+    Copy-Item -LiteralPath $sr -Destination $inventory
     $rows=@(Copy-FC4LocalRuntimeInventory $stash $inventory)
     if ($rows.Count -ne 3 -or @(Get-ChildItem -LiteralPath $inventory -Force).Count -ne 3 -or
         (Test-Path -LiteralPath (Join-Path $inventory 'nvngx_dlssnr.dll'))) { throw 'Mixed inventory incorrectly inferred native NR.' }
     foreach ($row in $rows) {
-        if (-not (Test-FC4PinnedRuntime (Join-Path $stash $row.name) $row.bytes $row.sha256) -or
+        if (-not (Test-FC4PinnedRuntime (Join-Path $stash $row.name) $row.source_bytes $row.source_sha256) -or
             -not (Test-FC4PinnedRuntime (Join-Path $inventory $row.name) $row.bytes $row.sha256)) { throw 'Inventory copy mismatch.' }
     }
+    $rows=@(Copy-FC4LocalRuntimeInventory $stash $inventory)
+    if (@($rows | Where-Object { $_.status -ne 'already_identical' }).Count) { throw 'Identical files not reused.' }
     Copy-Item -LiteralPath $nr -Destination $stash
-    $rows=@(Copy-FC4LocalRuntimeInventory $stash (Join-Path $root 'inventory-with-native'))
-    if ($rows.Count -ne 4) { throw 'Native NR not copied independently.' }
+    $rows=@(Copy-FC4LocalRuntimeInventory $stash $inventory)
+    if ($rows.Count -ne 4 -or -not (Test-FC4PinnedRuntime (Join-Path $inventory 'nvngx_dlssnr.dll') 3 $n)) { throw 'Native NR not copied independently.' }
+    # Different source SR must not replace the pinned SDK SR.
+    [IO.File]::WriteAllBytes((Join-Path $stash 'nvngx_dlss.dll'),[byte[]](4,3,2,1))
+    $rows=@(Copy-FC4LocalRuntimeInventory $stash $inventory)
+    if ($rows[0].status -ne 'sdk_sr_preserved' -or -not (Test-FC4PinnedRuntime (Join-Path $inventory 'nvngx_dlss.dll') 4 $s)) { throw 'SDK SR overwritten.' }
+    # Conflicting existing extra fails before copying another missing extra.
+    [IO.File]::WriteAllBytes((Join-Path $inventory 'sl.dlss_nr.dll'),[byte[]](1,1,1))
+    Remove-Item -LiteralPath (Join-Path $inventory 'nvngx_latewarp.dll')
     $refused=$false
     try { Copy-FC4LocalRuntimeInventory $stash $inventory } catch { $refused=$true }
-    if (-not $refused) { throw 'Existing inventory overwritten.' }
+    if (-not $refused -or (Test-Path -LiteralPath (Join-Path $inventory 'nvngx_latewarp.dll'))) { throw 'Conflict did not stop copy preflight.' }
     Remove-Item -LiteralPath (Join-Path $stash 'sl.dlss_nr.dll')
-    $incomplete=Join-Path $root 'incomplete'
     $refused=$false
-    try { Copy-FC4LocalRuntimeInventory $stash $incomplete } catch { $refused=$true }
-    if (-not $refused -or (Test-Path -LiteralPath $incomplete)) { throw 'Incomplete inventory accepted.' }
+    try { Copy-FC4LocalRuntimeInventory $stash $inventory } catch { $refused=$true }
+    if (-not $refused -or (Test-Path -LiteralPath (Join-Path $inventory 'nvngx_latewarp.dll'))) { throw 'Incomplete inventory accepted.' }
     Write-Host 'Neural runtime pairs and local copy inventory: synthetic checks passed.'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }

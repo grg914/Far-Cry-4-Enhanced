@@ -47,8 +47,8 @@ function New-FC4RuntimePair([string]$Destination,[string]$Sr,[string]$Other,[str
     if (@(Get-ChildItem -LiteralPath $Destination -Force).Count -ne 2) { throw 'Unexpected files in isolated runtime pair.' }
 }
 
-# Copy-only inventory: hashes here attest byte-for-byte copying, NOT an
-# approved NGX ABI or execution version. Never load this mixed directory.
+# Copy-only inventory: hashes attest byte identity, not execution approval.
+# The existing SDK SR file is authoritative and must never be overwritten.
 function Get-FC4DefaultNeuralRuntimeDir {
     $desktop=[Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
     if ($desktop) { Join-Path $desktop 'GAME\app\dlss\streamline-runtime new' }
@@ -58,7 +58,15 @@ function Copy-FC4LocalRuntimeInventory([string]$Source,[string]$Destination) {
     if (-not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $dir.FullName.Length -le 3) {
         throw 'Expected ordinary local runtime source directory.'
     }
-    if (Test-Path -LiteralPath $Destination) { throw 'Runtime inventory directory already exists.' }
+    $dest=Get-Item -LiteralPath $Destination -Force
+    if (-not $dest.PSIsContainer -or ($dest.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $dest.FullName.Length -le 3) {
+        throw 'Expected existing ordinary SDK runtime directory.'
+    }
+    $sdkSr=Get-Item -LiteralPath (Join-Path $dest.FullName 'nvngx_dlss.dll') -Force
+    if ($sdkSr.PSIsContainer -or ($sdkSr.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $sdkSr.Length -le 0) {
+        throw 'Invalid existing SDK SR file.'
+    }
+    $sdkHash=(Get-FileHash -LiteralPath $sdkSr.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     $rows=@()
     foreach ($name in 'nvngx_dlss.dll','nvngx_latewarp.dll','sl.dlss_nr.dll','nvngx_dlssnr.dll') {
         $path=Join-Path $dir.FullName $name
@@ -66,12 +74,40 @@ function Copy-FC4LocalRuntimeInventory([string]$Source,[string]$Destination) {
         if (-not $item -and $name -eq 'nvngx_dlssnr.dll') { continue }
         if (-not $item -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             $item.Length -le 0 -or $item.Length -gt 536870912) { throw "Missing or invalid runtime source: $name" }
-        $rows += [ordered]@{ name=$name; bytes=$item.Length; sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
+        $hash=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+        $target=Join-Path $dest.FullName $name
+        $existing=Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+        $status='copy'
+        if ($name -eq 'nvngx_dlss.dll') {
+            $status=if ($hash -eq $sdkHash -and $item.Length -eq $sdkSr.Length) { 'already_identical' } else { 'sdk_sr_preserved' }
+        } elseif ($existing) {
+            if (-not (Test-FC4PinnedRuntime $target $item.Length $hash)) {
+                throw "Existing runtime differs; refusing overwrite: $name"
+            }
+            $status='already_identical'
+        }
+        $rows += [ordered]@{ name=$name; source_bytes=$item.Length; source_sha256=$hash;
+            bytes=$(if ($name -eq 'nvngx_dlss.dll') { $sdkSr.Length } else { $item.Length });
+            sha256=$(if ($name -eq 'nvngx_dlss.dll') { $sdkHash } else { $hash }); status=$status }
     }
-    $null=New-Item -ItemType Directory -Path $Destination
+    # Preflight all conflicts before copying anything. Use a verified temp
+    # file and a no-overwrite rename in the same directory.
     foreach ($row in $rows) {
-        Copy-FC4PinnedRuntime (Join-Path $dir.FullName $row.name) (Join-Path $Destination $row.name) $row.bytes $row.sha256
+        $target=Join-Path $dest.FullName $row.name
+        if ($row.status -eq 'copy') {
+            $temp=Join-Path $dest.FullName ('.fc4-copy-'+[Guid]::NewGuid().ToString('N')+'.tmp')
+            try {
+                Copy-FC4PinnedRuntime (Join-Path $dir.FullName $row.name) $temp $row.bytes $row.sha256
+                [IO.File]::Move($temp,$target)
+                $row.status='copied'
+            } finally {
+                if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force }
+            }
+        } elseif ($row.status -eq 'sdk_sr_preserved') {
+            Write-Warning 'Desktop SR differs from the pinned SDK SR; keeping the existing SDK DLL.'
+        }
+        if (-not (Test-FC4PinnedRuntime $target $row.bytes $row.sha256)) { throw "Installed runtime changed: $($row.name)" }
     }
-    if (@(Get-ChildItem -LiteralPath $Destination -Force).Count -ne $rows.Count) { throw 'Unexpected files in copied inventory.' }
+    if (-not (Test-FC4PinnedRuntime $sdkSr.FullName $sdkSr.Length $sdkHash)) { throw 'Pinned SDK SR changed.' }
     return $rows
 }

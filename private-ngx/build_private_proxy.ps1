@@ -153,12 +153,15 @@ if ($DirectDlaa) {
     if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }
     $direct = Get-Item -LiteralPath (Join-Path $build 'direct-proxy\Release\d3d11.dll')
     if ($direct.PSIsContainer -or ($direct.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $direct.Length -le 0) { throw 'Invalid output: d3d11.dll' }
-    # Keep the pinned SDK checkout unchanged. Store the owner's mixed DLL
-    # inventory inside this AppData build, before issuing a success receipt.
+    # Same SDK runtime directory as Claude's original launcher.
+    # The pinned SR blob stays intact; add only the owner's extra DLLs.
     $runtimeInventory=@()
+    $runtimeDirectory=Join-Path $NgxSdkRoot 'lib\Windows_x86_64\rel'
     if ($NeuralRuntimeDir -and (Test-Path -LiteralPath $NeuralRuntimeDir)) {
-        $runtimeInventory=@(Copy-FC4LocalRuntimeInventory $NeuralRuntimeDir (Join-Path $build 'runtime-source'))
-        Write-Host "Local runtime copies: $(Join-Path $build 'runtime-source')"
+        if (Get-Process -Name FarCry4 -ErrorAction SilentlyContinue) { throw 'Close Far Cry 4 before copying runtime DLLs.' }
+        if ((Read-Git $NgxSdkRoot @('hash-object','--no-filters',(Join-Path $runtimeDirectory 'nvngx_dlss.dll'))) -ne '23c4672e4a31ef303e8f98ff4f0d146bd1718ccf') { throw 'SDK SR blob changed after build.' }
+        $runtimeInventory=@(Copy-FC4LocalRuntimeInventory $NeuralRuntimeDir $runtimeDirectory)
+        Write-Host "Local runtime copies: $runtimeDirectory"
     } elseif ($explicitRuntimeSource) { throw 'Explicit -NeuralRuntimeDir not found.' }
     else { Write-Warning 'Default local neural runtime source absent; legacy SR build only, no copied extras.' }
     $directReceipt = [ordered]@{ schema=1; scope='private compilation only'; route='direct-dlaa'; source_commit=$commit; hybrid_experiment=[bool]$HybridExperiment;
@@ -166,7 +169,7 @@ if ($DirectDlaa) {
         files=@([ordered]@{ name='d3d11.dll'; bytes=$direct.Length; sha256=(Get-FileHash -LiteralPath $direct.FullName -Algorithm SHA256).Hash.ToLowerInvariant() });
         compiled=$true; game_verified=$false; deployable=$false; checks=@('direct_dlaa_core_test','warp_direct_dlaa_test','enhanced_menu_test','neural_rendering_menu_test','warp_dx12_present_test','warp_subres_color_test') }
     $directReceipt['local_runtime_inventory']=$runtimeInventory
-    $directReceipt['local_runtime_directory']=$(if ($runtimeInventory.Count) { 'runtime-source' } else { $null })
+    $directReceipt['local_runtime_directory']=$(if ($runtimeInventory.Count) { $runtimeDirectory } else { $null })
     $directReceipt['local_runtime_execution_qualified']=$false
     if ($HybridExperiment) { $directReceipt.checks += @('FC4HybridPrivateChecks','hybrid_launch_policy_test','hybrid_guide_policy_test','warp_hybrid_guides_test','native_warp_hybrid_backend_inputs (CTest; unsupported preflight may skip)') }
     $directReceipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $build 'private-build-receipt.json') -Encoding UTF8
