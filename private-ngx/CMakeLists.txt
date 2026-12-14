@@ -150,9 +150,15 @@ if(FC4_NGX_FRAME_BACKEND)
     target_compile_features(fc4_ngx_hybrid_link_check PRIVATE cxx_std_17)
     target_compile_definitions(fc4_ngx_hybrid_link_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(fc4_ngx_hybrid_link_check PRIVATE fc4_ngx_hybrid_pre)
+    add_executable(fc4_ngx_hybrid_warp_qualification EXCLUDE_FROM_ALL hybrid_latewarp_qualification.cpp)
+    target_compile_features(fc4_ngx_hybrid_warp_qualification PRIVATE cxx_std_17)
+    target_compile_definitions(fc4_ngx_hybrid_warp_qualification PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_options(fc4_ngx_hybrid_warp_qualification PRIVATE /analyze /we6011 /we6001)
+    target_link_libraries(fc4_ngx_hybrid_warp_qualification PRIVATE fc4_ngx_hybrid_pre d3d11 dxgi)
+    set_target_properties(fc4_ngx_hybrid_warp_qualification PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/hybrid-warp")
     add_custom_target(FC4HybridPrivateChecks
       COMMAND "$<TARGET_FILE:fc4_ngx_hybrid_link_check>"
-      DEPENDS fc4_ngx_hybrid_link_check VERBATIM USES_TERMINAL)
+      DEPENDS fc4_ngx_hybrid_link_check fc4_ngx_hybrid_warp_qualification VERBATIM USES_TERMINAL)
   endif()
   # Direct DLAA route (docs/direct-dlaa-route.md): standalone d3d11.dll proxy
   # with the NGX backend. Exclusive with the historical private proxy.

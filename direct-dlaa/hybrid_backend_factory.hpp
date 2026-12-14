@@ -6,4 +6,6 @@ namespace fc4direct {
 Backend* createHybridPreBackend(bool ldr) noexcept;
 Backend* createHybridPostBackend(bool ldr) noexcept;
 Backend* createHybridSrBackend(bool ldr) noexcept;
+// Explicit standalone probe only, after all private work has retired.
+bool finishHybridQualification(Backend*,ID3D11DeviceContext*) noexcept;
 }

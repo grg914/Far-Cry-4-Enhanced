@@ -1,0 +1,175 @@
+// Private synthetic RTX qualification of the actual HybridPreBackend.
+// Separate process for each mode; no game, no hooks, no borrowed app ID.
+// Reuses original T51/T52 RH rotation reference (not external GPL code).
+#include "../direct-dlaa/hybrid_backend_factory.hpp"
+#include "latewarp_parameter_contract.hpp"
+#include <DirectXMath.h>
+#include <wrl/client.h>
+#include <dxgi.h>
+#include <array>
+#include <vector>
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#include <cmath>
+#include <cwchar>
+using Microsoft::WRL::ComPtr;
+using namespace fc4direct;
+namespace {
+constexpr UINT rw=1280,rh=720,ow=1920,oh=1080;
+using Texture=ID3D11Texture2D;
+[[noreturn]] void fail(const char* why) {
+    std::fprintf(stderr,"hybrid_latewarp_qualification_refused_or_partial %s\n",why);
+    std::fflush(nullptr);std::_Exit(13); // uncertain vendor resources stay process-lifetime
+}
+void physical(Texture* t,D3D11_TEXTURE2D_DESC* d)noexcept {t->GetDesc(d);}
+bool texture(ID3D11Device* d,UINT w,UINT h,DXGI_FORMAT f,ComPtr<Texture>& out) {
+    D3D11_TEXTURE2D_DESC desc{};desc.Width=w;desc.Height=h;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+    desc.Format=f;desc.Usage=D3D11_USAGE_DEFAULT;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
+    return SUCCEEDED(d->CreateTexture2D(&desc,nullptr,out.GetAddressOf()))&&out;
+}
+bool bytes(ID3D11Device* d,ID3D11DeviceContext* c,Texture* t,UINT bpp,std::vector<unsigned char>& out) {
+    D3D11_TEXTURE2D_DESC desc{};t->GetDesc(&desc);
+    desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=desc.MiscFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<Texture> stage;
+    if(FAILED(d->CreateTexture2D(&desc,nullptr,stage.GetAddressOf())))return false;
+    c->CopyResource(stage.Get(),t);
+    // Bounded polling in the qualification process only. No game waits.
+    c->Flush();D3D11_MAPPED_SUBRESOURCE map{};const auto start=GetTickCount64();
+    HRESULT hr;
+    do {hr=c->Map(stage.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&map);
+        if(hr==DXGI_ERROR_WAS_STILL_DRAWING)Sleep(1);
+    }while(hr==DXGI_ERROR_WAS_STILL_DRAWING&&GetTickCount64()-start<3000);
+    if(hr!=S_OK)return false;
+    if(!map.pData||map.RowPitch<desc.Width*bpp){c->Unmap(stage.Get(),0);return false;}
+    out.resize(size_t(desc.Width)*desc.Height*bpp);
+    for(UINT y=0;y<desc.Height;++y)
+        std::memcpy(out.data()+size_t(y)*desc.Width*bpp,static_cast<unsigned char*>(map.pData)+size_t(y)*map.RowPitch,desc.Width*bpp);
+    c->Unmap(stage.Get(),0);return d->GetDeviceRemovedReason()==S_OK;
+}
+bool rgbNear(uint32_t a,uint32_t b)noexcept {
+    for(unsigned s=0;s<24;s+=8)if(std::abs(int((a>>s)&255)-int((b>>s)&255))>3)return false;
+    return true;
+}
+struct Score{size_t eligible{},matched{};};
+Score rotationScore(const std::vector<uint32_t>& scene,const std::vector<uint32_t>& output,
+                   const DirectX::XMFLOAT4X4& view,const DirectX::XMFLOAT4X4& projection) {
+    using namespace DirectX;Score score{};
+    const auto inv=XMMatrixTranspose(XMLoadFloat4x4(&view));
+    for(UINT y=8;y+8<oh;++y)for(UINT x=8;x+8<ow;++x){
+        const float nx=2.f*(float(x)+.5f)/float(ow)-1.f,ny=1.f-2.f*(float(y)+.5f)/float(oh);
+        const auto ray=XMVector3TransformNormal(XMVectorSet(nx/projection._11,ny/projection._22,-1.f,0.f),inv);
+        const float z=-XMVectorGetZ(ray);if(!(z>0.f))continue;
+        const float sx=(XMVectorGetX(ray)*projection._11/z+1.f)*.5f*ow-.5f;
+        const float sy=(1.f-XMVectorGetY(ray)*projection._22/z)*.5f*oh-.5f;
+        if(!std::isfinite(sx)||!std::isfinite(sy)||sx<2||sy<2||sx>ow-3||sy>oh-3)continue;
+        const auto k=size_t(static_cast<UINT>(sy))*ow+static_cast<UINT>(sx);
+        const auto expected=scene[k];
+        if(!rgbNear(expected,scene[k+1])||!rgbNear(expected,scene[k+ow])||!rgbNear(expected,scene[k+ow+1]))continue;
+        const auto current=size_t(y)*ow+x;
+        if(rgbNear(expected,scene[current]))continue;
+        ++score.eligible;if(rgbNear(output[current],expected))++score.matched;
+    }
+    return score;
+}
+}
+int wmain(int argc,wchar_t** argv) {
+    if(argc!=6||std::wcscmp(argv[1],L"--confirm-authorized-hybrid-warp-use"))return 2;
+    const bool sr=!std::wcscmp(argv[2],L"sr"),pre=!std::wcscmp(argv[2],L"pre"),post=!std::wcscmp(argv[2],L"post");
+    if(!sr&&!pre&&!post)return 2;
+    if(!SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_PROJECT_GUID",argv[3])||
+       !SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_HYBRID_RUNTIME",argv[4])||
+       !SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_DATA",argv[5])||
+       !SetEnvironmentVariableW(L"FC4_DIRECT_LATEWARP_CAPTURE",L"1")||
+       !SetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET",L"K"))return 2;
+    ComPtr<IDXGIFactory1> factory;ComPtr<IDXGIAdapter1> adapter;
+    if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))))return 2;
+    for(UINT i=0;;++i){
+        ComPtr<IDXGIAdapter1> candidate;const auto hr=factory->EnumAdapters1(i,candidate.GetAddressOf());
+        if(hr==DXGI_ERROR_NOT_FOUND)break;
+        if(FAILED(hr))return 2;
+        DXGI_ADAPTER_DESC1 desc{};
+        if(SUCCEEDED(candidate->GetDesc1(&desc))&&desc.VendorId==0x10de&&!(desc.Flags&DXGI_ADAPTER_FLAG_SOFTWARE)){
+            if(adapter)return 2; // refuse ambiguous multi-NVIDIA selection
+            adapter=candidate;
+        }
+    }
+    ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
+    if(!adapter||FAILED(D3D11CreateDevice(adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,0,nullptr,0,D3D11_SDK_VERSION,
+        d.GetAddressOf(),nullptr,c.GetAddressOf())))return 2;
+    auto* backend=sr?createHybridSrBackend(false):pre?createHybridPreBackend(false):createHybridPostBackend(false);
+    if(!backend)return 2;
+    std::array<ComPtr<Texture>,4> t;
+    const DXGI_FORMAT sf[]{DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT};
+    for(unsigned i=0;i<4;++i)if(!texture(d.Get(),i==3?ow:rw,i==3?oh:rh,sf[i],t[i]))return 2;
+    std::vector<uint16_t> sc(size_t(rw)*rh*4);
+    std::vector<float> sd(size_t(rw)*rh,.05f);std::vector<uint32_t> sm(size_t(rw)*rh,0);
+    for(UINT y=0;y<rh;++y)for(UINT x=0;x<rw;++x){
+        const size_t k=(size_t(y)*rw+x)*4;const bool stripe=((x/23)+(y/31))&1;
+        sc[k]=stripe?0x3800:0x3400;sc[k+1]=0x3600;sc[k+2]=stripe?0x3400:0x3800;sc[k+3]=0x3c00;
+    }
+    c->UpdateSubresource(t[0].Get(),0,nullptr,sc.data(),rw*8,0);
+    c->UpdateSubresource(t[1].Get(),0,nullptr,sd.data(),rw*4,0);
+    c->UpdateSubresource(t[2].Get(),0,nullptr,sm.data(),rw*4,0);
+    BackendInputs si{};si.color=t[0].Get();si.depth=t[1].Get();si.motion=t[2].Get();si.output=t[3].Get();
+    si.width=rw;si.height=rh;si.mvScaleX=rw;si.mvScaleY=rh;si.frameTimeMs=16.f;si.reset=true;si.physicalDesc=physical;
+    if(backend->prepare(c.Get(),rw,rh,ow,oh)!=S_OK)fail("sr_prepare");
+    if(backend->evaluate(c.Get(),si)!=S_OK)fail("sr_before");
+    std::puts("hybrid_latewarp_sr_before=1");
+    // Independent synthetic SDR scene, not a claim of SR output feeding
+    // the game's actual tonemap/warp chain. The actual SR/NR remains live.
+    std::array<ComPtr<Texture>,5> w;
+    const DXGI_FORMAT wf[]{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,
+        DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R8G8B8A8_UNORM};
+    for(unsigned i=0;i<5;++i)if(!texture(d.Get(),ow,oh,wf[i],w[i]))fail("warp_texture");
+    const size_t count=size_t(ow)*oh;
+    std::vector<uint32_t> scene(count),zero(count,0),poison(count,0x13579bdfu),output(count);
+    std::vector<float> depth(count,.05f);
+    for(UINT y=0;y<oh;++y)for(UINT x=0;x<ow;++x)
+        scene[size_t(y)*ow+x]=0xff000000u|((((x/23)+(y/31))&1)?0x002030d0u:0x00d0a030u)|((x/16)&15);
+    c->UpdateSubresource(w[0].Get(),0,nullptr,scene.data(),ow*4,0);
+    c->UpdateSubresource(w[1].Get(),0,nullptr,zero.data(),ow*4,0);
+    c->UpdateSubresource(w[2].Get(),0,nullptr,depth.data(),ow*4,0);
+    c->UpdateSubresource(w[3].Get(),0,nullptr,zero.data(),ow*4,0);
+    using namespace DirectX;
+    XMFLOAT4X4 rendered{},projection{},target{};
+    XMStoreFloat4x4(&rendered,XMMatrixIdentity());
+    XMStoreFloat4x4(&projection,XMMatrixPerspectiveFovRH(XMConvertToRadians(65.f),float(ow)/float(oh),100.f,.1f));
+    WarpLiveBoundary b{1,true,true,true,true,true,true,true,false,true};
+    fc4warp::Inputs<Texture> in{w[0].Get(),w[1].Get(),w[2].Get(),w[3].Get(),w[4].Get(),
+        &target,&projection,&rendered,&projection,ow,oh,1,fc4warp::DepthConvention::reverseZ};
+    if(!backend->prepareLatewarp(c.Get(),ow,oh,b))fail("warp_prepare");
+    std::vector<unsigned char> raw;
+    for(unsigned frame=0;frame<2;++frame){
+        b.frame=in.frame=frame+1;b.synchronousQualification=frame==0;
+        XMStoreFloat4x4(&target,XMMatrixRotationY(XMConvertToRadians(frame?3.f:0.f)));
+        c->UpdateSubresource(w[4].Get(),0,nullptr,poison.data(),ow*4,0);
+        if(!backend->evaluateLatewarp(c.Get(),in,b))fail(frame?"warp_async":"warp_sync");
+        // Exercise the real next SR/NR evaluation after queue-only warp,
+        // BEFORE any CPU readback of warp output.
+        if(frame){si.reset=true;if(backend->evaluate(c.Get(),si)!=S_OK)fail("sr_after_async");std::puts("hybrid_latewarp_sr_after_async=1");}
+        if(!bytes(d.Get(),c.Get(),w[4].Get(),4,raw)||raw.size()!=count*4)fail("warp_readback");
+        std::memcpy(output.data(),raw.data(),raw.size());
+        size_t invalid=0,identity=0;
+        for(size_t i=0;i<count;++i){
+            if(!(output[i]&0xffffffu)||output[i]==poison[i])++invalid;
+            if(rgbNear(output[i],scene[i]))++identity;
+        }
+        if(invalid)fail("invalid_or_poison");
+        if(!frame){
+            if(identity!=count)fail("identity_pixels");
+            std::printf("hybrid_latewarp_identity pixels=%zu matched=%zu\n",count,identity);
+        }else{
+            const auto score=rotationScore(scene,output,target,projection);
+            std::printf("hybrid_latewarp_rotation eligible=%zu matched=%zu\n",score.eligible,score.matched);
+            if(score.eligible<=count/100||score.matched*100<score.eligible*80)fail("rotation_pixels");
+        }
+        const void* originals[]{scene.data(),zero.data(),depth.data(),zero.data()};
+        for(unsigned i=0;i<4;++i)if(!bytes(d.Get(),c.Get(),w[i].Get(),4,raw)||raw.size()!=count*4||
+            std::memcmp(raw.data(),originals[i],raw.size()))fail("warp_input_modified");
+    }
+    if(!backend->retireLatewarp(c.Get(),true))fail("warp_retirement_failed");
+    if(!finishHybridQualification(backend,c.Get()))fail("shutdown_or_release_failed");
+    delete backend;
+    std::puts("hybrid_latewarp_qualification_positive");return 0;
+}

@@ -331,6 +331,19 @@ public:
             if(!releaseWarp()){stop(E_FAIL);return false;}return true;
         }catch(...){stop(E_FAIL);return false;}
     }
+    // Only the separate, explicit private qualification executable calls
+    // this. The game proxy never shuts down/re-initializes the session.
+    bool finishQualification(ID3D11DeviceContext* c) noexcept {
+        try {
+            if(broken_||!ready_||!session_||!transport_||!fc4nr::sameObject(c,context_.Get())||
+               transport_->pollWarp()!=S_OK||!transport_->retired()||!modules(true))return false;
+            auto* d=transport_->device12();
+            if(!d||!releaseFeatures()||!ok(NVSDK_NGX_D3D12_Shutdown1(d)))return false;
+            session_=false;broken_=true;
+            HybridTransport::destroy(transport_);context_.Reset();
+            return true;
+        }catch(...){return false;}
+    }
     void release(ID3D11DeviceContext* c) noexcept override {
         // Runtime invokes this for scene invalidation and ResizeBuffers.
         // Repeated release and pre-initialization release are benign.
@@ -610,4 +623,8 @@ private:
 Backend* createHybridPreBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr);}
 Backend* createHybridPostBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr,true);}
 Backend* createHybridSrBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr,false,false);}
+bool finishHybridQualification(Backend* backend,ID3D11DeviceContext* c) noexcept {
+    auto* candidate=dynamic_cast<HybridPreBackend*>(backend);
+    return candidate&&candidate->finishQualification(c);
+}
 }
