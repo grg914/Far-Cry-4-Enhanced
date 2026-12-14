@@ -21,10 +21,23 @@ foreach ($name in @('run_neural_execution.ps1','run_direct_dlaa.ps1','neural_pro
     $tokens=$null
     $errors=$null
     $path=Join-Path $PSScriptRoot ('..\private-ngx\'+$name)
-    [void][System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
+    $ast=[System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
     if ($errors.Count -ne 0) {
         $detail=@($errors | ForEach-Object { '{0}:{1}:{2}: {3}' -f $name,$_.Extent.StartLineNumber,$_.Extent.StartColumnNumber,$_.Message })
         throw ($detail -join [Environment]::NewLine)
+    }
+    if ($name -eq 'run_neural_execution.ps1') {
+        # Detect a syntactically valid duplicate tail as well as T66/T67.
+        $source=[IO.File]::ReadAllText($path)
+        foreach ($marker in @('function ExecuteProbe(', '$built = $false', '$failure = $null',
+            '$expectedCount=if (', 'Compress-Archive -Path (Join-Path $report', 'Campaign incomplete or inconclusive; preserve and return the report.')) {
+            if ([regex]::Matches($source,[regex]::Escape($marker)).Count -ne 1) {
+                throw "Duplicated or missing campaign marker: $marker"
+            }
+        }
+        if ($ast.EndBlock.Statements[-1].Extent.Text -cnotmatch '\Aif \(\$results\.Count -ne \$expectedCount') {
+            throw 'Unexpected statement after the final campaign gate.'
+        }
     }
 }
 $good=@(

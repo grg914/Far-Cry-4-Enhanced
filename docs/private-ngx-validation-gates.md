@@ -6,6 +6,7 @@ Owner requirement, 2026-12-05: prevent repeatable software regressions before ga
 
 | Incident | Root defect or observation | Enforced prevention |
 |---|---|---|
+| GPT T67 CI49203811358 Windows job151367262575 | Parser caught unexpected closing brace at line348; two duplicate corrupt tails remained after complete line347 | T68 inspect entire file, truncate only verified duplicated suffix; unique report/terminal markers and final AST statement guard; use callback replacements or literal slicing. |
 | GPT T66 CI49203384677 Windows job151365927340 | Corrupted regex/positive assignment in qualification script, NOT HD merge (passed) | T67 restore parser, pure report evidence helper, parse real scripts with location diagnostics and exact marker/threshold regression fixtures; literal-safe source replacement. |
 | GPT T31 CI49186622612 (de2c014) | Exact Windows log: three C2660 errors at warp_hybrid_guides_test.cpp:69; six arguments supplied to seven-argument run, missing compiled shader | T33 passes shader.Get() in a single loop over all three original geometry cases; preserve actual GPU dispatch and full pixel comparisons, require complete Windows compile and CTest before private trial. |
 | CI406 (801d9ce) | Windows COM macro collision with enum member interface | Full Windows adapter build and platform-safe names |
