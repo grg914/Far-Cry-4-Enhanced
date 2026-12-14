@@ -118,7 +118,17 @@ function BuildChecked([string]$Stage,[string[]]$Arguments) {
     if (Test-Path -LiteralPath $raw) {
         SaveReportText (Join-Path $report "$Stage.txt") ([string](Get-Content -LiteralPath $raw -Raw))
     }
-    if ($code -ne 0) { throw "Private $Stage failed (exit $code)." }
+    if ($code -ne 0) {
+        # Keep the actionable compiler/linker diagnostics visible at the
+        # final failure, without exposing private paths or rerunning a build.
+        if (Test-Path -LiteralPath $raw -PathType Leaf) {
+            $diagnostics=@(Get-Content -LiteralPath $raw | Where-Object {
+                $_ -match '(?i)(?:\berror\s+(?:C|LNK|MSB)\d+\b|\bfatal error\b|\bCMake Error\b|\berreur\s+(?:C|LNK|MSB)\d+\b)'
+            } | Select-Object -First 12)
+            foreach ($line in $diagnostics) { Write-Warning (Redact ([string]$line)) }
+        }
+        throw "Private $Stage failed (exit $code). See $Stage.txt in the generated report ZIP."
+    }
 }
 function ExecuteProbe([string]$Name,[string]$Exe,[string[]]$Arguments,[string]$Expected) {
     $stdout = Join-Path $root "$Name.stdout"

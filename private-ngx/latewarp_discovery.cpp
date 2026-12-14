@@ -355,11 +355,11 @@ bool translationPreflight(const std::vector<uint32_t>& scene,float tx,const Dire
                 candidate[size_t(y)*testW+x]=scene[size_t(y)*testW+ix];
             }
         }
-        const auto near=translationScore(scene,candidate,tx,p,false),far=translationScore(scene,candidate,tx,p,true);
+        const auto nearScore=translationScore(scene,candidate,tx,p,false),farScore=translationScore(scene,candidate,tx,p,true);
         const auto accept=[&](RotationScore score){return score.eligible>scene.size()/100&&score.matched*100>=score.eligible*80;};
-        const bool n=accept(near),f=accept(far);
+        const bool n=accept(nearScore),f=accept(farScore);
         std::printf("latewarp_translation_cpu_control mode=%u near_eligible=%zu near_matched=%zu far_eligible=%zu far_matched=%zu\n",
-            mode,near.eligible,near.matched,far.eligible,far.matched);
+            mode,nearScore.eligible,nearScore.matched,farScore.eligible,farScore.matched);
         if(mode==0?(!n||!f):(n||f))return false;
     }
     return true;
@@ -481,10 +481,10 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
             frameGood=frameGood&&score.eligible>count/100&&score.matched*100>=score.eligible*80;
         }
         if(grouped&&frame==2){
-            const auto near=translationScore(scene,output,tx,projection,false),far=translationScore(scene,output,tx,projection,true);
+            const auto nearScore=translationScore(scene,output,tx,projection,false),farScore=translationScore(scene,output,tx,projection,true);
             std::printf("latewarp_dunia_depth_translation near_eligible=%zu near_matched=%zu far_eligible=%zu far_matched=%zu\n",
-                near.eligible,near.matched,far.eligible,far.matched);
-            frameGood=frameGood&&near.eligible>count/100&&far.eligible>count/100&&near.matched*100>=near.eligible*80&&far.matched*100>=far.eligible*80;
+                nearScore.eligible,nearScore.matched,farScore.eligible,farScore.matched);
+            frameGood=frameGood&&nearScore.eligible>count/100&&farScore.eligible>count/100&&nearScore.matched*100>=nearScore.eligible*80&&farScore.matched*100>=farScore.eligible*80;
             translation=output;
         }
         if(grouped&&frame==3){
