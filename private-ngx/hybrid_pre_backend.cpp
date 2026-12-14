@@ -291,8 +291,9 @@ public:
         if(retirement!=S_OK||!transport_->retired())return false;
         try {
             if(!warpModules())return false;
-            if(warp_)return warpMap_&&warpMap_!=srMap_&&warpMap_!=nrMap_&&warp_!=sr_&&warp_!=nr_;
-            if(warpMap_||FAILED(transport_->prepareWarp(c,w,h)))return false;
+            const auto format=b.fp16Qualification?DXGI_FORMAT_R16G16B16A16_FLOAT:DXGI_FORMAT_R8G8B8A8_UNORM;
+            if(warp_)return transport_->warpColorFormat()==format&&warpMap_&&warpMap_!=srMap_&&warpMap_!=nrMap_&&warp_!=sr_&&warp_!=nr_;
+            if(warpMap_||FAILED(transport_->prepareWarp(c,w,h,format)))return false;
             if(FAILED(transport_->setup(&createWarp,this))||!warpModules()){stop(E_FAIL);return false;}
             return true;
         }catch(...){stop(E_FAIL);return false;}
@@ -302,7 +303,8 @@ public:
         if(!b.verified()||b.nativeWithoutSr||b.frame!=in.frame||!fc4warp::newerFrame(warpFrame_,in.frame)||
            !ready_||broken_||!warp_||!warpMap_||warp_==sr_||warp_==nr_||warpMap_==srMap_||warpMap_==nrMap_||
            !transport_||!fc4nr::sameObject(c,context_.Get())||
-           in.width!=ow_||in.height!=oh_||in.depthConvention!=fc4warp::DepthConvention::reverseZ)return false;
+           in.width!=ow_||in.height!=oh_||in.depthConvention!=fc4warp::DepthConvention::reverseZ||
+           transport_->warpColorFormat()!=(b.fp16Qualification?DXGI_FORMAT_R16G16B16A16_FLOAT:DXGI_FORMAT_R8G8B8A8_UNORM))return false;
         // Do not overwrite the retained CPU matrices while a vendor call
         // or GPU consumer from the preceding warp may still use them.
         if(transport_->pollWarp()!=S_OK||!transport_->retired())return false;

@@ -78,12 +78,21 @@ bool auditSrReturn(ID3D11Device* d,ID3D11DeviceContext* c,Texture* output,
         phase,count,nonzero,invalid,varied);
     return invalid==0&&nonzero==count&&varied>count/100;
 }
-bool rgbNear(uint32_t a,uint32_t b)noexcept {
-    for(unsigned s=0;s<24;s+=8)if(std::abs(int((a>>s)&255)-int((b>>s)&255))>3)return false;
+template<class Pixel> bool rgbNear(Pixel a,Pixel b)noexcept {
+    if constexpr(sizeof(Pixel)==4){
+        for(unsigned s=0;s<24;s+=8)if(std::abs(int((a>>s)&255)-int((b>>s)&255))>3)return false;
+    }else {
+        // Positive finite half-float fixture: binary16 ordering is monotonic.
+        // Eight half ULPs permits interpolation noise without hiding clipping.
+        for(unsigned s=0;s<48;s+=16){
+            const unsigned x=unsigned((a>>s)&65535),y=unsigned((b>>s)&65535);
+            if(x>=0x7c00u||y>=0x7c00u||std::abs(int(x)-int(y))>8)return false;
+        }
+    }
     return true;
 }
 struct Score{size_t eligible{},matched{};};
-Score rotationScore(const std::vector<uint32_t>& scene,const std::vector<uint32_t>& output,
+template<class Pixel> Score rotationScore(const std::vector<Pixel>& scene,const std::vector<Pixel>& output,
                    const DirectX::XMFLOAT4X4& view,const DirectX::XMFLOAT4X4& projection) {
     using namespace DirectX;Score score{};
     const auto inv=XMMatrixTranspose(XMLoadFloat4x4(&view));
@@ -105,9 +114,11 @@ Score rotationScore(const std::vector<uint32_t>& scene,const std::vector<uint32_
 }
 }
 int wmain(int argc,wchar_t** argv) {
-    if(argc!=6||std::wcscmp(argv[1],L"--confirm-authorized-hybrid-warp-use"))return 2;
+    if((argc!=6&&argc!=7)||std::wcscmp(argv[1],L"--confirm-authorized-hybrid-warp-use"))return 2;
+    const bool fp16=argc==7&&!std::wcscmp(argv[6],L"--fp16");
+    if(argc==7&&!fp16)return 2;
     const bool sr=!std::wcscmp(argv[2],L"sr"),pre=!std::wcscmp(argv[2],L"pre"),post=!std::wcscmp(argv[2],L"post");
-    if(!sr&&!pre&&!post)return 2;
+    if((!sr&&!pre&&!post)||(fp16&&!sr))return 2; // first HDR capability probe: SR-only
     if(!SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_PROJECT_GUID",argv[3])||
        !SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_HYBRID_RUNTIME",argv[4])||
        !SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_DATA",argv[5])||
@@ -150,26 +161,39 @@ int wmain(int argc,wchar_t** argv) {
     if(backend->evaluate(c.Get(),si)!=S_OK)fail("sr_before");
     if(!auditSrReturn(d.Get(),c.Get(),t[3].Get(),t,sc,sd,sm,"before"))fail("sr_before_pixels");
     std::puts("hybrid_latewarp_sr_before=1");
-    // Independent synthetic SDR scene, not a claim of SR output feeding
-    // the game's actual tonemap/warp chain. The actual SR/NR remains live.
+    // Separate synthetic display scene, not actual game SR->warp proof.
+    // Keep the exact original SDR test, or probe FP16 in a new process.
+    auto qualifyWarp=[&](auto sample){
+    using Pixel=decltype(sample);
+    constexpr bool hdr=sizeof(Pixel)==8;
+    constexpr UINT bpp=sizeof(Pixel);
+    constexpr DXGI_FORMAT cf=hdr?DXGI_FORMAT_R16G16B16A16_FLOAT:DXGI_FORMAT_R8G8B8A8_UNORM;
+    std::puts(hdr?"hybrid_latewarp_format=fp16":"hybrid_latewarp_format=rgba8");
     std::array<ComPtr<Texture>,5> w;
-    const DXGI_FORMAT wf[]{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,
-        DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R8G8B8A8_UNORM};
+    const DXGI_FORMAT wf[]{cf,cf,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,cf};
     for(unsigned i=0;i<5;++i)if(!texture(d.Get(),ow,oh,wf[i],w[i]))fail("warp_texture");
     const size_t count=size_t(ow)*oh;
-    std::vector<uint32_t> scene(count),zero(count,0),poison(count,0x13579bdfu),output(count);
+    std::vector<Pixel> scene(count),zero(count,0),poison(count,hdr?Pixel(0x7e007e007e007e00ull):Pixel(0x13579bdfu)),output(count);
     std::vector<float> depth(count,.05f);
-    for(UINT y=0;y<oh;++y)for(UINT x=0;x<ow;++x)
-        scene[size_t(y)*ow+x]=0xff000000u|((((x/23)+(y/31))&1)?0x002030d0u:0x00d0a030u)|((x/16)&15);
-    c->UpdateSubresource(w[0].Get(),0,nullptr,scene.data(),ow*4,0);
-    c->UpdateSubresource(w[1].Get(),0,nullptr,zero.data(),ow*4,0);
+    std::vector<uint32_t> zeroMotion(count,0);
+    for(UINT y=0;y<oh;++y)for(UINT x=0;x<ow;++x){
+        const bool stripe=((x/23)+(y/31))&1;
+        if constexpr(hdr){
+            // Exact half values: R/B alternate 2.0 / 4.0 and 0.5,
+            // G=0.25, alpha=1. Every pixel contains a highlight >1.
+            scene[size_t(y)*ow+x]=Pixel(stripe?0x3c00380034004000ull:0x3c00440034003800ull);
+        }else scene[size_t(y)*ow+x]=0xff000000u|(stripe?0x002030d0u:0x00d0a030u)|((x/16)&15);
+    }
+    c->UpdateSubresource(w[0].Get(),0,nullptr,scene.data(),ow*bpp,0);
+    c->UpdateSubresource(w[1].Get(),0,nullptr,zero.data(),ow*bpp,0);
     c->UpdateSubresource(w[2].Get(),0,nullptr,depth.data(),ow*4,0);
-    c->UpdateSubresource(w[3].Get(),0,nullptr,zero.data(),ow*4,0);
+    c->UpdateSubresource(w[3].Get(),0,nullptr,zeroMotion.data(),ow*4,0);
     using namespace DirectX;
     XMFLOAT4X4 rendered{},projection{},target{};
     XMStoreFloat4x4(&rendered,XMMatrixIdentity());
     XMStoreFloat4x4(&projection,XMMatrixPerspectiveFovRH(XMConvertToRadians(65.f),float(ow)/float(oh),100.f,.1f));
     WarpLiveBoundary b{1,true,true,true,true,true,true,true,false,true};
+    b.fp16Qualification=hdr;
     fc4warp::Inputs<Texture> in{w[0].Get(),w[1].Get(),w[2].Get(),w[3].Get(),w[4].Get(),
         &target,&projection,&rendered,&projection,ow,oh,1,fc4warp::DepthConvention::reverseZ};
     if(!backend->prepareLatewarp(c.Get(),ow,oh,b))fail("warp_prepare");
@@ -177,7 +201,7 @@ int wmain(int argc,wchar_t** argv) {
     for(unsigned frame=0;frame<2;++frame){
         b.frame=in.frame=frame+1;b.synchronousQualification=frame==0;
         XMStoreFloat4x4(&target,XMMatrixRotationY(XMConvertToRadians(frame?3.f:0.f)));
-        c->UpdateSubresource(w[4].Get(),0,nullptr,poison.data(),ow*4,0);
+        c->UpdateSubresource(w[4].Get(),0,nullptr,poison.data(),ow*bpp,0);
         if(!backend->evaluateLatewarp(c.Get(),in,b))fail(frame?"warp_async":"warp_sync");
         // Exercise the real next SR/NR evaluation after queue-only warp,
         // BEFORE any CPU readback of warp output.
@@ -188,14 +212,26 @@ int wmain(int argc,wchar_t** argv) {
             if(!auditSrReturn(d.Get(),c.Get(),t[3].Get(),t,sc,sd,sm,"after_async"))fail("sr_after_async_pixels");
             std::puts("hybrid_latewarp_sr_after_async=1");
         }
-        if(!bytes(d.Get(),c.Get(),w[4].Get(),4,raw)||raw.size()!=count*4)fail("warp_readback");
+        if(!bytes(d.Get(),c.Get(),w[4].Get(),bpp,raw)||raw.size()!=count*bpp)fail("warp_readback");
         std::memcpy(output.data(),raw.data(),raw.size());
-        size_t invalid=0,identity=0;
+        size_t invalid=0,identity=0,bright=0;
         for(size_t i=0;i<count;++i){
-            if(!(output[i]&0xffffffu)||output[i]==poison[i])++invalid;
+            if constexpr(hdr){
+                bool finite=true,lit=false,highlight=false;
+                for(unsigned sh=0;sh<48;sh+=16){
+                    const unsigned v=unsigned((output[i]>>sh)&65535);
+                    finite&=v<0x7c00;lit|=v!=0;highlight|=v>0x3c00&&v<0x7c00;
+                }
+                if(!finite||!lit||output[i]==poison[i])++invalid;
+                if(finite&&highlight)++bright;
+            }else if(!(output[i]&0xffffffu)||output[i]==poison[i])++invalid;
             if(rgbNear(output[i],scene[i]))++identity;
         }
         if(invalid)fail("invalid_or_poison");
+        if constexpr(hdr){
+            std::printf("hybrid_latewarp_fp16 phase=%s pixels=%zu bright=%zu invalid=%zu\n",frame?"rotation":"identity",count,bright,invalid);
+            if(bright*100<count*90||(!frame&&bright!=count))fail("fp16_highlights_clipped");
+        }
         if(!frame){
             if(identity!=count)fail("identity_pixels");
             std::printf("hybrid_latewarp_identity pixels=%zu matched=%zu\n",count,identity);
@@ -204,11 +240,14 @@ int wmain(int argc,wchar_t** argv) {
             std::printf("hybrid_latewarp_rotation eligible=%zu matched=%zu\n",score.eligible,score.matched);
             if(score.eligible<=count/100||score.matched*100<score.eligible*80)fail("rotation_pixels");
         }
-        const void* originals[]{scene.data(),zero.data(),depth.data(),zero.data()};
-        for(unsigned i=0;i<4;++i)if(!bytes(d.Get(),c.Get(),w[i].Get(),4,raw)||raw.size()!=count*4||
+        const void* originals[]{scene.data(),zero.data(),depth.data(),zeroMotion.data()};
+        const UINT widths[]{bpp,bpp,4,4};
+        for(unsigned i=0;i<4;++i)if(!bytes(d.Get(),c.Get(),w[i].Get(),widths[i],raw)||raw.size()!=count*widths[i]||
             std::memcmp(raw.data(),originals[i],raw.size()))fail("warp_input_modified");
     }
     if(!backend->retireLatewarp(c.Get(),true))fail("warp_retirement_failed");
+    };
+    if(fp16)qualifyWarp(uint64_t{});else qualifyWarp(uint32_t{});
     if(!finishHybridQualification(backend,c.Get()))fail("shutdown_or_release_failed");
     delete backend;
     std::puts("hybrid_latewarp_qualification_positive");return 0;

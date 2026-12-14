@@ -22,11 +22,12 @@ HRESULT copy(void*,ID3D12GraphicsCommandList* l,const HybridTransport::Resources
     barrier(l,r.color,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     return S_OK;
 }
-HRESULT warpCopy(void*,ID3D12GraphicsCommandList* l,const HybridTransport::WarpResources& r) noexcept {
+HRESULT warpCopy(void* owner,ID3D12GraphicsCommandList* l,const HybridTransport::WarpResources& r) noexcept {
+    const auto format=owner?*static_cast<const DXGI_FORMAT*>(owner):DXGI_FORMAT_R8G8B8A8_UNORM;
     if(!r.scene||!r.ui||!r.depth||!r.motion||!r.output||
-       r.scene->GetDesc().Format!=DXGI_FORMAT_R8G8B8A8_UNORM||r.ui->GetDesc().Format!=DXGI_FORMAT_R8G8B8A8_UNORM||
+       r.scene->GetDesc().Format!=format||r.ui->GetDesc().Format!=format||
        r.depth->GetDesc().Format!=DXGI_FORMAT_R32_FLOAT||r.motion->GetDesc().Format!=DXGI_FORMAT_R16G16_FLOAT||
-       r.output->GetDesc().Format!=DXGI_FORMAT_R8G8B8A8_UNORM)return E_FAIL;
+       r.output->GetDesc().Format!=format)return E_FAIL;
     return copy(nullptr,l,{r.scene,r.depth,r.motion,r.output});
 }
 HRESULT refused(void*,ID3D12GraphicsCommandList*,const HybridTransport::Resources&) noexcept{return E_FAIL;}
@@ -120,6 +121,31 @@ int main() {
         c->Unmap(warpRead.Get(),0);if(!same)return 1;
     }
     if(!p->releaseWarp()||!p->retired())return 1;
+    // New isolated FP16 transport: preserve positive highlights above 1
+    // and signed scRGB-like values bit-for-bit, not an NGX inference test.
+    DXGI_FORMAT hdr=DXGI_FORMAT_R16G16B16A16_FLOAT;
+    if(FAILED(p->prepareWarp(c.Get(),64,64,hdr))||p->warpColorFormat()!=hdr||
+       p->prepareWarp(c.Get(),64,64)!=E_INVALIDARG||p->device12()!=originalDevice||
+       p->runWarp(c.Get(),wi,warpCopy,nullptr)!=E_INVALIDARG||p->terminal())return 1;
+    std::array<ComPtr<ID3D11Texture2D>,3> ht;
+    wd.Usage=D3D11_USAGE_DEFAULT;wd.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;wd.CPUAccessFlags=0;wd.Format=hdr;
+    for(auto& v:ht)if(FAILED(d->CreateTexture2D(&wd,nullptr,v.GetAddressOf())))return 1;
+    auto hi=wi;hi.scene=ht[0].Get();hi.ui=ht[1].Get();hi.output=ht[2].Get();
+    std::vector<unsigned short> hdrPixels(64*64*4),hdrZero(64*64*4,0),hdrPoison(64*64*4,0x7e00);
+    for(size_t i=0;i<hdrPixels.size();i+=4){hdrPixels[i]=0x4000;hdrPixels[i+1]=0x4400;hdrPixels[i+2]=0xb800;hdrPixels[i+3]=0x3c00;}
+    c->UpdateSubresource(hi.scene,0,nullptr,hdrPixels.data(),64*8,0);
+    c->UpdateSubresource(hi.ui,0,nullptr,hdrZero.data(),64*8,0);
+    for(unsigned mode=0;mode<2;++mode){
+        c->UpdateSubresource(hi.output,0,nullptr,hdrPoison.data(),64*8,0);
+        hi.frame=6+mode;
+        const auto result=mode?p->submitWarp(c.Get(),hi,warpCopy,&hdr):p->runWarp(c.Get(),hi,warpCopy,&hdr);
+        if(FAILED(result)||FAILED(p->run(c.Get(),in,copy,nullptr))||p->pollWarp()!=S_OK||!p->retired())return 1;
+        c->CopyResource(stage.Get(),hi.output);D3D11_MAPPED_SUBRESOURCE m{};
+        if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return 1;
+        bool same=true;for(UINT y=0;y<64;++y)same&=std::memcmp(static_cast<unsigned char*>(m.pData)+y*m.RowPitch,hdrPixels.data()+y*64*4,64*8)==0;
+        c->Unmap(stage.Get(),0);if(!same)return 1;
+    }
+    if(!p->releaseWarp()||p->warpColorFormat()!=DXGI_FORMAT_UNKNOWN||!p->retired())return 1;
     if(p->resize(c.Get(),0,64,64,64)!=E_INVALIDARG||!p->retired())return 1;
     if(FAILED(p->resize(c.Get(),65,67,65,67))||p->device12()!=originalDevice||!p->retired())return 1;
     if(p->run(c.Get(),in,copy,nullptr)!=E_INVALIDARG||p->terminal())return 1;

@@ -35,6 +35,9 @@ struct WarpLiveBoundary {
     // Explicit isolated hardware qualification may use the older
     // synchronous transport. Ordinary future calls use queue-only warp.
     bool synchronousQualification{};
+    // Private synthetic FP16 capability test only. Never selected by a
+    // game/menu HDR request; the live pass remains RGBA8-only.
+    bool fp16Qualification{};
     bool verified()const noexcept {
         return frame&&querySafe&&isolatedState&&privateResources&&independentLatePose&&
             hudSemantics&&guideAbi&&previousWorkRetired;

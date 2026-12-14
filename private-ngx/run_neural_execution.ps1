@@ -8,6 +8,7 @@ param(
     [string]$LatewarpRuntimeDir,
     [string]$StreamlineRoot,
     [switch]$HybridLatewarpCampaign,
+    [switch]$HybridLatewarpFp16,
     [switch]$NrOnly,
     [switch]$LatewarpDuniaOnly,
     [switch]$LatewarpDuniaCampaign,
@@ -20,6 +21,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($HybridLatewarpFp16 -and -not $HybridLatewarpCampaign) { throw 'HybridLatewarpFp16 requires HybridLatewarpCampaign.' }
 if ($HybridLatewarpCampaign -and ($NrOnly -or $LatewarpDuniaOnly -or $LatewarpDuniaCampaign -or $LatewarpExternalHud -or
     $NrD3D12 -or $NrSharedReturn -or $NrSharedRoundTrip -or $NrHybridCampaign)) { throw 'HybridLatewarpCampaign is a distinct qualification; do not combine it with prior campaigns.' }
 if ($NrHybridCampaign) { $NrD3D12=$true }
@@ -178,7 +180,7 @@ function ExecuteProbe([string]$Name,[string]$Exe,[string[]]$Arguments,[string]$E
         $groupedEvidence=[ordered]@{ external_hud_case=$caseOk; retired_marker=$retired; all_required=($caseOk -and $retired) }
     }
     if ($Name -like 'hybrid-latewarp-*') {
-        $groupedEvidence=Get-FC4HybridLatewarpEvidence $out
+        $groupedEvidence=Get-FC4HybridLatewarpEvidence $out -RequireFp16:($Name -ceq 'hybrid-latewarp-hdr-sr')
         $markerObserved=$groupedEvidence.marker
     }
     $positive = -not $stop -and $code -eq 0 -and $markerObserved -and ($null -eq $groupedEvidence -or $groupedEvidence.all_required)
@@ -256,6 +258,15 @@ try {
             $runtime=if ($mode -eq 'sr') { $warp } else { $triple }
             $stop=ExecuteProbe $name $exe @('--confirm-authorized-hybrid-warp-use',$mode,$guid.ToString(),$runtime,$data) 'hybrid_latewarp_qualification_positive'
         }
+        if ($HybridLatewarpFp16) {
+            $name='hybrid-latewarp-hdr-sr'
+            if ($stop) { $results.Add([ordered]@{name=$name;skipped='previous probe unsafe or timed out';positive=$false}) }
+            else {
+                $data=Join-Path $root "data-$name"
+                $null=New-Item -ItemType Directory -Path $data
+                $stop=ExecuteProbe $name $exe @('--confirm-authorized-hybrid-warp-use','sr',$guid.ToString(),$warp,$data,'--fp16') 'hybrid_latewarp_qualification_positive'
+            }
+        }
     } else {
     $runtimeStaged=$true
     Write-Host 'Requested pinned runtime pairs prepared.'
@@ -330,7 +341,7 @@ try {
     $failure = Redact $_.Exception.Message
     Write-Warning $failure
 } finally {
-    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; hybrid_latewarp_campaign=[bool]$HybridLatewarpCampaign; nr_only=[bool]$NrOnly; latewarp_dunia_only=[bool]$LatewarpDuniaOnly; latewarp_dunia_campaign=[bool]$LatewarpDuniaCampaign; latewarp_external_hud=[bool]$LatewarpExternalHud; nr_d3d12_comparison=[bool]($NrD3D12 -and -not $NrSharedReturn -and -not $NrHybridCampaign); nr_hybrid_campaign=[bool]$NrHybridCampaign; nr_shared_return=[bool]($NrSharedReturn -and -not $NrSharedRoundTrip); nr_shared_roundtrip=[bool]$NrSharedRoundTrip; compiled=$built; game_verified=$false;
+    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; hybrid_latewarp_campaign=[bool]$HybridLatewarpCampaign; hybrid_latewarp_fp16=[bool]$HybridLatewarpFp16; nr_only=[bool]$NrOnly; latewarp_dunia_only=[bool]$LatewarpDuniaOnly; latewarp_dunia_campaign=[bool]$LatewarpDuniaCampaign; latewarp_external_hud=[bool]$LatewarpExternalHud; nr_d3d12_comparison=[bool]($NrD3D12 -and -not $NrSharedReturn -and -not $NrHybridCampaign); nr_hybrid_campaign=[bool]$NrHybridCampaign; nr_shared_return=[bool]($NrSharedReturn -and -not $NrSharedRoundTrip); nr_shared_roundtrip=[bool]$NrSharedRoundTrip; compiled=$built; game_verified=$false;
         scope=$(if ($HybridLatewarpCampaign) { 'actual hybrid backend SR-only/NR-pre/NR-post same D3D12 session with independent synthetic SDR identity and async rotation warp, next SR evaluation before readback, input preservation and shutdown; no game or actual SR-to-warp scene proof' } elseif ($LatewarpExternalHud) { 'isolated transparent-UI NGX Latewarp output -> original T41 SDR GPU compositor; no SR/NR execution or game proof' } elseif ($LatewarpDuniaCampaign) { 'same-session independent SR before/after Latewarp RH reverse-Z rotation/translation, fixed HUD, nonzero motion execution only; no game or late input proof' } elseif ($LatewarpDuniaOnly) { 'synthetic native D3D11 RH reverse-Z rotation reference; no NR, HUD, game or late input proof' } elseif ($NrHybridCampaign) { 'grouped synthetic shared roundtrip and combined D3D11/D3D12 NR/SR chains; no game or temporal proof' } elseif ($NrSharedRoundTrip) { 'synthetic D3D11 inputs -> D3D12 NR -> D3D11 shared readback; no SR or game' } elseif ($NrSharedReturn) { 'synthetic NR D3D12 direct shared output readback under D3D11; no SR or game' } elseif ($NrD3D12) { 'isolated synthetic D3D12 comparison only; no interop' } else { 'isolated synthetic native D3D11 execution only' }); failure=$failure; tests=@($results.ToArray()) }
     $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $report 'neural-execution-report.json') -Encoding UTF8
     # Only text and report files; raw driver data, DLLs, executables, game
@@ -343,5 +354,5 @@ try {
     Write-Host 'No game launched or game files modified. Synthetic positives do not enable the game backend.'
 }
 if ($failure) { throw $failure }
-$expectedCount=if ($HybridLatewarpCampaign) { 3 } elseif ($LatewarpDuniaOnly) { 1 } elseif ($NrHybridCampaign) { 5 } elseif ($NrD3D12) { 1 } elseif ($NrOnly) { 5 } else { 6 }
+$expectedCount=if ($HybridLatewarpCampaign) { if ($HybridLatewarpFp16) { 4 } else { 3 } } elseif ($LatewarpDuniaOnly) { 1 } elseif ($NrHybridCampaign) { 5 } elseif ($NrD3D12) { 1 } elseif ($NrOnly) { 5 } else { 6 }
 if ($results.Count -ne $expectedCount -or @($results | Where-Object { -not $_.positive }).Count) { throw 'Campaign incomplete or inconclusive; preserve and return the report.' }

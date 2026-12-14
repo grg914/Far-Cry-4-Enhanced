@@ -41,6 +41,7 @@ foreach ($name in @('run_neural_execution.ps1','run_direct_dlaa.ps1','neural_pro
     }
 }
 $good=@(
+    'hybrid_latewarp_format=rgba8',
     'hybrid_latewarp_sr_pixels phase=before pixels=2073600 nonzero=2073600 invalid=0 varied=100000 inputs_preserved=1',
     'hybrid_latewarp_sr_before=1',
     'hybrid_latewarp_sr_pixels phase=after_async pixels=2073600 nonzero=2073600 invalid=0 varied=100000 inputs_preserved=1',
@@ -76,3 +77,16 @@ foreach ($bad in @(
     if ((Get-FC4HybridLatewarpEvidence $bad).all_required) { throw "Invalid hybrid report accepted: $bad" }
 }
 Write-Host 'Hybrid Latewarp report: script parsing, exact markers and pixel thresholds passed.'
+
+$hdr=$good.Replace('hybrid_latewarp_format=rgba8','hybrid_latewarp_format=fp16')+"`nhybrid_latewarp_fp16 phase=identity pixels=2073600 bright=2073600 invalid=0`nhybrid_latewarp_fp16 phase=rotation pixels=2073600 bright=1866240 invalid=0"
+if (-not (Get-FC4HybridLatewarpEvidence $hdr -RequireFp16).all_required -or (Get-FC4HybridLatewarpEvidence $hdr).all_required -or (Get-FC4HybridLatewarpEvidence $good -RequireFp16).all_required) { throw 'FP16 format isolation regression.' }
+foreach ($bad in @(
+    $hdr.Replace('bright=1866240','bright=1866239'),
+    $hdr.Replace('bright=2073600','bright=2073599'),
+    $hdr.Replace('bright=1866240','bright=2073601'),
+    $hdr.Replace('bright=1866240 invalid=0','bright=1866240 invalid=1'),
+    $hdr.Replace('phase=rotation pixels=','phase=identity pixels='),
+    ($hdr+"`nhybrid_latewarp_format=fp16"),
+    ($hdr+"`nhybrid_latewarp_fp16 malformed")
+)) { if ((Get-FC4HybridLatewarpEvidence $bad -RequireFp16).all_required) { throw 'Invalid FP16 evidence accepted.' } }
+Write-Host 'Hybrid FP16 capability evidence: format, highlight counts and refusal passed.'

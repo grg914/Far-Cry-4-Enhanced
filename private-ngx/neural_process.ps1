@@ -40,7 +40,7 @@ function Invoke-FC4NeuralProcess([string]$Exe,[string[]]$Arguments,[string]$Work
 
 # Pure report parser: no process creation, SDK calls or file access.
 # A positive run needs one exact terminal marker and all required evidence.
-function Get-FC4HybridLatewarpEvidence([string]$Text) {
+function Get-FC4HybridLatewarpEvidence([string]$Text,[switch]$RequireFp16) {
     $lines=@($Text -split '\r?\n')
     $marker=@($lines | Where-Object { $_ -ceq 'hybrid_latewarp_qualification_positive' }).Count -eq 1
     $before=@($lines | Where-Object { $_ -ceq 'hybrid_latewarp_sr_before=1' }).Count -eq 1
@@ -66,5 +66,21 @@ function Get-FC4HybridLatewarpEvidence([string]$Text) {
         $varied=[long]$m.Groups[1].Value
         if ($varied -le 20736 -or $varied -gt 2073600) { $srPixels=$false }
     }
-    return [ordered]@{marker=$marker;sr_before=$before;sr_after_async=$after;sr_return_pixels=$srPixels;identity=$identity;rotation=$rotation;all_required=($marker -and $before -and $after -and $srPixels -and $identity -and $rotation)}
+    $format=if ($RequireFp16) { 'hybrid_latewarp_format=fp16' } else { 'hybrid_latewarp_format=rgba8' }
+    $formats=@($lines | Where-Object { $_ -clike 'hybrid_latewarp_format=*' })
+    $formatOk=$formats.Count -eq 1 -and $formats[0] -ceq $format
+    $fpRows=@($lines | Where-Object { $_ -clike 'hybrid_latewarp_fp16*' })
+    $fpOk=$fpRows.Count -eq 0
+    if ($RequireFp16) {
+        $fpOk=$fpRows.Count -eq 2
+        foreach ($phase in @('identity','rotation')) {
+            $p=@($fpRows | Where-Object { $_ -clike "hybrid_latewarp_fp16 phase=$phase *" })
+            if ($p.Count -ne 1) { $fpOk=$false; continue }
+            $m=[regex]::Match($p[0], ('\Ahybrid_latewarp_fp16 phase='+$phase+' pixels=2073600 bright=([0-9]{1,7}) invalid=0\z'))
+            if (-not $m.Success) { $fpOk=$false; continue }
+            $bright=[long]$m.Groups[1].Value
+            if ($bright -gt 2073600 -or $bright -lt 1866240 -or ($phase -eq 'identity' -and $bright -ne 2073600)) { $fpOk=$false }
+        }
+    }
+    return [ordered]@{marker=$marker;sr_before=$before;sr_after_async=$after;sr_return_pixels=$srPixels;identity=$identity;rotation=$rotation;format=$formatOk;fp16_pixels=$fpOk;all_required=($marker -and $before -and $after -and $srPixels -and $identity -and $rotation -and $formatOk -and $fpOk)}
 }

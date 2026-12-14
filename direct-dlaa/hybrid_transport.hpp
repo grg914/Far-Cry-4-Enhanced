@@ -30,16 +30,19 @@ public:
     using Recorder=HRESULT(*)(void*,ID3D12GraphicsCommandList*,const Resources&) noexcept;
     struct WarpResources {R12* scene{},*ui{},*depth{},*motion{},*output{};};
     using WarpRecorder=HRESULT(*)(void*,ID3D12GraphicsCommandList*,const WarpResources&) noexcept;
-    // Separate display-sized SDR surfaces on the same device/queue/session.
+    // Separate display-sized surfaces on the same device/queue/session.
+    // RGBA8 remains the live contract. FP16 is a private capability probe.
     // Caller releases the vendor feature before clearing or replacing them.
-    HRESULT prepareWarp(ID3D11DeviceContext* c,UINT w,UINT h) noexcept {
-        if(!retired()||!fc4nr::sameObject(c,context_.Get())||w!=ow_||h!=oh_)return E_INVALIDARG;
-        if(warpWidth_==w&&warpHeight_==h)return S_OK;
+    DXGI_FORMAT warpColorFormat()const noexcept{return warpColorFormat_;}
+    HRESULT prepareWarp(ID3D11DeviceContext* c,UINT w,UINT h,DXGI_FORMAT color=DXGI_FORMAT_R8G8B8A8_UNORM) noexcept {
+        if(!retired()||!fc4nr::sameObject(c,context_.Get())||w!=ow_||h!=oh_||
+           (color!=DXGI_FORMAT_R8G8B8A8_UNORM&&color!=DXGI_FORMAT_R16G16B16A16_FLOAT))return E_INVALIDARG;
+        if(warpWidth_==w&&warpHeight_==h)return warpColorFormat_==color?S_OK:E_INVALIDARG;
         if(warpWidth_||warpHeight_)return E_INVALIDARG;
         Ptr<ID3D11Device5> d5;if(FAILED(device11_.As(&d5)))return E_NOINTERFACE;
         std::array<Shared,5> next{};
         for(unsigned i=0;i<5;++i){
-            auto hr=share(d5.Get(),next[i],warpFormats_[i],w,h,i==4);
+            auto hr=share(d5.Get(),next[i],warpFormat(i,color),w,h,i==4);
             if(FAILED(hr))return hr; // no GPU work, leave SR transport intact
         }
         // Dedicated allocator/list and fence pair: the SR transport keeps
@@ -53,7 +56,7 @@ public:
                FAILED(hr=list->Close())||FAILED(hr=makeFence(d5.Get(),from11))||FAILED(hr=makeFence(d5.Get(),from12)))return hr;
             warpAllocator_=allocator;warpList_=list;warpFrom11_=from11;warpFrom12_=from12;
         }
-        warpSurfaces_.swap(next);warpWidth_=w;warpHeight_=h;return S_OK;
+        warpSurfaces_.swap(next);warpWidth_=w;warpHeight_=h;warpColorFormat_=color;return S_OK;
     }
     // Nonblocking retirement check. A successful submission may still be
     // pending; only the exact return fence permits allocator/resource reuse.
@@ -72,7 +75,7 @@ public:
     bool releaseWarp() noexcept {
         if(pollWarp()!=S_OK||!retired())return false;
         for(auto& s:warpSurfaces_)s=Shared{};
-        warpWidth_=warpHeight_=0;return true;
+        warpWidth_=warpHeight_=0;warpColorFormat_=DXGI_FORMAT_UNKNOWN;return true;
     }
     // Qualification path: reuse the existing bounded synchronous fences.
     // Never claim low-latency suitability or publish directly to swapchain.
@@ -97,6 +100,10 @@ public:
             i==4?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);
         hr=list_->Close();if(FAILED(hr))return fail(hr);
         for(unsigned i=0;i<4;++i)context_->CopyResource(warpSurfaces_[i].eleven.Get(),textures[i]);
+        // FP16 qualification: seed the real vendor destination from the
+        // caller's NaN poison, not just its eventual D3D11 return texture.
+        if(warpColorFormat_==DXGI_FORMAT_R16G16B16A16_FLOAT)
+            context_->CopyResource(warpSurfaces_[4].eleven.Get(),textures[4]);
         const UINT64 input=2*serial_+1,result=serial_+1,retiredValue=input+1;
         if(FAILED(hr=context4_->Signal(from11_.eleven.Get(),input)))return fail(hr);
         context_->Flush();
@@ -147,6 +154,10 @@ public:
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);
         hr=warpList_->Close();if(FAILED(hr))return fail(hr);
         for(unsigned i=0;i<4;++i)context_->CopyResource(warpSurfaces_[i].eleven.Get(),textures[i]);
+        // FP16 qualification: seed the real vendor destination from the
+        // caller's NaN poison, not just its eventual D3D11 return texture.
+        if(warpColorFormat_==DXGI_FORMAT_R16G16B16A16_FLOAT)
+            context_->CopyResource(warpSurfaces_[4].eleven.Get(),textures[4]);
         const UINT64 input=2*warpSerial_+1,result=warpSerial_+1,returned=input+1;
         if(FAILED(hr=context4_->Signal(warpFrom11_.eleven.Get(),input)))return fail(hr);
         // Flush only to submit the D3D11 producer signal, not to wait.
@@ -399,7 +410,7 @@ private:
             Ptr<ID3D11Device> owner;textures[i]->GetDevice(owner.GetAddressOf());
             if(!fc4nr::sameObject(owner.Get(),device11_.Get()))return false;
             D3D11_TEXTURE2D_DESC d{};textures[i]->GetDesc(&d);
-            if(d.Width!=warpWidth_||d.Height!=warpHeight_||d.Format!=warpFormats_[i]||d.MipLevels!=1||
+            if(d.Width!=warpWidth_||d.Height!=warpHeight_||d.Format!=warpFormat(i,warpColorFormat_)||d.MipLevels!=1||
                d.ArraySize!=1||d.SampleDesc.Count!=1||d.SampleDesc.Quality||d.Usage!=D3D11_USAGE_DEFAULT||
                d.CPUAccessFlags||d.MiscFlags||!(d.BindFlags&D3D11_BIND_SHADER_RESOURCE)||
                (i==4&&!(d.BindFlags&D3D11_BIND_UNORDERED_ACCESS)))return false;
@@ -448,8 +459,10 @@ private:
     Ptr<ID3D12Device> device12_;Ptr<ID3D12CommandQueue> queue_;Ptr<ID3D12CommandAllocator> allocator_;
     Ptr<ID3D12GraphicsCommandList> list_;
     std::array<Shared,4> surfaces_{};std::array<Ptr<T11>,4> held_{};
-    inline static constexpr DXGI_FORMAT warpFormats_[]{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,
-        DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R8G8B8A8_UNORM};
+    static constexpr DXGI_FORMAT warpFormat(unsigned i,DXGI_FORMAT color)noexcept {
+        return i==2?DXGI_FORMAT_R32_FLOAT:i==3?DXGI_FORMAT_R16G16_FLOAT:color;
+    }
+    DXGI_FORMAT warpColorFormat_{DXGI_FORMAT_UNKNOWN};
     std::array<Shared,5> warpSurfaces_{};std::array<Ptr<T11>,5> warpHeld_{};
     UINT warpWidth_{},warpHeight_{};
     Ptr<ID3D12CommandAllocator> warpAllocator_;Ptr<ID3D12GraphicsCommandList> warpList_;
