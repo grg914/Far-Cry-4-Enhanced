@@ -139,8 +139,24 @@ function ExecuteProbe([string]$Name,[string]$Exe,[string[]]$Arguments,[string]$E
     # uncertain ownership, failed GPU retirement or failed release.
     $unsafe = $combined -match 'retir(e|ement)_[^\s]*(failed|timeout|unproven)|modules?_changed|device_(removed|failure|reset|hung)|ownership_unconfirmed|refused_or_alias|refused_or_partial|release_failed|destroy(_map)?_failed|0x887a000[567]'
     $stop = $timeout -or -not $result.Exited -or -not $result.OutputComplete -or $null -eq $code -or $code -lt 0 -or $code -in @(9,13) -or $unsafe
-    $positive = -not $stop -and $code -eq 0 -and $out.Contains($Expected)
-    $results.Add([ordered]@{ name=$Name; exit_code=$code; timed_out=$timeout; process_exited=$result.Exited; output_complete=$result.OutputComplete; expected_marker_observed=$out.Contains($Expected); positive=$positive; stop_remaining=$stop; unsafe_marker_observed=[bool]$unsafe })
+    $markerObserved=$out.Contains($Expected)
+    $groupedEvidence=$null
+    if ($Name -eq 'latewarp-dunia-grouped') {
+        $lines=@($out -split '\r?\n')
+        $markerObserved=@($lines | Where-Object { $_ -ceq $Expected }).Count -eq 1
+        $passed=@()
+        foreach ($i in 0..4) {
+            if (@($lines | Where-Object { $_ -ceq "latewarp_grouped_case frame=$i passed=1" }).Count -eq 1) { $passed+=$i }
+        }
+        $srPassed=@()
+        foreach ($i in 0..1) {
+            if (@($lines | Where-Object { $_ -ceq "latewarp_grouped_sr phase=$i passed=1" }).Count -eq 1) { $srPassed+=$i }
+        }
+        $retired=@($lines | Where-Object { $_ -ceq 'latewarp_dunia_grouped_retired_candidate' }).Count -eq 1
+        $groupedEvidence=[ordered]@{ passed_warp_frames=$passed; passed_sr_phases=$srPassed; retired_marker=$retired; all_required=($passed.Count -eq 5 -and $srPassed.Count -eq 2 -and $retired) }
+    }
+    $positive = -not $stop -and $code -eq 0 -and $markerObserved -and ($null -eq $groupedEvidence -or $groupedEvidence.all_required)
+    $results.Add([ordered]@{ name=$Name; exit_code=$code; timed_out=$timeout; process_exited=$result.Exited; output_complete=$result.OutputComplete; expected_marker_observed=$markerObserved; positive=$positive; stop_remaining=$stop; unsafe_marker_observed=[bool]$unsafe; grouped_evidence=$groupedEvidence })
     Write-Host "$Name exit=$code positive=$positive timeout=$timeout stop_remaining=$stop"
     return [bool]$stop
 }

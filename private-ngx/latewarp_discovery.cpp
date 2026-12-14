@@ -340,6 +340,30 @@ RotationScore translationScore(const std::vector<uint32_t>& scene,const std::vec
     }
     return result;
 }
+// Run on the exact authored scene before feature allocation. Reject an
+// uninformative periodic pattern or an ineffective analytical oracle.
+// This CPU preflight is not an NGX result or another RTX campaign.
+bool translationPreflight(const std::vector<uint32_t>& scene,float tx,const DirectX::XMFLOAT4X4& p){
+    std::vector<uint32_t> candidate(scene.size());
+    for(unsigned mode=0;mode<4;++mode){
+        for(UINT y=0;y<testH;++y){
+            float z=y<testH/2?2.f:8.f;if(mode==3)z=10.f-z;
+            const float shift=mode==1?0.f:tx*p._11*float(testW)/(2.f*z)*(mode==2?-1.f:1.f);
+            for(UINT x=0;x<testW;++x){
+                const float sx=float(x)-shift;
+                const auto ix=sx<0.f?0u:sx>=float(testW)?testW-1:static_cast<UINT>(sx);
+                candidate[size_t(y)*testW+x]=scene[size_t(y)*testW+ix];
+            }
+        }
+        const auto near=translationScore(scene,candidate,tx,p,false),far=translationScore(scene,candidate,tx,p,true);
+        const auto accept=[&](RotationScore score){return score.eligible>scene.size()/100&&score.matched*100>=score.eligible*80;};
+        const bool n=accept(near),f=accept(far);
+        std::printf("latewarp_translation_cpu_control mode=%u near_eligible=%zu near_matched=%zu far_eligible=%zu far_matched=%zu\n",
+            mode,near.eligible,near.matched,far.eligible,far.matched);
+        if(mode==0?(!n||!f):(n||f))return false;
+    }
+    return true;
+}
 uint32_t blendReference(uint32_t scene,uint32_t ui){
     const unsigned a=ui>>24;uint32_t out=0xff000000u;
     for(unsigned shift=0;shift<24;shift+=8)out|=(((((ui>>shift)&255u)*a+((scene>>shift)&255u)*(255-a)+127)/255)<<shift);
@@ -368,13 +392,25 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
     c->UpdateSubresource(s[1].tex.Get(),0,nullptr,zero.data(),testW*4u,0);
     c->UpdateSubresource(s[2].tex.Get(),0,nullptr,depth.data(),testW*4u,0);
     c->UpdateSubresource(s[3].tex.Get(),0,nullptr,zero.data(),testW*4u,0);
+    using namespace DirectX;
+    XMFLOAT4X4 rendered{},projection{},target{};
+    XMStoreFloat4x4(&rendered,XMMatrixIdentity());
+    const auto fov=XMConvertToRadians(65.f),aspect=float(testW)/float(testH);
+    XMStoreFloat4x4(&projection,reverseZ?XMMatrixPerspectiveFovRH(fov,aspect,100.f,0.1f):
+        XMMatrixPerspectiveFovLH(fov,aspect,0.1f,100.f));
+    constexpr float tx=.12f;
+    std::vector<uint32_t> ui(count,0),motion(count,0),translation(count);
+    if(grouped&&!translationPreflight(scene,tx,projection)){std::puts("latewarp_translation_cpu_control_refused");return false;}
     auto pinned=[&](){bool exact=false;return modules(sr,warp,exact)&&exact;};
     if(!pinned())return false;
     fc4warp::D3D11Feature feature;
     WarpSrControl srControl;
     if(grouped){
         srControl.create(d,c,q.Get());if(!pinned())warpAbort("warp_sr_modules_changed");
-        if(!srControl.evaluate(d,c,q.Get(),0)||!pinned())warpAbort("warp_sr_baseline_inconclusive");
+        const bool before=srControl.evaluate(d,c,q.Get(),0);
+        if(!pinned())warpAbort("warp_sr_modules_changed");
+        std::printf("latewarp_grouped_sr phase=0 passed=%d\n",before?1:0);
+        if(!before)warpAbort("warp_sr_baseline_inconclusive");
     }
     if(!feature.bindInitialized(c,srControl.params,srControl.feature))warpAbort("latewarp_session_owner_refused");
     NVSDK_NGX_Result alloc{},created{};
@@ -385,15 +421,7 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
     std::printf("latewarp_public_create result=0x%08x nonnull=%d\n",unsigned(created),feature.hasFeature()?1:0);
     if(!made||!pinned())warpAbort("latewarp_create_inconclusive");
     warpRetire(d,c,q.Get());
-    using namespace DirectX;
-    XMFLOAT4X4 rendered{},projection{},target{};
-    XMStoreFloat4x4(&rendered,XMMatrixIdentity());
-    const auto fov=XMConvertToRadians(65.f),aspect=float(testW)/float(testH);
-    XMStoreFloat4x4(&projection,reverseZ?XMMatrixPerspectiveFovRH(fov,aspect,100.f,0.1f):
-        XMMatrixPerspectiveFovLH(fov,aspect,0.1f,100.f));
     bool good=true;
-    constexpr float tx=.12f;
-    std::vector<uint32_t> ui(count,0),motion(count,0),translation(count);
     if(grouped){
         for(UINT y=0;y<testH;++y)for(UINT x=0;x<testW;++x){
             const float z=y<testH/2?2.f:8.f;
@@ -443,17 +471,20 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
         }
         std::printf("latewarp_public_pixels frame=%u total=%zu same_scene=%zu changed_camera=%zu poison=%zu inputs_preserved=%d\n",
             frame,count,unchanged,changed,unwritten,inputsOk?1:0);
-        good=good&&inputsOk&&!unwritten&&(frame?changed>count/100:unchanged>count*95/100);
+        // A changed read-only input is an ownership/contract violation,
+        // not a merely inconclusive geometric result. Stop immediately.
+        if(grouped&&!inputsOk)warpAbort("latewarp_input_ownership_unconfirmed");
+        bool frameGood=inputsOk&&!unwritten&&(frame?changed>count/100:unchanged>count*95/100);
         if(reverseZ&&frame==1){
             const auto score=rotationScore(scene,output,target,projection);
             std::printf("latewarp_dunia_rotation_reference eligible=%zu matched=%zu\n",score.eligible,score.matched);
-            good=good&&score.eligible>count/100&&score.matched*100>=score.eligible*80;
+            frameGood=frameGood&&score.eligible>count/100&&score.matched*100>=score.eligible*80;
         }
         if(grouped&&frame==2){
             const auto near=translationScore(scene,output,tx,projection,false),far=translationScore(scene,output,tx,projection,true);
             std::printf("latewarp_dunia_depth_translation near_eligible=%zu near_matched=%zu far_eligible=%zu far_matched=%zu\n",
                 near.eligible,near.matched,far.eligible,far.matched);
-            good=good&&near.eligible>count/100&&far.eligible>count/100&&near.matched*100>=near.eligible*80&&far.matched*100>=far.eligible*80;
+            frameGood=frameGood&&near.eligible>count/100&&far.eligible>count/100&&near.matched*100>=near.eligible*80&&far.matched*100>=far.eligible*80;
             translation=output;
         }
         if(grouped&&frame==3){
@@ -468,7 +499,7 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
             // Deliberately requires actual composed output. If the SDK
             // returns scene-only, this case is inconclusive; do not
             // automatically double-compose or change the ABI.
-            good=good&&opaque&&partial&&clear&&opaqueOk*100>=opaque*95&&partialOk*100>=partial*90&&clearOk*100>=clear*95;
+            frameGood=frameGood&&opaque&&partial&&clear&&opaqueOk*100>=opaque*95&&partialOk*100>=partial*90&&clearOk*100>=clear*95;
         }
         if(grouped&&frame==4){
             size_t active=0,changedActive=0,changedInactive=0;
@@ -477,8 +508,10 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
             std::printf("latewarp_dunia_motion nonzero=%zu changed_active=%zu changed_inactive=%zu response_only_no_direction_proof\n",active,changedActive,changedInactive);
             // This is execution/preservation with nonzero motion only.
             // Response may be zero; no inferred units/direction claim.
-            good=good&&active>count/100;
+            frameGood=frameGood&&active>count/100;
         }
+        if(grouped)std::printf("latewarp_grouped_case frame=%u passed=%d\n",frame,frameGood?1:0);
+        good=good&&frameGood;
         if(!frame)baseline=output;
         if(!good&&!grouped)break;
     }
@@ -488,6 +521,7 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
         if(!pinned())warpAbort("warp_sr_modules_changed");
         const bool after=srControl.evaluate(d,c,q.Get(),1);
         if(!pinned())warpAbort("warp_sr_modules_changed");
+        std::printf("latewarp_grouped_sr phase=1 passed=%d\n",after?1:0);
         good=good&&after;
     }
     if(!feature.releaseRetired(c,pinned(),true))warpAbort("latewarp_release_failed");
@@ -495,7 +529,7 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
     if(grouped){
         srControl.release(d,c,q.Get());
         if(!pinned())warpAbort("warp_sr_modules_changed");
-        std::puts(good?"latewarp_dunia_grouped_synthetic_positive_only":"latewarp_dunia_grouped_synthetic_inconclusive");
+        std::puts(good?"latewarp_dunia_grouped_retired_candidate":"latewarp_dunia_grouped_synthetic_inconclusive");
         return good;
     }
     std::puts(reverseZ?(good?"latewarp_dunia_reverse_z_rotation_positive_only":"latewarp_dunia_reverse_z_rotation_inconclusive"):
@@ -595,8 +629,12 @@ int run(int argc,wchar_t** argv) {
     if(!modules(sr,warp,exact)){std::fflush(stdout);ExitProcess(4);}
     bool executed=false;
 #ifdef FC4_LATEWARP_PUBLIC_EXECUTION
-    if(execute&&srAfter&&srCap&&warpBefore&&warpAfter&&exactAfterDiscovery&&exact)
-        executed=warpExecute(device.Get(),context.Get(),sr,warp,reverseZ,grouped);
+    if(execute&&srAfter&&srCap&&warpBefore&&warpAfter&&exactAfterDiscovery&&exact){
+        // Once initialized, an exception in the isolated feature path
+        // must not unwind COM/SDK owners with uncertain retirement.
+        try{executed=warpExecute(device.Get(),context.Get(),sr,warp,reverseZ,grouped);}
+        catch(...){warpAbort("latewarp_execution_ownership_unconfirmed");}
+    }
 #endif
     const bool deviceHealthy=SUCCEEDED(device->GetDeviceRemovedReason());
     const auto shutdown=NVSDK_NGX_D3D11_Shutdown1(device.Get());
@@ -604,6 +642,9 @@ int run(int argc,wchar_t** argv) {
     if(shutdown!=NVSDK_NGX_Result_Success){std::fflush(stdout);ExitProcess(9);}
     if(!modules(sr,warp,exact))return 4;
     if(execute) {
+        // Global positive marker only after successful release, shutdown,
+        // device check and final module verification. Never on partial log.
+        if(grouped&&executed&&deviceHealthy)std::puts("latewarp_dunia_grouped_synthetic_positive_only");
         std::puts("public_d3d11_execution_candidate; no FC4 game, late input sampling or latency validation");
         return executed&&deviceHealthy?0:14;
     }
