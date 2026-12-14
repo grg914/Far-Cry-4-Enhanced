@@ -4,6 +4,11 @@
 #include <cmath>
 namespace fc4direct {
 using WarpCameraWords=std::array<float,232>;
+// Completed asynchronous readback; never consumed as a current-frame pose.
+struct WarpCameraObservation {
+    WarpCameraWords rendered{},target{};
+    unsigned width{},height{};
+};
 enum class WarpCameraResult { none, pending, invalid, same, viewChanged, otherChanged };
 inline bool warpCameraCandidate(const WarpCameraWords& w,unsigned width,unsigned height) noexcept {
     if(!fc4native::nativeCameraWordsCandidate(w.data(),width,height))return false;

@@ -2559,10 +2559,12 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     }
     std::uint64_t witnessFrame=0;
     unsigned lateUpdates=0;
-    const auto witness=gR->warpCamera.poll(gR->ctx.Get(),witnessFrame,&lateUpdates);
+    WarpCameraObservation cameraObservation{};
+    const auto witness=gR->warpCamera.poll(gR->ctx.Get(),witnessFrame,&lateUpdates,&cameraObservation);
     if(witness!=WarpCameraResult::none&&witness!=WarpCameraResult::pending&&gR->warpCameraLogs++<12){
-        char line[192];std::snprintf(line,sizeof(line),"latewarp_camera_witness frame=%llu result=%d full_updates_after_last_draw=%u candidate_only no_late_input_proof\r\n",
-            static_cast<unsigned long long>(witnessFrame),int(witness),lateUpdates);logRaw(line);
+        const bool decoded=witness!=WarpCameraResult::invalid&&gBackend&&gBackend->inspectLatewarpCamera(cameraObservation);
+        char line[224];std::snprintf(line,sizeof(line),"latewarp_camera_witness frame=%llu result=%d full_updates_after_last_draw=%u canonical_dunia_pair=%d candidate_only no_late_input_proof\r\n",
+            static_cast<unsigned long long>(witnessFrame),int(witness),lateUpdates,decoded?1:0);logRaw(line);
     }
     ComPtr<ID3D11Texture2D> back;
     const bool paired=gR->published&&!gR->backendFailed&&

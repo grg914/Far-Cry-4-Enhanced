@@ -4,6 +4,7 @@
 // (NGX on-screen indicator), it is not implied by the request.
 #include "../direct-dlaa/direct_dlaa_backend.hpp"
 #include "../src/streamline_loader.hpp"
+#include "../src/dunia_conversion.hpp"
 #include <nvsdk_ngx_helpers.h>
 #include <dxgi.h>
 #include <wrl/client.h>
@@ -120,6 +121,12 @@ public:
             return E_FAIL;
         }
         return S_OK;
+    }
+    bool inspectLatewarpCamera(const WarpCameraObservation& observation) noexcept override {
+        fc4::CameraTransforms pair{};
+        // Use the existing camera decoder through fc4_adapter. No SL runtime
+        // calls, no NGX parameter writes and no new session.
+        return fc4::deriveDuniaLatewarpPair(observation.rendered,observation.target,observation.width,observation.height,pair);
     }
     void release(ID3D11DeviceContext*) noexcept override { releaseFeature(); }
 

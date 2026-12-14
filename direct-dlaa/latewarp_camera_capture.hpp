@@ -47,7 +47,7 @@ public:
         c->CopyResource(staging_[1].Get(),source_.Get());
         source_.Reset();pending_=true;read_[0]=read_[1]=false;return true;
     }
-    WarpCameraResult poll(ID3D11DeviceContext* c,std::uint64_t& frame,unsigned* updates=nullptr) noexcept {
+    WarpCameraResult poll(ID3D11DeviceContext* c,std::uint64_t& frame,unsigned* updates=nullptr,WarpCameraObservation* observation=nullptr) noexcept {
         if(!pending_)return WarpCameraResult::none;
         if(!c||owner_.Get()!=c){invalidate();return WarpCameraResult::invalid;}
         for(unsigned i=0;i<2;++i)if(!read_[i]){
@@ -60,6 +60,7 @@ public:
             read_[i]=true;
         }
         frame=frame_;if(updates)*updates=updatesAfterDraw_;const auto result=compareWarpCamera(words_[0],words_[1],width_,height_);
+        if(observation&&result!=WarpCameraResult::invalid)*observation={words_[0],words_[1],width_,height_};
         invalidate();return result;
     }
 private:

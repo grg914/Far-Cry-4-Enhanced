@@ -5,6 +5,7 @@
 #include "../direct-dlaa/hybrid_backend_factory.hpp"
 #include "../direct-dlaa/hybrid_guide_policy.hpp"
 #include "../src/streamline_loader.hpp"
+#include "../src/dunia_conversion.hpp"
 #include <nvsdk_ngx_helpers.h>
 #include <d3dcompiler.h>
 #include <filesystem>
@@ -259,6 +260,12 @@ public:
             if(first_)note(!nrEnabled_?"hybrid_backend_first_evaluation_retired sr_only\r\n":post_?"hybrid_backend_first_evaluation_retired post\r\n":"hybrid_backend_first_evaluation_retired pre\r\n");
             first_=false;return S_OK;
         }catch(...){current_=nullptr;return stop(E_FAIL);}
+    }
+    bool inspectLatewarpCamera(const WarpCameraObservation& observation) noexcept override {
+        fc4::CameraTransforms pair{};
+        // Use the existing camera decoder through fc4_adapter. No SL runtime
+        // calls, no NGX parameter writes and no new session.
+        return fc4::deriveDuniaLatewarpPair(observation.rendered,observation.target,observation.width,observation.height,pair);
     }
     void release(ID3D11DeviceContext* c) noexcept override {
         // Runtime invokes this for scene invalidation and ResizeBuffers.

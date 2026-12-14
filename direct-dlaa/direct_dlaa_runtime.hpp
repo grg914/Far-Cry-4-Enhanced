@@ -13,6 +13,7 @@
 // The runtime binds to the device of the first swapchain that presents, on
 // the presenting thread. Probe devices created earlier are ignored.
 #include "direct_dlaa_core.hpp"
+#include "latewarp_camera_policy.hpp"
 #include <d3d11.h>
 #include <dxgi.h>
 
@@ -43,6 +44,9 @@ public:
     // width/height: render size; outputWidth/outputHeight: output size (equal for DLAA).
     virtual HRESULT prepare(ID3D11DeviceContext* context, UINT width, UINT height, UINT outputWidth, UINT outputHeight) noexcept = 0;
     virtual HRESULT evaluate(ID3D11DeviceContext* context, const BackendInputs& in) noexcept = 0;
+    // Read-only diagnostic adapter; no SDK evaluation or new session.
+    // Default mock/null backends remain unaffected.
+    virtual bool inspectLatewarpCamera(const WarpCameraObservation&) noexcept {return false;}
     // Drop extent-dependent state (swapchain resize). Never unloads the SDK.
     virtual void release(ID3D11DeviceContext* context) noexcept = 0;
 };
