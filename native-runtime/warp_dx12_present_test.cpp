@@ -28,6 +28,15 @@ int curveChecks() {
     if(!stamp.finish(&a,4,true))return 34;
     stamp.clear();if(stamp.matches(&a,4))return 35;
     stamp.begin(nullptr,5);if(stamp.finish(nullptr,5,true))return 36;
+    int compose{},back{},other{};stamp.begin(&a,7);if(!stamp.finish(&a,7,true))return 37;
+    const auto candidate=[&](const void* chain,std::uint64_t frame,const void* src,const void* dst,unsigned w,unsigned h,bool join,bool overwrite){
+        return hdrFinalReferenceCandidate(stamp,chain,frame,&compose,src,dst,&back,32,16,w,h,join,overwrite);
+    };
+    if(!candidate(&a,7,&compose,&back,64,32,true,true)||candidate(&b,7,&compose,&back,64,32,true,true)||
+       candidate(&a,8,&compose,&back,64,32,true,true)||candidate(&a,7,&other,&back,64,32,true,true)||
+       candidate(&a,7,&compose,&other,64,32,true,true)||candidate(&a,7,&compose,&back,32,16,true,true)||
+       candidate(&a,7,&compose,&back,64,8,true,true)||candidate(&a,7,&compose,&back,64,32,false,true)||
+       candidate(&a,7,&compose,&back,64,32,true,false))return 38;
     if (std::fabs(hdrCurve(1.f) - 0.7027f) > 1e-3f || hdrCurve(0.f) != 0.f || hdrCurve(100.f) != 1.f) return 20;
     if (hdrGain(0.5f, 1.f, 2.f) != 1.f || hdrShoulder(0.8f, 1.f, 2.f) != hdrCurve(0.8f)) return 21;  // below the knee: game's picture
     float last = hdrShoulder(1.f, 1.f, 2.f);

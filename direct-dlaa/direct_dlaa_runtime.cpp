@@ -146,15 +146,15 @@ fc4native::Dx12Presenter* gPresenter = nullptr;          // created at the first
 bool gHdrCapture = false;                                // render thread: copy the compose pass this frame
 uint64_t gDx12Presents = 0; unsigned gDx12Fails = 0; const char* gDx12Why = nullptr;
 struct HdrCapture {
-    ComPtr<ID3D11Texture2D> tex[3]; ComPtr<ID3D11ShaderResourceView> srv[3]; D3D11_TEXTURE2D_DESC desc[3]{};
-    bool fresh[3]{}; unsigned logs{};
-    DXGI_FORMAT viewFormat[3]{};
+    ComPtr<ID3D11Texture2D> tex[4]; ComPtr<ID3D11ShaderResourceView> srv[4]; D3D11_TEXTURE2D_DESC desc[4]{};
+    bool fresh[4]{}; unsigned logs{};
+    DXGI_FORMAT viewFormat[4]{};
     ComPtr<ID3D11Texture2D> composeOutput;
     fc4native::HdrSourceStamp stamp;
     void invalidate() noexcept {
-        fresh[0]=fresh[1]=fresh[2]=false;stamp.clear();composeOutput.Reset();
+        fresh[0]=fresh[1]=fresh[2]=fresh[3]=false;stamp.clear();composeOutput.Reset();
     }
-} gHdrCap; // slots: 0 scene (compose t0), 1 bloom (t2), 2 compose output (RT0)
+} gHdrCap; // slots: 0 scene, 1 bloom, 2 compose RT0, 3 exact Final Blit reference
 // Pass 262: depth of field off. The DOF pixel shaders keep cbuffer
 // CPostFxDepthOfFieldParameterProvider with _BlurScale; the same table and
 // buffer patch as the terrain bias carry it, tagged with kVtKindDof (bit 61),
@@ -409,7 +409,8 @@ struct Render {
     std::uint64_t warpColorAttemptFrame{UINT64_MAX};
     LatewarpCameraCapture warpCamera;
     unsigned warpCameraLogs{},warpCameraAttempts{},warpConsumerRefusalLogs{};
-    unsigned warpCaptureLogs{},warpHudProducerFrames{},warpHdrRouteLogs{};std::uint64_t warpHudProducerFrame{};
+    unsigned warpCaptureLogs{},warpHudProducerFrames{},warpHdrRouteLogs{},warpHdrProbeFrames{};
+    std::uint64_t warpHudProducerFrame{},warpHdrProbeFrame{UINT64_MAX};
     bool warpComposePending{},warpBoundaryRefused{};
     unsigned warpBoundaryLogs{};
     // Pass 251: what an armed frame without publication drew (owner: the
@@ -3495,7 +3496,15 @@ void beforeDraw() noexcept {
     if (gR->fullPhase) swapPublishedScene();
     else if (gR->fullSizeSlots && gR->targetScaled && gDiag != 1) swapSmallViews();
     else if (gR->targetFull && gR->sceneStarted && gDiag != 3) swapFullViews();
-    if (gHdrCapture && gR->currentRole == roleCompose) hdrBeforeCompose();
+    if(gR->currentRole==roleCompose){
+        // Observe the source even if the alternate presenter refused to
+        // start. Do NOT set gHdrCapture or change final post/presentation.
+        bool probe=gCfg.latewarpCapture&&gR->published&&gDx12.load(std::memory_order_relaxed)&&
+            gHdrOn.load(std::memory_order_relaxed)&&!gPostFinal.load(std::memory_order_relaxed)&&
+            (gR->warpHdrProbeFrames<8||gR->warpHdrProbeFrame==gR->frameNo);
+        if(probe&&gR->warpHdrProbeFrame!=gR->frameNo){gR->warpHdrProbeFrame=gR->frameNo;++gR->warpHdrProbeFrames;}
+        if(gHdrCapture||probe)hdrBeforeCompose();
+    }
     gR->warpComposePending=gCfg.latewarpCapture&&!gCfg.subres&&gR->published&&gR->currentRole==roleCompose;
 }
 bool inList(ID3D11PixelShader* const* list, UINT n, ID3D11PixelShader* ps) noexcept {
@@ -3874,6 +3883,32 @@ void observeHistoricalComposeJoin(bool issued) noexcept {
     if(gR->warpHistoricalLogs++<8){
         char line[192];std::snprintf(line,sizeof(line),"latewarp_historical_join frame=%llu output=%ux%u format=%d source_view=%d candidate_only\r\n",
             static_cast<unsigned long long>(gR->frameNo),td.Width,td.Height,int(td.Format),int(sd.Format));logRaw(line);
+    }
+    // Optional exact output-resolution SDR reference for the existing HDR
+    // presenter. Keep the small compose copy in its own allocation (no
+    // small/large allocation thrash). Do not infer alpha or activate warp.
+    auto& hdr=gHdrCap;
+    if(!gCfg.subres&&hdr.fresh[0]&&hdr.fresh[2]&&warpSdrFormat(sd.Format)&&rd.Format==td.Format&&
+       sd.Format==hdr.viewFormat[2]&&hdr.stamp.matches(gR->lastChain,gR->frameNo)&&
+       hdr.composeOutput.Get()==source.Get()&&
+       (hdr.desc[2].Width<td.Width||hdr.desc[2].Height<td.Height)){
+        ComPtr<ID3D11BlendState> blend;FLOAT factors[4]{};UINT sampleMask=0;
+        c->OMGetBlendState(blend.GetAddressOf(),factors,&sampleMask);
+        D3D11_BLEND_DESC bd{};if(blend)blend->GetDesc(&bd);
+        ComPtr<ID3D11RasterizerState> raster;c->RSGetState(raster.GetAddressOf());
+        D3D11_RASTERIZER_DESC rs{};if(raster)raster->GetDesc(&rs);
+        ComPtr<ID3D11GeometryShader> gs;ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
+        c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+        const auto& b=bd.RenderTarget[0];
+        const bool overwrite=(sampleMask&1u)&&(!blend||(!bd.AlphaToCoverageEnable&&!b.BlendEnable&&(b.RenderTargetWriteMask&7u)==7u))&&
+            (!raster||(!rs.ScissorEnable&&rs.FillMode==D3D11_FILL_SOLID))&&!gs&&!hs&&!ds;
+        if(fc4native::hdrFinalReferenceCandidate(hdr.stamp,gR->lastChain,gR->frameNo,
+            static_cast<ID3D11Resource*>(hdr.composeOutput.Get()),source.Get(),target.Get(),
+            static_cast<ID3D11Resource*>(back.Get()),hdr.desc[2].Width,hdr.desc[2].Height,td.Width,td.Height,true,overwrite)){
+            if(hdrCopy(3,tex.Get(),rd.Format)&&!gWarpQueries.clearSince(epoch)){
+                hdr.fresh[3]=false;rejectWarpBoundary();return;
+            }
+        }
     }
     // Capture BGRA8 for diagnostic pixel witnesses only, never publication.
     if(gR->warpCapture.state()==LatewarpCapture::State::empty&&warpSdrFormat(td.Format))
@@ -4610,7 +4645,7 @@ DXGI_FORMAT noSrgb(DXGI_FORMAT f) noexcept {
     return f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ? DXGI_FORMAT_B8G8R8A8_UNORM : f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? DXGI_FORMAT_R8G8B8A8_UNORM : f;
 }
 bool hdrCopy(int i, ID3D11Resource* src, DXGI_FORMAT view) noexcept {
-    if(i<0||i>=3)return false;
+    if(i<0||i>=4)return false;
     auto& c = gHdrCap;c.fresh[i]=false;
     ComPtr<ID3D11Texture2D> t;
     if (!src || FAILED(src->QueryInterface(IID_PPV_ARGS(t.GetAddressOf())))) return false;
@@ -4676,17 +4711,19 @@ bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c,
     fc4native::HdrSources s{};
     const bool have = o.hdr&&sourceFrameValid&&!gDead.load(std::memory_order_relaxed)&&
         cap.stamp.matches(chain,sourceFrame)&&cap.fresh[0]&&cap.fresh[2]&&cap.srv[0]&&cap.srv[2];
-    if (have) { s.scene = cap.srv[0].Get(); s.sdr = cap.srv[2].Get(); if (cap.fresh[1]) s.bloom = cap.srv[1].Get(); }
+    const unsigned reference=have&&cap.fresh[3]&&cap.srv[3]?3u:2u;
+    if (have) { s.scene = cap.srv[0].Get(); s.sdr = cap.srv[reference].Get(); if (cap.fresh[1]) s.bloom = cap.srv[1].Get(); }
     // Read existing HDR capture metadata only; no additional copy/readback,
     // no guessed alpha or assumed scRGB source. Log accepted and refused joins.
-    if(gCfg.latewarpCapture&&gR&&o.hdr&&sourceFrameValid&&gR->warpHdrRouteLogs<8){
+    if(gCfg.latewarpCapture&&gR&&o.hdr&&sourceFrameValid&&gR->warpHdrRouteLogs<8&&
+       (gHdrCapture||gR->warpHdrProbeFrame==sourceFrame)){
         ++gR->warpHdrRouteLogs;
         char line[416];std::snprintf(line,sizeof(line),
-            "latewarp_hdr_route frame=%llu source_join=%d scene=%ux%u scene_view=%d sdr=%ux%u sdr_view=%d bloom=%d independent_hud=0 sc_rgb_input_proven=0 diagnostic_only\r\n",
+            "latewarp_hdr_route frame=%llu source_join=%d scene=%ux%u scene_view=%d sdr=%ux%u sdr_view=%d bloom=%d final_blit_ref=%d independent_hud=0 sc_rgb_input_proven=0 diagnostic_only\r\n",
             static_cast<unsigned long long>(sourceFrame),have?1:0,
             have?cap.desc[0].Width:0u,have?cap.desc[0].Height:0u,have?int(cap.viewFormat[0]):0,
-            have?cap.desc[2].Width:0u,have?cap.desc[2].Height:0u,have?int(cap.viewFormat[2]):0,
-            have&&cap.fresh[1]?1:0);
+            have?cap.desc[reference].Width:0u,have?cap.desc[reference].Height:0u,have?int(cap.viewFormat[reference]):0,
+            have&&cap.fresh[1]?1:0,have&&reference==3?1:0);
         logRaw(line);
     }
     cap.invalidate(); // cached SRVs remain owned through the synchronous presenter call

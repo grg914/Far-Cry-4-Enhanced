@@ -47,6 +47,17 @@ struct HdrSourceStamp {
         return complete&&!pending&&owner&&owner==chain&&id==frame;
     }
 };
+// Only a same-frame exact compose -> Final Blit join can replace a small
+// SDR reference. This is still the existing approximate HUD discriminator,
+// not a separated alpha layer or a color-space/Frame Warp qualification.
+inline bool hdrFinalReferenceCandidate(const HdrSourceStamp& stamp,
+    const void* chain,std::uint64_t frame,const void* compose,const void* source,
+    const void* destination,const void* backbuffer,unsigned sw,unsigned sh,
+    unsigned dw,unsigned dh,bool exactJoin,bool overwriteState) noexcept {
+    return stamp.matches(chain,frame)&&compose&&compose==source&&destination&&
+        destination==backbuffer&&source!=destination&&sw&&sh&&dw&&dh&&
+        sw<=dw&&sh<=dh&&(sw<dw||sh<dh)&&exactJoin&&overwriteState;
+}
 struct HdrSources {
     ID3D11ShaderResourceView* scene{}; // linear HDR scene the game tone-maps (compose t0)
     ID3D11ShaderResourceView* bloom{}; // bloom added before tone mapping (compose t2)
