@@ -16,6 +16,7 @@
 #include <nvsdk_ngx_params.h>
 #ifdef FC4_LATEWARP_PUBLIC_EXECUTION
 #include <DirectXMath.h>
+#include "latewarp_d3d11_feature.hpp"
 #include <vector>
 #include <cstdint>
 #include <cmath>
@@ -217,19 +218,6 @@ bool warpSurface(ID3D11Device* d,DXGI_FORMAT format,bool output,WarpSurface& s) 
     td.BindFlags=0; td.Usage=D3D11_USAGE_STAGING; td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     return SUCCEEDED(d->CreateTexture2D(&td,nullptr,s.read.GetAddressOf()));
 }
-void warpFullRegions(NVSDK_NGX_Parameter* p) {
-    for(const char* key:{"Latewarp.Backbuffer","Latewarp.HudlessColor","Latewarp.UIColorAlpha",
-        "Latewarp.Depth","Latewarp.MV","Latewarp.Output","Latewarp.NoWarpMask"}) {
-        char name[128];
-        for(const char* suffix:{"Subrect.Base.X","Subrect.Base.Y","Subrect.Width","Subrect.Height"}) {
-            const int n=std::snprintf(name,sizeof(name),"%s.%s",key,suffix);
-            if(n<0||size_t(n)>=sizeof(name))warpAbort("latewarp_parameter_name_invalid");
-            const UINT value=std::strcmp(suffix,"Subrect.Width")==0?testW:
-                std::strcmp(suffix,"Subrect.Height")==0?testH:0u;
-            NVSDK_NGX_Parameter_SetUI(p,name,value);
-        }
-    }
-}
 bool warpRead(ID3D11DeviceContext* c,WarpSurface& s,std::vector<uint32_t>& pixels) {
     D3D11_MAPPED_SUBRESOURCE m{};
     if(FAILED(c->Map(s.read.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m)))return false;
@@ -270,16 +258,15 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
     c->UpdateSubresource(s[3].tex.Get(),0,nullptr,zero.data(),testW*4u,0);
     auto pinned=[&](){bool exact=false;return modules(sr,warp,exact)&&exact;};
     if(!pinned())return false;
-    NVSDK_NGX_Parameter* params=nullptr;
-    const auto alloc=NVSDK_NGX_D3D11_AllocateParameters(&params);
-    std::printf("latewarp_public_alloc result=0x%08x nonnull=%d\n",unsigned(alloc),params?1:0);
-    if(alloc!=NVSDK_NGX_Result_Success||!params)warpAbort("latewarp_map_refused_or_partial");
-    NVSDK_NGX_Parameter_SetUI(params,"Latewarp.Output.Width",testW);
-    NVSDK_NGX_Parameter_SetUI(params,"Latewarp.Output.Height",testH);
-    NVSDK_NGX_Handle* feature=nullptr;
-    const auto created=NVSDK_NGX_D3D11_CreateFeature(c,NVSDK_NGX_Feature_Reserved15,params,&feature);
-    std::printf("latewarp_public_create result=0x%08x nonnull=%d\n",unsigned(created),feature?1:0);
-    if(created!=NVSDK_NGX_Result_Success||!feature||!pinned())warpAbort("latewarp_create_inconclusive");
+    fc4warp::D3D11Feature feature;
+    if(!feature.bindInitialized(c))warpAbort("latewarp_session_owner_refused");
+    NVSDK_NGX_Result alloc{},created{};
+    const bool allocated=feature.allocate(c,pinned(),alloc);
+    std::printf("latewarp_public_alloc result=0x%08x nonnull=%d\n",unsigned(alloc),feature.hasMap()?1:0);
+    if(!allocated)warpAbort("latewarp_map_refused_or_partial");
+    const bool made=feature.create(c,testW,testH,pinned(),created);
+    std::printf("latewarp_public_create result=0x%08x nonnull=%d\n",unsigned(created),feature.hasFeature()?1:0);
+    if(!made||!pinned())warpAbort("latewarp_create_inconclusive");
     warpRetire(d,c,q.Get());
     using namespace DirectX;
     XMFLOAT4X4 rendered{},projection{},target{};
@@ -290,25 +277,13 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
         c->ClearState();
         c->UpdateSubresource(s[4].tex.Get(),0,nullptr,marker.data(),testW*4u,0);
         XMStoreFloat4x4(&target,XMMatrixRotationY(frame?XMConvertToRadians(3.f):0.f));
-        const char* names[]{"Latewarp.HudlessColor","Latewarp.UIColorAlpha","Depth","MotionVectors","Output"};
-        for(unsigned i=0;i<s.size();++i)NVSDK_NGX_Parameter_SetD3d11Resource(params,names[i],s[i].tex.Get());
-        NVSDK_NGX_Parameter_SetD3d11Resource(params,"Latewarp.Backbuffer",s[0].tex.Get());
-        NVSDK_NGX_Parameter_SetD3d11Resource(params,"Latewarp.NoWarpMask",nullptr);
-        warpFullRegions(params);
-        NVSDK_NGX_Parameter_SetVoidPointer(params,"Latewarp.MatrixBuffer",nullptr);
-        NVSDK_NGX_Parameter_SetVoidPointer(params,"Latewarp.WorldToViewMatrix",&target);
-        NVSDK_NGX_Parameter_SetVoidPointer(params,"Latewarp.ViewToClipMatrix",&projection);
-        NVSDK_NGX_Parameter_SetVoidPointer(params,"Latewarp.PrevRenderedWorldToViewMatrix",&rendered);
-        NVSDK_NGX_Parameter_SetVoidPointer(params,"Latewarp.PrevRenderedViewToClipMatrix",&projection);
-        NVSDK_NGX_Parameter_SetUI(params,"Latewarp.DepthInverted",0u);
-        NVSDK_NGX_Parameter_SetUI(params,"Latewarp.EvalFlags",0u);
-        NVSDK_NGX_Parameter_SetUI(params,"Latewarp.UsePremultiplyUIAlpha",0u);
-        NVSDK_NGX_Parameter_SetUI(params,"Latewarp.IsRenderedFrame",0u);
-        NVSDK_NGX_Parameter_SetUI(params,"Latewarp.FrameID",frame+1u);
+        fc4warp::D3D11Feature::Input input{s[0].tex.Get(),s[1].tex.Get(),s[2].tex.Get(),s[3].tex.Get(),s[4].tex.Get(),
+            &target,&projection,&rendered,&projection,testW,testH,frame+1u};
         if(!pinned())warpAbort("latewarp_module_changed_before_eval");
-        const auto er=NVSDK_NGX_D3D11_EvaluateFeature(c,feature,params,nullptr);
+        NVSDK_NGX_Result er{};
+        const bool evaluated=feature.evaluate(c,input,true,er);
         std::printf("latewarp_public_eval frame=%u result=0x%08x\n",frame,unsigned(er));
-        if(er!=NVSDK_NGX_Result_Success||!pinned())warpAbort("latewarp_eval_inconclusive");
+        if(!evaluated||!pinned())warpAbort("latewarp_eval_inconclusive");
         c->ClearState();
         for(auto& surface:s)c->CopyResource(surface.read.Get(),surface.tex.Get());
         warpRetire(d,c,q.Get());
@@ -331,8 +306,7 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
         if(!good)break;
     }
     c->ClearState();
-    if(NVSDK_NGX_D3D11_ReleaseFeature(feature)!=NVSDK_NGX_Result_Success)warpAbort("latewarp_release_failed");
-    if(NVSDK_NGX_D3D11_DestroyParameters(params)!=NVSDK_NGX_Result_Success)warpAbort("latewarp_map_destroy_failed");
+    if(!feature.releaseRetired(c,pinned(),true))warpAbort("latewarp_release_failed");
     warpRetire(d,c,q.Get());
     std::puts(good?"latewarp_public_synthetic_camera_response_positive_only":"latewarp_public_synthetic_camera_response_inconclusive");
     return good;

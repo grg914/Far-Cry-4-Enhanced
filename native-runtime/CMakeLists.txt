@@ -63,6 +63,8 @@ add_executable(hybrid_guide_policy_test ../direct-dlaa/hybrid_guide_policy_test.
 add_test(NAME hybrid_guide_policy COMMAND hybrid_guide_policy_test)
 add_executable(latewarp_camera_policy_test ../direct-dlaa/latewarp_camera_policy_test.cpp)
 add_test(NAME latewarp_camera_policy COMMAND latewarp_camera_policy_test)
+add_executable(latewarp_parameter_contract_test ../private-ngx/latewarp_parameter_contract_test.cpp)
+add_test(NAME latewarp_parameter_contract COMMAND latewarp_parameter_contract_test)
 add_executable(hybrid_launch_policy_test ../direct-dlaa/hybrid_launch_policy_test.cpp)
 add_test(NAME hybrid_launch_policy COMMAND hybrid_launch_policy_test)
 if(WIN32 AND MSVC)

@@ -5,6 +5,7 @@
 #include "../direct-dlaa/direct_dlaa_backend.hpp"
 #include "../src/streamline_loader.hpp"
 #include "../src/dunia_conversion.hpp"
+#include "latewarp_d3d11_feature.hpp"
 #include <nvsdk_ngx_helpers.h>
 #include <dxgi.h>
 #include <wrl/client.h>
@@ -164,6 +165,9 @@ private:
             !ok(NVSDK_NGX_Parameter_GetI(caps_, NVSDK_NGX_Parameter_SuperSampling_Available, &available)) || available != 1 ||
             !ok(NVSDK_NGX_D3D11_AllocateParameters(&params_)) || !params_) { note("ngx_capability_failed\r\n"); return E_FAIL; }
         initialized_ = true;
+        // Reserve the same immediate-context owner for the dormant feature.
+        // No extra SDK call, no new parameter map and no evaluation here.
+        latewarp_.bindInitialized(c,params_);
         note("ngx_init_ok\r\n");
         return S_OK;
     }
@@ -179,6 +183,7 @@ private:
         if (f == INVALID_HANDLE_VALUE) return;
         DWORD w = 0; WriteFile(f, line, DWORD(std::strlen(line)), &w, nullptr); CloseHandle(f);
     }
+    fc4warp::D3D11Feature latewarp_;
     fc4::VerifiedFile pinned_;
     std::wstring directory_, data_;
     char guid_[37]{};

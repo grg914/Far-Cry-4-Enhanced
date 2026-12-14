@@ -1,0 +1,37 @@
+#include "latewarp_parameter_contract.hpp"
+#include <map>
+#include <string>
+#include <cstdio>
+struct Resource {};
+struct Recorder {
+    std::map<std::string,Resource*> resources;
+    std::map<std::string,void*> pointers;
+    std::map<std::string,unsigned> values;
+    void resource(const char* k,Resource* v){resources[k]=v;}
+    void pointer(const char* k,void* v){pointers[k]=v;}
+    void ui(const char* k,unsigned v){values[k]=v;}
+};
+int main(){
+    Resource s,u,d,m,o;float target[16]{},projection[16]{},rendered[16]{};
+    fc4warp::Inputs<Resource> in{&s,&u,&d,&m,&o,target,projection,rendered,projection,1280,720,2};
+    Recorder p;
+    if(!fc4warp::writeCreation(p,1280,720)||p.values.size()!=2||p.values["Latewarp.Output.Width"]!=1280||p.values["Latewarp.Output.Height"]!=720)return 1;
+    p={};
+    if(!fc4warp::writeEvaluation(p,in)||p.resources.size()!=7||p.pointers.size()!=5||p.values.size()!=33)return 2;
+    if(p.resources["Latewarp.HudlessColor"]!=&s||p.resources["Latewarp.Backbuffer"]!=&s||p.resources["Latewarp.UIColorAlpha"]!=&u||
+       p.resources["Depth"]!=&d||p.resources["MotionVectors"]!=&m||p.resources["Output"]!=&o||p.resources["Latewarp.NoWarpMask"]!=nullptr)return 3;
+    if(p.pointers["Latewarp.WorldToViewMatrix"]!=target||p.pointers["Latewarp.ViewToClipMatrix"]!=projection||
+       p.pointers["Latewarp.PrevRenderedWorldToViewMatrix"]!=rendered||p.pointers["Latewarp.PrevRenderedViewToClipMatrix"]!=projection||
+       p.pointers["Latewarp.MatrixBuffer"]!=nullptr)return 4;
+    for(const char* k:{"Latewarp.Backbuffer","Latewarp.HudlessColor","Latewarp.UIColorAlpha","Latewarp.Depth","Latewarp.MV","Latewarp.Output","Latewarp.NoWarpMask"}){
+        std::string b=k;
+        if(p.values.at(b+".Subrect.Base.X")||p.values.at(b+".Subrect.Base.Y")||p.values.at(b+".Subrect.Width")!=1280||p.values.at(b+".Subrect.Height")!=720)return 5;
+    }
+    if(p.values.at("Latewarp.DepthInverted")||p.values.at("Latewarp.EvalFlags")||p.values.at("Latewarp.UsePremultiplyUIAlpha")||
+       p.values.at("Latewarp.IsRenderedFrame")||p.values.at("Latewarp.FrameID")!=2)return 6;
+    p={};in.output=&s;if(fc4warp::writeEvaluation(p,in)||!p.resources.empty()||!p.pointers.empty()||!p.values.empty())return 7;
+    in.output=&o;in.frame=0;if(fc4warp::writeEvaluation(p,in)||!p.values.empty())return 8;
+    in.frame=1;in.targetView=nullptr;if(fc4warp::writeEvaluation(p,in)||!p.values.empty())return 9;
+    if(fc4warp::writeCreation(p,0,720)||!p.values.empty())return 10;
+    std::puts("Latewarp original D3D11 parameter recipe: exact keys, values, roles and refusal passed.");return 0;
+}
