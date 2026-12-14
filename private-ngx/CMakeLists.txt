@@ -111,7 +111,7 @@ if(FC4_NGX_LATEWARP_DISCOVERY)
     target_compile_definitions(fc4_private_latewarp_discovery PRIVATE FC4_LATEWARP_PUBLIC_EXECUTION=1)
   endif()
   target_include_directories(fc4_private_latewarp_discovery PRIVATE "${FC4_NGX_SDK_ROOT}/include")
-  target_link_libraries(fc4_private_latewarp_discovery PRIVATE d3d11 dxgi bcrypt wintrust crypt32 "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+  target_link_libraries(fc4_private_latewarp_discovery PRIVATE d3d11 dxgi d3dcompiler bcrypt wintrust crypt32 "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
   set_target_properties(fc4_private_latewarp_discovery PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/latewarp-discovery")
 endif()
 

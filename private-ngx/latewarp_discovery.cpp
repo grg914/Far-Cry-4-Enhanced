@@ -18,6 +18,7 @@
 #include <DirectXMath.h>
 #include "latewarp_d3d11_feature.hpp"
 #include "synthetic_sr_d3d11.hpp"
+#include "../direct-dlaa/latewarp_hud_composite.hpp"
 #include <vector>
 #include <cstdint>
 #include <cmath>
@@ -369,7 +370,48 @@ uint32_t blendReference(uint32_t scene,uint32_t ui){
     for(unsigned shift=0;shift<24;shift+=8)out|=(((((ui>>shift)&255u)*a+((scene>>shift)&255u)*(255-a)+127)/255)<<shift);
     return out;
 }
-bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const fs::path& warp,bool reverseZ,bool grouped=false) {
+// Qualify the existing T41 compositor on an actual NGX output, never on
+// the previously failed nontransparent NGX UI path. The real UI is not
+// passed to NGX; only the proven transparent input recipe is used.
+bool externalHudCheck(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Query* q,WarpSurface& warped,
+    const std::vector<uint32_t>& sceneOutput){
+    const size_t count=size_t(testW)*testH;
+    WarpSurface ui{},composite{};
+    if(!warpSurface(d,DXGI_FORMAT_R8G8B8A8_UNORM,false,ui)||
+       !warpSurface(d,DXGI_FORMAT_R8G8B8A8_UNORM,true,composite))return false;
+    std::vector<uint32_t> fixed(count,0),actual(count),check(count);
+    for(UINT y=40;y<120;++y)for(UINT x=40;x<160;++x)
+        fixed[size_t(y)*testW+x]=x<100?0xff19e95bu:0x8019e95bu;
+    c->ClearState();
+    c->UpdateSubresource(ui.tex.Get(),0,nullptr,fixed.data(),testW*4u,0);
+    fc4direct::LatewarpHudComposite pass;
+    ComPtr<ID3D11Texture2D> composed;
+    if(!pass.submit(c,warped.tex.Get(),ui.tex.Get(),false,composed))return false;
+    // The compositor returns a different private texture; preserve both inputs.
+    if(!composed||composed.Get()==warped.tex.Get()||composed.Get()==ui.tex.Get())warpAbort("latewarp_hud_ownership_unconfirmed");
+    c->CopyResource(composite.read.Get(),composed.Get());
+    c->CopyResource(ui.read.Get(),ui.tex.Get());
+    c->CopyResource(warped.read.Get(),warped.tex.Get());
+    warpRetire(d,c,q);
+    if(!warpRead(c,composite,actual)||!warpRead(c,ui,check))warpAbort("latewarp_hud_read_failed");
+    const bool uiPreserved=check==fixed;
+    if(!warpRead(c,warped,check))warpAbort("latewarp_hud_scene_read_failed");
+    if(!uiPreserved||check!=sceneOutput)warpAbort("latewarp_hud_input_ownership_unconfirmed");
+    size_t opaque=0,partial=0,clear=0,opaqueOk=0,partialOk=0,clearOk=0,alphaOk=0;
+    for(size_t i=0;i<count;++i){
+        const auto a=fixed[i]>>24;
+        const bool matched=rgbNear(actual[i],blendReference(sceneOutput[i],fixed[i]));
+        alphaOk+=(actual[i]>>24)==255u;
+        if(a==255){++opaque;opaqueOk+=matched;}
+        else if(a){++partial;partialOk+=matched;}
+        else{++clear;clearOk+=matched;}
+    }
+    std::printf("latewarp_external_hud opaque=%zu matched=%zu partial=%zu matched=%zu clear=%zu matched=%zu alpha_ok=%zu inputs_preserved=1\n",
+        opaque,opaqueOk,partial,partialOk,clear,clearOk,alphaOk);
+    // All output pixels must match within the existing RGB tolerance.
+    return opaque&&partial&&clear&&opaque==opaqueOk&&partial==partialOk&&clear==clearOk&&alphaOk==count;
+}
+bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const fs::path& warp,bool reverseZ,bool grouped=false,bool externalHud=false) {
     // Same geometry, no HUD, static depth, a high-contrast deterministic scene.
     // Only the target camera changes between the two evaluations.
     std::array<WarpSurface,5> s{}; // scene, transparent UI, depth, motion, output
@@ -400,7 +442,7 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
         XMMatrixPerspectiveFovLH(fov,aspect,0.1f,100.f));
     constexpr float tx=.12f;
     std::vector<uint32_t> ui(count,0),motion(count,0),translation(count);
-    if(grouped&&!translationPreflight(scene,tx,projection)){std::puts("latewarp_translation_cpu_control_refused");return false;}
+    if((grouped||externalHud)&&!translationPreflight(scene,tx,projection)){std::puts("latewarp_translation_cpu_control_refused");return false;}
     auto pinned=[&](){bool exact=false;return modules(sr,warp,exact)&&exact;};
     if(!pinned())return false;
     fc4warp::D3D11Feature feature;
@@ -422,17 +464,17 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
     if(!made||!pinned())warpAbort("latewarp_create_inconclusive");
     warpRetire(d,c,q.Get());
     bool good=true;
-    if(grouped){
+    if(grouped||externalHud){
         for(UINT y=0;y<testH;++y)for(UINT x=0;x<testW;++x){
             const float z=y<testH/2?2.f:8.f;
             depth[size_t(y)*testW+x]=-projection._33+projection._43/z;
         }
         c->UpdateSubresource(s[2].tex.Get(),0,nullptr,depth.data(),testW*4u,0);
     }
-    for(unsigned frame=0;frame<(grouped?5u:2u);++frame) {
+    for(unsigned frame=externalHud?2u:0u;frame<(externalHud?3u:grouped?5u:2u);++frame) {
         c->ClearState();
         c->UpdateSubresource(s[4].tex.Get(),0,nullptr,marker.data(),testW*4u,0);
-        XMStoreFloat4x4(&target,grouped&&frame>=2?XMMatrixTranslation(tx,0.f,0.f):
+        XMStoreFloat4x4(&target,(externalHud||(grouped&&frame>=2))?XMMatrixTranslation(tx,0.f,0.f):
             XMMatrixRotationY(frame?XMConvertToRadians(3.f):0.f));
         if(grouped){
             for(UINT y=0;y<testH;++y)for(UINT x=0;x<testW;++x){
@@ -473,19 +515,24 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
             frame,count,unchanged,changed,unwritten,inputsOk?1:0);
         // A changed read-only input is an ownership/contract violation,
         // not a merely inconclusive geometric result. Stop immediately.
-        if(grouped&&!inputsOk)warpAbort("latewarp_input_ownership_unconfirmed");
-        bool frameGood=inputsOk&&!unwritten&&(frame?changed>count/100:unchanged>count*95/100);
+        if((grouped||externalHud)&&!inputsOk)warpAbort("latewarp_input_ownership_unconfirmed");
+        bool frameGood=inputsOk&&!unwritten&&(externalHud?unchanged<count*99/100:frame?changed>count/100:unchanged>count*95/100);
         if(reverseZ&&frame==1){
             const auto score=rotationScore(scene,output,target,projection);
             std::printf("latewarp_dunia_rotation_reference eligible=%zu matched=%zu\n",score.eligible,score.matched);
             frameGood=frameGood&&score.eligible>count/100&&score.matched*100>=score.eligible*80;
         }
-        if(grouped&&frame==2){
+        if((grouped||externalHud)&&frame==2){
             const auto nearScore=translationScore(scene,output,tx,projection,false),farScore=translationScore(scene,output,tx,projection,true);
             std::printf("latewarp_dunia_depth_translation near_eligible=%zu near_matched=%zu far_eligible=%zu far_matched=%zu\n",
                 nearScore.eligible,nearScore.matched,farScore.eligible,farScore.matched);
             frameGood=frameGood&&nearScore.eligible>count/100&&farScore.eligible>count/100&&nearScore.matched*100>=nearScore.eligible*80&&farScore.matched*100>=farScore.eligible*80;
             translation=output;
+            if(externalHud){
+                const bool composed=frameGood&&externalHudCheck(d,c,q.Get(),s[4],output);
+                std::printf("latewarp_external_hud_case passed=%d\n",composed?1:0);
+                frameGood=frameGood&&composed;
+            }
         }
         if(grouped&&frame==3){
             size_t opaque=0,opaqueOk=0,partial=0,partialOk=0,clear=0,clearOk=0;
@@ -532,6 +579,10 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
         std::puts(good?"latewarp_dunia_grouped_retired_candidate":"latewarp_dunia_grouped_synthetic_inconclusive");
         return good;
     }
+    if(externalHud){
+        std::puts(good?"latewarp_external_hud_retired_candidate":"latewarp_external_hud_inconclusive");
+        return good;
+    }
     std::puts(reverseZ?(good?"latewarp_dunia_reverse_z_rotation_positive_only":"latewarp_dunia_reverse_z_rotation_inconclusive"):
         (good?"latewarp_public_synthetic_camera_response_positive_only":"latewarp_public_synthetic_camera_response_inconclusive"));
     return good;
@@ -539,14 +590,15 @@ bool warpExecute(ID3D11Device* d,ID3D11DeviceContext* c,const fs::path& sr,const
 #endif
 int run(int argc,wchar_t** argv) {
     const bool grouped=argc==6&&std::wstring_view(argv[5])==L"--evaluate-dunia-grouped";
-    const bool reverseZ=grouped||(argc==6&&std::wstring_view(argv[5])==L"--evaluate-dunia-reverse-z");
+    const bool externalHud=argc==6&&std::wstring_view(argv[5])==L"--evaluate-dunia-external-hud";
+    const bool reverseZ=grouped||externalHud||(argc==6&&std::wstring_view(argv[5])==L"--evaluate-dunia-reverse-z");
     const bool execute=reverseZ||(argc==6&&std::wstring_view(argv[5])==L"--evaluate-public-d3d11");
 #ifndef FC4_LATEWARP_PUBLIC_EXECUTION
     if(execute){std::puts("latewarp_public_execution_not_built");return 2;}
 #endif
     const bool initialized=execute||(argc==6&&std::wstring_view(argv[5])==L"--initialized-discovery");
     if((argc!=5&&!initialized)||std::wstring_view(argv[1])!=L"--confirm-authorized-latewarp-use") {
-        std::puts("Usage: fc4_private_latewarp_discovery --confirm-authorized-latewarp-use <own-project-guid> <trusted-runtime-dir> <empty-private-data-dir> [--initialized-discovery|--evaluate-public-d3d11|--evaluate-dunia-reverse-z|--evaluate-dunia-grouped]");
+        std::puts("Usage: fc4_private_latewarp_discovery --confirm-authorized-latewarp-use <own-project-guid> <trusted-runtime-dir> <empty-private-data-dir> [--initialized-discovery|--evaluate-public-d3d11|--evaluate-dunia-reverse-z|--evaluate-dunia-grouped|--evaluate-dunia-external-hud]");
         return 2;
     }
     std::string project;
@@ -632,7 +684,7 @@ int run(int argc,wchar_t** argv) {
     if(execute&&srAfter&&srCap&&warpBefore&&warpAfter&&exactAfterDiscovery&&exact){
         // Once initialized, an exception in the isolated feature path
         // must not unwind COM/SDK owners with uncertain retirement.
-        try{executed=warpExecute(device.Get(),context.Get(),sr,warp,reverseZ,grouped);}
+        try{executed=warpExecute(device.Get(),context.Get(),sr,warp,reverseZ,grouped,externalHud);}
         catch(...){warpAbort("latewarp_execution_ownership_unconfirmed");}
     }
 #endif
@@ -645,6 +697,7 @@ int run(int argc,wchar_t** argv) {
         // Global positive marker only after successful release, shutdown,
         // device check and final module verification. Never on partial log.
         if(grouped&&executed&&deviceHealthy)std::puts("latewarp_dunia_grouped_synthetic_positive_only");
+        if(externalHud&&executed&&deviceHealthy)std::puts("latewarp_dunia_external_hud_positive_only");
         std::puts("public_d3d11_execution_candidate; no FC4 game, late input sampling or latency validation");
         return executed&&deviceHealthy?0:14;
     }
