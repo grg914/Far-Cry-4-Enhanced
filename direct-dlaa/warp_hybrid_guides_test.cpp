@@ -156,27 +156,38 @@ bool photometricPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
         if(i<2&&FAILED(d->CreateShaderResourceView(t[i].Get(),nullptr,srv[i].GetAddressOf())))return false;
     }
     if(FAILED(d->CreateUnorderedAccessView(t[2].Get(),nullptr,uav.GetAddressOf())))return false;
-    ComPtr<ID3D11Texture2D> white,whiteRead;
+    ComPtr<ID3D11Texture2D> white,whiteRead,priorWhite;
+    ComPtr<ID3D11ShaderResourceView> priorWhiteSrv;
     ComPtr<ID3D11ShaderResourceView> whiteSrv;ComPtr<ID3D11UnorderedAccessView> whiteUav;
     td.Width=td.Height=1;td.Usage=D3D11_USAGE_DEFAULT;td.CPUAccessFlags=0;
     td.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
     if(FAILED(d->CreateTexture2D(&td,nullptr,white.GetAddressOf()))||FAILED(d->CreateShaderResourceView(white.Get(),nullptr,whiteSrv.GetAddressOf()))||
        FAILED(d->CreateUnorderedAccessView(white.Get(),nullptr,whiteUav.GetAddressOf())))return false;
+    const P priorInit{.25f,0,0,1};D3D11_SUBRESOURCE_DATA init{};init.pSysMem=priorInit.data();init.SysMemPitch=sizeof(P);
+    if(FAILED(d->CreateTexture2D(&td,&init,priorWhite.GetAddressOf()))||FAILED(d->CreateShaderResourceView(priorWhite.Get(),nullptr,priorWhiteSrv.GetAddressOf())))return false;
     td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;td.BindFlags=0;
     if(FAILED(d->CreateTexture2D(&td,nullptr,whiteRead.GetAddressOf())))return false;
     struct Constants{NrGuardParameters p;float white,detail,color,pad;};
     D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(Constants);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     ComPtr<ID3D11Buffer> cb;if(FAILED(d->CreateBuffer(&bd,nullptr,cb.GetAddressOf())))return false;
-    auto meter=[&](float fixed,float& value){
-        Constants p{nrGuardParameters(),fixed,1,1,0};c->UpdateSubresource(cb.Get(),0,nullptr,&p,0,0);
+    auto meter=[&](float fixed,float& value,bool history=false){
+        Constants p{nrGuardParameters(),fixed,1,1,history?1.f:0.f};c->UpdateSubresource(cb.Get(),0,nullptr,&p,0,0);
         c->CSSetConstantBuffers(0,1,cb.GetAddressOf());c->CSSetShader(shaders[2].Get(),nullptr,0);
-        c->CSSetShaderResources(0,1,srv[0].GetAddressOf());c->CSSetUnorderedAccessViews(0,1,whiteUav.GetAddressOf(),nullptr);
+        c->CSSetShaderResources(0,1,srv[0].GetAddressOf());
+        if(history)c->CSSetShaderResources(2,1,priorWhiteSrv.GetAddressOf());
+        c->CSSetUnorderedAccessViews(0,1,whiteUav.GetAddressOf(),nullptr);
         c->Dispatch(1,1,1);c->ClearState();c->CopyResource(whiteRead.Get(),white.Get());
         D3D11_MAPPED_SUBRESOURCE map{};if(FAILED(c->Map(whiteRead.Get(),0,D3D11_MAP_READ,0,&map)))return false;
         std::memcpy(&value,map.pData,sizeof(value));c->Unmap(whiteRead.Get(),0);return std::isfinite(value);
     };
-    float measured=0;
-    if(!meter(0.f,measured)||measured<.25f||measured>8.f||!meter(2.f,measured)||measured!=2.f||!meter(1.f,measured)||measured!=1.f)return false;
+    float measured=0,unsmoothed=0;
+    if(!meter(0.f,unsmoothed)||unsmoothed<=.25f||unsmoothed>8.f||!meter(0.f,measured,true)||
+        measured<=.25f||measured>=unsmoothed||measured>.25f*std::exp2(.0801f))return false;
+    if(!meter(2.f,measured,true)||measured!=2.f||!meter(1.f,measured)||measured!=1.f)return false;
+    std::array<P,w> black{};c->UpdateSubresource(t[0].Get(),0,nullptr,black.data(),sizeof(black),0);
+    if(!meter(0.f,measured,true)||measured!=.25f||!meter(0.f,measured)||measured!=1.f)return false;
+    c->UpdateSubresource(t[0].Get(),0,nullptr,original.data(),sizeof(original),0);
+    if(!meter(1.f,measured)||measured!=1.f)return false;
     auto run=[&](unsigned phase,NrGuardParameters p,std::array<P,w>& output,float detail=1.f,float color=1.f){
         Constants params{p,1.f,detail,color,0};c->UpdateSubresource(cb.Get(),0,nullptr,&params,0,0);
         c->CSSetConstantBuffers(0,1,cb.GetAddressOf());c->CSSetShader(shaders[phase].Get(),nullptr,0);

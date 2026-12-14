@@ -33,6 +33,9 @@ constexpr NrPhotoControls nrPhotoControls(std::uint32_t p=288u) noexcept {
     if(p>511u||w>4||d>4||c>4)return {1.f,1.f,1.f};
     return {whites[w],d*.25f,c*.25f};
 }
+constexpr bool nrTransferActive(bool photo,std::uint32_t p) noexcept {
+    const auto c=nrPhotoControls(p);return !photo||c.detail>0.f||c.color>0.f;
+}
 // The Moteur scene is already display-referred, not a verified linear
 // HDR source. Never silently apply the HDR encoder to that route.
 constexpr bool nrPhotometricAllowed(int requested,bool ldr) noexcept {return requested==1&&!ldr;}

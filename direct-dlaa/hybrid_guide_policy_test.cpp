@@ -94,6 +94,10 @@ int main(){
     if(nrModelPresetValue(2,true)!=2||nrModelPresetValue(2,false)!=0||nrModelPresetValue(3,true)!=0)return 31;
     if(!nrDeferredPreAllowed(1,true,false)||nrDeferredPreAllowed(1,true,true)||nrDeferredPreAllowed(1,false,false)||
        nrPassCount(1,true)!=2||nrPassCount(1,false)!=1||nrPassCount(2,true)!=1)return 32;
+    for(int d=0;d<5;++d)for(int c=0;c<5;++c){
+        const auto p=nrPhotoPack(0,d,c);
+        if(nrTransferActive(true,p)!=(d!=0||c!=0)||!nrTransferActive(false,p))return 33;
+    }
     setNrPhotoPreferences(0,4,4);
     setNrModelPreferences(4,4,0,0);
     setNrGuardPreferences(1,1,1);

@@ -10,7 +10,7 @@ Texture2D<float4> Reference:register(t0);
 Texture2D<float4> Candidate:register(t1);
 Texture2D<float4> WhiteMeter:register(t2);
 RWTexture2D<float4> Result:register(u0);
-cbuffer Guard:register(b0){float Strength;float Limit;float FadeStart;float FadeEnd;float FixedWhite;float DetailTransfer;float ColorTransfer;float Padding;};
+cbuffer Guard:register(b0){float Strength;float Limit;float FadeStart;float FadeEnd;float FixedWhite;float DetailTransfer;float ColorTransfer;float PreviousWhiteValid;};
 static const float3 Luma=float3(.2126,.7152,.0722);
 groupshared float2 MeterSum[64];
 float peak3(float3 v){return max(v.r,max(v.g,v.b));}
@@ -34,7 +34,7 @@ float3 proxy(float3 positive){
 }
 // Meter a bounded stratified sample of the scene. One group, no CPU
 // readback and no dependence on presentation or Reflex. Fixed mode is
-// exactly reproducible; auto is spatial, not temporally adapted yet.
+// exactly reproducible; auto adapts using only the previous retired meter.
 [numthreads(64,1,1)]
 void meter(uint lane:SV_GroupIndex){
     uint w,h;Reference.GetDimensions(w,h);
@@ -58,6 +58,15 @@ void meter(uint lane:SV_GroupIndex){
     if(lane==0){
         float white=FixedWhite>0?FixedWhite:MeterSum[0].y>0?
             clamp(exp2(MeterSum[0].x/MeterSum[0].y)*(0.82/0.18),.25,8.0):1.0;
+        if(FixedWhite<=0&&PreviousWhiteValid>0.5){
+            float prior=WhiteMeter.Load(int3(0,0,0)).r;
+            if(isfinite(prior)&&prior>=.25&&prior<=8.0){
+                // Empty/dark metering must not pull exposure to an arbitrary
+                // default. Limit both the fractional step and stops/frame.
+                if(MeterSum[0].y==0)white=prior;
+                else white=clamp(exp2(log2(prior)+clamp((log2(white)-log2(prior))*.125,-.08,.08)),.25,8.0);
+            }
+        }
         Result[uint2(0,0)]=float4(white,0,0,1);
     }
 }
@@ -85,7 +94,7 @@ void resolve(uint3 id:SV_DispatchThreadID){
     float3 n=Candidate.Load(int3(id.xy,0)).rgb;
     // Preserve negative HDR samples, invalid output, original alpha,
     // and exact identity; no replacement of scene exposure/white point.
-    if(Strength==0||!all(isfinite(r.rgb))||any(r.rgb<0)||
+    if(Strength==0||(DetailTransfer==0&&ColorTransfer==0)||!all(isfinite(r.rgb))||any(r.rgb<0)||
        !all(isfinite(n))||any(n<0)||any(n>1)){
         Result[id.xy]=r;return;
     }

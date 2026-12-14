@@ -288,7 +288,7 @@ struct NrHdrGuard12 {
         l->ClearUnorderedAccessViewFloat(gpu,cpu->GetCPUDescriptorHandleForHeapStart(),raw,bad,0,nullptr);
         D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;b.UAV.pResource=raw;l->ResourceBarrier(1,&b);return true;
     }
-    bool record(ID3D12Device* d,ID3D12GraphicsCommandList* l,ID3D12Resource* ref,ID3D12Resource* raw,ID3D12Resource* out,NrGuardParameters settings,ID3D12Resource* white=nullptr,NrPhotoControls photo=nrPhotoControls(),NrGrid grid=NrGrid::same) noexcept {
+    bool record(ID3D12Device* d,ID3D12GraphicsCommandList* l,ID3D12Resource* ref,ID3D12Resource* raw,ID3D12Resource* out,NrGuardParameters settings,ID3D12Resource* white=nullptr,NrPhotoControls photo=nrPhotoControls(),NrGrid grid=NrGrid::same,float historyValid=0.f) noexcept {
         if(!d||!l||!ref||!raw||!out||ref==raw||ref==out||raw==out||!heap||!pipeline||!root)return false;
         const auto a=ref->GetDesc(),b=raw->GetDesc(),c=out->GetDesc();
         const bool meter=grid==NrGrid::meter,down=grid==NrGrid::downsample,residual=grid==NrGrid::residual;
@@ -314,7 +314,7 @@ struct NrHdrGuard12 {
         ID3D12DescriptorHeap* heaps[]{heap.Get()};l->SetDescriptorHeaps(1,heaps);
         l->SetComputeRootSignature(root.Get());l->SetPipelineState(pipeline.Get());
         l->SetComputeRootDescriptorTable(0,heap->GetGPUDescriptorHandleForHeapStart());
-        const NrPhotoConstants constants{settings,photo.white,photo.detail,photo.color,0.f};
+        const NrPhotoConstants constants{settings,photo.white,photo.detail,photo.color,historyValid};
         l->SetComputeRoot32BitConstants(1,8,&constants,0);
         l->Dispatch(meter?1u:(UINT(c.Width)+7)/8,meter?1u:(c.Height+7)/8,1);return true;
     }
@@ -384,6 +384,7 @@ public:
                     const auto p=nrPhotoControls(photo);char line[160];
                     std::snprintf(line,sizeof(line),"hybrid_nr_photo white=%.2f detail=%.2f color=%.2f sr_reset=1\r\n",double(p.white),double(p.detail),double(p.color));note(line);}
             }
+            if(first_||effective.reset||!runNr())whiteHistoryValid_=false;
             current_=&effective;
             const bool audit=first_||effective.reset;
             // A zero mix is exactly SR-only, even for the post route. Keep
@@ -395,6 +396,10 @@ public:
             // The existing SR roundtrip follows the queued warp return.
             // Retire its separate slot before the next warp preparation.
             if(transport_->pollWarp()!=S_OK)return stop(E_FAIL);
+            if(photometric_&&runNr()){
+                if(!transport_->retired()||!nrWhite_||!nrWhiteHistory_)return stop(E_FAIL);
+                nrWhite_.Swap(nrWhiteHistory_);whiteHistoryValid_=true;
+            }
             if(qualifyNr_&&(!transport_->retired()||!auditRawNr(effective.reset||first_)))return stop(E_FAIL);
             if(audit) {char line[128]{};std::snprintf(line,sizeof(line),"hybrid_output_rgb_audit pixels=%llu invalid_or_poison=0\r\n",static_cast<unsigned long long>(transport_->auditedPixels()));note(line);}
             if(first_)note(!nrEnabled_?"hybrid_backend_first_evaluation_retired sr_only\r\n":post_?"hybrid_backend_first_evaluation_retired post\r\n":"hybrid_backend_first_evaluation_retired pre\r\n");
@@ -540,7 +545,7 @@ private:
         // and descriptor heaps. Same NGX session/device remains resident.
         expansion_=NrMotionExpand12{};
         postGuides_=PostGuides12{};
-        motion_.Reset();intermediate_.Reset();postDepth_.Reset();nrRaw_.Reset();nrProxy_.Reset();nrWhite_.Reset();nrSmallBase_.Reset();nrSmallAnswer_.Reset();nrRaw2_.Reset();nrPassInput_.Reset();nrSecond_=NrHdrGuard12{};nrPassClamp_=NrHdrGuard12{};nrGuard_=NrHdrGuard12{};nrEncoder_=NrHdrGuard12{};nrMeter_=NrHdrGuard12{};nrDown_=NrHdrGuard12{};nrResidual_=NrHdrGuard12{};
+        motion_.Reset();intermediate_.Reset();postDepth_.Reset();nrRaw_.Reset();nrProxy_.Reset();nrWhite_.Reset();nrWhiteHistory_.Reset();whiteHistoryValid_=false;nrSmallBase_.Reset();nrSmallAnswer_.Reset();nrRaw2_.Reset();nrPassInput_.Reset();nrSecond_=NrHdrGuard12{};nrPassClamp_=NrHdrGuard12{};nrGuard_=NrHdrGuard12{};nrEncoder_=NrHdrGuard12{};nrMeter_=NrHdrGuard12{};nrDown_=NrHdrGuard12{};nrResidual_=NrHdrGuard12{};
         nrReadback_.Reset();nrFirstReadback_.Reset();nrPrior_.clear();nrAuditFrame_=0;nrLayout_={};nrReadbackBytes_=0;
         first_=true;return modules(true);
     }
@@ -640,7 +645,7 @@ private:
     UINT modelHeight()const noexcept{return post_&&!reduced_?oh_:h_;}
     bool allocateFeatures() {
         auto* d12=transport_->device12();
-        if(!d12||nrMap_||srMap_||nr_||sr_||motion_||intermediate_||postDepth_||nrRaw_||nrProxy_||nrWhite_||nrSmallBase_||nrSmallAnswer_||nrRaw2_||nrPassInput_||nrMap2_||nr2_)return false;
+        if(!d12||nrMap_||srMap_||nr_||sr_||motion_||intermediate_||postDepth_||nrRaw_||nrProxy_||nrWhite_||nrWhiteHistory_||nrSmallBase_||nrSmallAnswer_||nrRaw2_||nrPassInput_||nrMap2_||nr2_)return false;
         if(!ok(NVSDK_NGX_D3D12_GetCapabilityParameters(&nrMap_))||!nrMap_)return false;
         int srAvailable=0;
         if(!ok(NVSDK_NGX_Parameter_GetI(nrMap_,NVSDK_NGX_Parameter_SuperSampling_Available,&srAvailable))||srAvailable!=1)return false;
@@ -661,6 +666,7 @@ private:
             (!photometric_||(privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrProxy_)&&
                 nrEncoder_.open(d12,nrRaw_.Get(),nrPhotometricShader,"encode")&&
                 privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,1,1,nrWhite_)&&
+                privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,1,1,nrWhiteHistory_)&&
                 nrMeter_.open(d12,nrRaw_.Get(),nrPhotometricShader,"meter")))&&
             (!reduced_||(privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrSmallBase_)&&
                 nrDown_.open(d12,nrRaw_.Get(),nrReducedShader,"downsample")))&&
@@ -817,7 +823,8 @@ private:
             auto* white=nrWhite_.Get();if(!white)return false;
             const auto photo=nrPhotoControls(photoSnapshot_);
             transition(list,white,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            if(!nrMeter_.record(device,list,color,raw,white,settings,nullptr,photo,NrGrid::meter))return false;
+            if(!nrMeter_.record(device,list,color,raw,white,settings,whiteHistoryValid_?nrWhiteHistory_.Get():nullptr,
+                                photo,NrGrid::meter,whiteHistoryValid_?1.f:0.f))return false;
             transition(list,white,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             transition(list,proxy,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             // A separate descriptor heap/PSO prevents CPU overwriting
@@ -862,7 +869,7 @@ private:
         return copyRawNr(list,raw)&&nrGuard_.record(device,list,color,raw,out,settings,photometric_?nrWhite_.Get():nullptr,nrPhotoControls(photoSnapshot_));
     }
     bool runNr() const noexcept {
-        return nrEnabled_ && nrGuardParameters(guardSnapshot_).strength>0.f;
+        return nrEnabled_ && nrGuardParameters(guardSnapshot_).strength>0.f&&nrTransferActive(photometric_,photoSnapshot_);
     }
     static HRESULT recordFirst(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
         auto& b=*static_cast<HybridPreBackend*>(self);
@@ -912,7 +919,7 @@ private:
         }catch(...){return E_FAIL;}
     }
     HybridTransport* transport_{};ComPtr<ID3D11DeviceContext> context_;
-    ComPtr<ID3D12Resource> motion_,intermediate_,postDepth_,nrRaw_,nrProxy_,nrWhite_,nrSmallBase_,nrSmallAnswer_,nrRaw2_,nrPassInput_;NrMotionExpand12 expansion_;PostGuides12 postGuides_;NrHdrGuard12 nrGuard_,nrEncoder_,nrMeter_,nrDown_,nrResidual_,nrSecond_,nrPassClamp_;
+    ComPtr<ID3D12Resource> motion_,intermediate_,postDepth_,nrRaw_,nrProxy_,nrWhite_,nrWhiteHistory_,nrSmallBase_,nrSmallAnswer_,nrRaw2_,nrPassInput_;NrMotionExpand12 expansion_;PostGuides12 postGuides_;NrHdrGuard12 nrGuard_,nrEncoder_,nrMeter_,nrDown_,nrResidual_,nrSecond_,nrPassClamp_;
     fc4::VerifiedFile srPin_,nrPin_,warpPin_;fs::path srPath_,nrPath_,warpPath_;std::wstring directory_,data_;
     std::string project_;const wchar_t* paths_[1]{};NVSDK_NGX_FeatureCommonInfo common_{};
     NVSDK_NGX_Parameter* nrMap_{},*srMap_{},*warpMap_{},*nrMap2_{};NVSDK_NGX_Handle* nr_{},*sr_{},*warp_{},*nr2_{};
@@ -920,7 +927,7 @@ private:
     unsigned warpFrame_{},warpPendingFrame_{};bool warpDiscovered_{};
     ComPtr<ID3D12Resource> nrReadback_,nrFirstReadback_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT nrLayout_{};
     UINT64 nrReadbackBytes_{};unsigned nrAuditFrame_{};std::vector<std::uint16_t> nrPrior_;
-    bool qualifyNr_{},continuousNr_{},photometric_{},reduced_{},deferred_{};
+    bool qualifyNr_{},continuousNr_{},photometric_{},reduced_{},deferred_{},whiteHistoryValid_{};
     unsigned modelPreset_{},passes_{1};
     std::uint32_t guardSnapshot_{UINT32_MAX},modelSnapshot_{UINT32_MAX},photoSnapshot_{UINT32_MAX};
     const BackendInputs* current_{};UINT w_{},h_{},ow_{},oh_{};
