@@ -69,6 +69,7 @@ struct Settings {
     int nrWhitePoint{0}; // fixed 1, auto, fixed .5 / 2 / 4
     int nrDetailTransfer{4}; // luminance contribution 0..100%
     int nrColorTransfer{4}; // chroma contribution 0..100%
+    int nrResolution{0}; // 0 placement native, 1 render extent on photometric Post-SR
     int waterColor{0}; // Pass 273: vibrant water package of the owner's Golden Path file: 0 game, 1 on (next launch, fc4e_mods.ps1)
 };
 
@@ -91,8 +92,8 @@ HRESULT install(const Settings& active, bool diagnostic = false) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 53;
-// Row 0..52 of an entry index, false for the game's own entries.
+constexpr int kRows = 54;
+// Row 0..53 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
 Settings withValue(Settings s, int row, int value) noexcept;

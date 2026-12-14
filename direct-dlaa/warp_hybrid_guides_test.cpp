@@ -2,6 +2,7 @@
 #include "hybrid_guide_policy.hpp"
 #include "nr_hdr_guard_policy.hpp"
 #include "nr_photometric_shader.hpp"
+#include "nr_reduced_shader.hpp"
 #include "latewarp_display_guides.hpp"
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -214,6 +215,54 @@ bool photometricPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
     std::puts("NR photometric encode/resolve: bounded proxy, identity, zero mix, signed/poison refusal and stronger correction passed.");
     return true;
 }
+bool reducedPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
+    using P=std::array<float,4>;constexpr UINT w=6,h=6,sw=4,sh=4;
+    std::array<P,w*h> original{},out{};
+    std::array<P,sw*sh> small{},answer{};
+    for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){const float v=.1f+.02f*((x+y)%2);original[y*w+x]={v,v*.5f,v*.25f,.25f};}
+    original[0]={-.25f,.1f,.05f,.75f};
+    ComPtr<ID3D11ComputeShader> shader[2];const char* entries[]{"downsample","residual"};
+    for(unsigned i=0;i<2;++i){ComPtr<ID3DBlob> code;
+        if(FAILED(D3DCompile(nrReducedShader,sizeof(nrReducedShader)-1,nullptr,nullptr,nullptr,entries[i],"cs_5_0",0,0,code.GetAddressOf(),nullptr))||
+           FAILED(d->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,shader[i].GetAddressOf())))return false;
+    }
+    ComPtr<ID3D11Texture2D> t[6];ComPtr<ID3D11ShaderResourceView> sr[3];ComPtr<ID3D11UnorderedAccessView> ur[2];
+    for(unsigned i=0;i<6;++i){
+        D3D11_TEXTURE2D_DESC td{};td.Width=(i==1||i==2||i==4)?sw:w;td.Height=(i==1||i==2||i==4)?sh:h;
+        td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;td.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
+        td.Usage=i>=4?D3D11_USAGE_STAGING:D3D11_USAGE_DEFAULT;td.CPUAccessFlags=i>=4?D3D11_CPU_ACCESS_READ:0;
+        td.BindFlags=i==0||i==2?D3D11_BIND_SHADER_RESOURCE:i==1?(D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS):i==3?D3D11_BIND_UNORDERED_ACCESS:0;
+        D3D11_SUBRESOURCE_DATA init{};init.pSysMem=original.data();init.SysMemPitch=w*sizeof(P);
+        if(FAILED(d->CreateTexture2D(&td,i==0?&init:nullptr,t[i].GetAddressOf())))return false;
+        if(i<3&&FAILED(d->CreateShaderResourceView(t[i].Get(),nullptr,sr[i].GetAddressOf())))return false;
+        if((i==1||i==3)&&FAILED(d->CreateUnorderedAccessView(t[i].Get(),nullptr,ur[i/2].GetAddressOf())))return false;
+    }
+    D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(NrGuardParameters);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    ComPtr<ID3D11Buffer> cb;if(FAILED(d->CreateBuffer(&bd,nullptr,cb.GetAddressOf())))return false;
+    const auto p=nrGuardParameters(nrGuardPack(4,6,1));
+    auto run=[&](unsigned phase,P* dst,UINT dw,UINT dh){
+        c->UpdateSubresource(cb.Get(),0,nullptr,&p,0,0);c->CSSetConstantBuffers(0,1,cb.GetAddressOf());
+        ID3D11ShaderResourceView* reads[]{sr[0].Get(),phase?sr[1].Get():nullptr,phase?sr[2].Get():nullptr};
+        c->CSSetShaderResources(0,3,reads);c->CSSetUnorderedAccessViews(0,1,ur[phase].GetAddressOf(),nullptr);
+        c->CSSetShader(shader[phase].Get(),nullptr,0);c->Dispatch(1,1,1);c->ClearState();c->CopyResource(t[4+phase].Get(),t[phase?3:1].Get());
+        D3D11_MAPPED_SUBRESOURCE map{};if(FAILED(c->Map(t[4+phase].Get(),0,D3D11_MAP_READ,0,&map)))return false;
+        bool ok=map.pData&&map.RowPitch>=dw*sizeof(P);
+        if(ok)for(UINT y=0;y<dh;++y)std::memcpy(dst+y*dw,static_cast<const unsigned char*>(map.pData)+y*map.RowPitch,dw*sizeof(P));
+        c->Unmap(t[4+phase].Get(),0);return ok;
+    };
+    if(!run(0,small.data(),sw,sh))return false;
+    // First area is [0,1.5]^2, exact weights 1,.5,.5,.25.
+    if(std::abs(small[0][0]-(original[0][0]+.5f*original[1][0]+.5f*original[w][0]+.25f*original[w+1][0])/2.25f)>1e-6f)return false;
+    c->UpdateSubresource(t[2].Get(),0,nullptr,small.data(),sw*sizeof(P),0);
+    if(!run(1,out.data(),w,h)||out!=original)return false;
+    answer=small;for(auto& px:answer)if(px[0]>=0)px[0]+=.04f;
+    c->UpdateSubresource(t[2].Get(),0,nullptr,answer.data(),sw*sizeof(P),0);
+    if(!run(1,out.data(),w,h)||out[0]!=original[0]||out[w*h-1][0]<=original[w*h-1][0])return false;
+    for(unsigned i=0;i<w*h;++i)if(out[i][3]!=original[i][3]||!std::isfinite(out[i][0])||
+       std::abs(out[i][0]-original[i][0])>.04001f)return false;
+    std::puts("NR reduced Post-SR: area base, identity residual, full-resolution detail and alpha passed.");
+    return true;
+}
 bool displayRun(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11ComputeShader* savedShader,UINT w,UINT h,UINT ow,UINT oh) {
     c->ClearState();
     std::vector<float> depth(size_t(w)*h);
@@ -287,6 +336,7 @@ int main(){
        FAILED(d->CreateComputeShader(rasterCode->GetBufferPointer(),rasterCode->GetBufferSize(),nullptr,raster.GetAddressOf())))return 3;
     if(!guardPixels(d.Get(),c.Get(),guardCode.Get()))return 5;
     if(!photometricPixels(d.Get(),c.Get()))return 6;
+    if(!reducedPixels(d.Get(),c.Get()))return 7;
     for(float dx:{-.5f,-.25f,0.f,.25f,.5f})
         if(!run(d.Get(),c.Get(),raster.Get(),17,11,34,22,dx,-dx))return 4;
     // Keep the actual compiled shader explicit for every geometry case.

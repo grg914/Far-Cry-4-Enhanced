@@ -112,7 +112,8 @@ constexpr SettingField kFields[] = {
     {"nr_model_skin", &Settings::nrModelSkin, 5},
     {"nr_white_point", &Settings::nrWhitePoint, 4},
     {"nr_detail_transfer", &Settings::nrDetailTransfer, 4},
-    {"nr_color_transfer", &Settings::nrColorTransfer, 4}
+    {"nr_color_transfer", &Settings::nrColorTransfer, 4},
+    {"nr_resolution", &Settings::nrResolution, 1}
 };
 static_assert(sizeof(kFields)/sizeof(kFields[0]) == kRows, "every menu row must persist");
 }
@@ -356,7 +357,7 @@ int gLaunchDx12 = 0;          // Pass 269: Direct3D 12 presentation this launch 
 int gLaunchLighting = 0;      // Pass 273: Golden Path lighting / water packages (patch_hd) this launch started with
 int gLaunchWaterColor = 0;
 bool gLaunchDiagnostic = false;
-int gLaunchNr = 0, gLaunchNrPhotometric = 0;
+int gLaunchNr = 0, gLaunchNrPhotometric = 0, gLaunchNrResolution = 0;
 bool gLaunchMenuHybrid = false;
 int gLaunchRoute = 0;         // Pass 271: DLSS method this launch runs with
 std::atomic<bool> gBroken{false};
@@ -414,6 +415,7 @@ const wchar_t* const kNrLimit[]={L"5 %",L"10 %",L"20 %",L"40 %",L"60 %",L"80 %",
 const wchar_t* const kNrHighlights[]={L"Forte",L"Standard",L"L\u00e9g\u00e8re"};
 const wchar_t* const kNrMethod[]={L"Classique",L"Photom\u00e9trique (exp\u00e9rimental)"};
 const wchar_t* const kNrSkin[]={L"Auto",L"0 %",L"25 %",L"50 %",L"75 %",L"100 %"};
+const wchar_t* const kNrResolution[]={L"Native (Pre/Post)",L"R\u00e9solution du rendu (Post-SR)"};
 const wchar_t* const kNrWhite[]={L"Fixe (1,0)",L"Auto (exp\u00e9rimental)",L"Fixe (0,5)",L"Fixe (2,0)",L"Fixe (4,0)"};
 const wchar_t* const kLatewarpRequest[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9 (en attente)"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
@@ -529,6 +531,8 @@ void addRows() noexcept {
         L"Part de la correction de luminance du mod\u00e8le dans le rendu photom\u00e9trique. En direct.",kNrStrength,5,gShown.nrDetailTransfer);
     addSelector(kFirstIndex + 52,L"DLSS NR - transfert de couleurs",
         L"Part de la correction chromatique. 0 % conserve la teinte du jeu, ind\u00e9pendamment des d\u00e9tails. En direct.",kNrStrength,5,gShown.nrColorTransfer);
+    addSelector(kFirstIndex + 53,L"DLSS NR - r\u00e9solution du mod\u00e8le",
+        L"Post-SR photom\u00e9trique : calcule le NR \u00e0 la r\u00e9solution du rendu, conserve la sortie DLSS et agrandit seulement sa correction. Pre-SR conserve sa taille native. Relance requise.",kNrResolution,2,gShown.nrResolution);
     addSelector(kFirstIndex + 38, L"Reflex 2 - Enhanced (pr\u00e9f\u00e9rence)",
         L"Frame Warp pour la m\u00e9thode Enhanced. Ne modifie pas le r\u00e9glage Reflex classique. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpEnhanced);
     addSelector(kFirstIndex + 39, L"Reflex 2 - Moteur (pr\u00e9f\u00e9rence)",
@@ -681,6 +685,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
     else if (row == 38 || row == 39 || row == 41) logLine("menu_latewarp_preferences enhanced=%d motor=%d hybrid=%d effective=0 backend_unavailable", next.latewarpEnhanced, next.latewarpMotor, next.latewarpHybrid);
     else if (row == 36 || row == 37 || row == 40) logLine("menu_nr_preferences enhanced=%d motor=%d hybrid=%d pending_restart=%d", next.nrEnhanced, next.nrMotor, next.nrHybrid, int(gLaunchMenuHybrid));
+    else if (row == 53) logLine("menu_nr_resolution mode=%d",next.nrResolution);
     else if (row >= 50) logLine("menu_nr_photo white=%d detail=%d color=%d",next.nrWhitePoint,next.nrDetailTransfer,next.nrColorTransfer);
     else if (row >= 45) logLine("menu_nr_model method=%d intensity=%d structure=%d tone=%d skin=%d",next.nrPhotometric,next.nrModelIntensity,next.nrModelStructure,next.nrModelTone,next.nrModelSkin);
     else if (row >= 42) logLine("menu_nr_guard strength=%d limit=%d highlights=%d", next.nrStrength, next.nrLimit, next.nrHighlights);
@@ -698,7 +703,7 @@ void applyOurs(int row, uint32_t value) noexcept {
         (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.dx12 != gLaunchDx12) ||
         (row == 29 && gLaunchMode >= 1 && gLaunchMode <= 4 && next.route != gLaunchRoute) || (row == 34 && next.lighting != gLaunchLighting) ||
         (row == 35 && next.waterColor != gLaunchWaterColor) ||
-        (gLaunchMenuHybrid && row==45 && next.nrPhotometric!=gLaunchNrPhotometric) ||
+        (gLaunchMenuHybrid && ((row==45 && next.nrPhotometric!=gLaunchNrPhotometric)||(row==53&&next.nrResolution!=gLaunchNrResolution))) ||
         (gLaunchMenuHybrid && (row == 36 || row == 37 || row == 40) &&
          fc4nr::methodPreference(gLaunchMode,gLaunchRoute,{next.nrEnhanced,next.nrMotor,next.nrHybrid}) != gLaunchNr)) gRestartPending = true;
 }
@@ -806,7 +811,7 @@ void __fastcall hkUpdate(void* self) {
         if (gShown.mode != gLaunchMode || gShown.af != gLaunchAf || gShown.mip0 != gLaunchMip0 ||
             gShown.hdTextures != gLaunchHd || gShown.dx12 != gLaunchDx12 || (gLaunchMode >= 1 && gLaunchMode <= 4 && gShown.route != gLaunchRoute) ||
             gShown.lighting != gLaunchLighting || gShown.waterColor != gLaunchWaterColor ||
-            (gLaunchMenuHybrid && (gShown.nrPhotometric!=gLaunchNrPhotometric ||
+            (gLaunchMenuHybrid && (gShown.nrPhotometric!=gLaunchNrPhotometric ||gShown.nrResolution!=gLaunchNrResolution||
              fc4nr::methodPreference(gLaunchMode,gLaunchRoute,{gShown.nrEnhanced,gShown.nrMotor,gShown.nrHybrid}) != gLaunchNr))) offerRestart();
     }
     ensureTileRegistered(self);
@@ -1549,7 +1554,7 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
     fc4direct::setNrGuardPreferences(active.nrStrength,active.nrLimit,active.nrHighlights);
     fc4direct::setNrModelPreferences(active.nrModelIntensity,active.nrModelStructure,active.nrModelTone,active.nrModelSkin);
     fc4direct::setNrPhotoPreferences(active.nrWhitePoint,active.nrDetailTransfer,active.nrColorTransfer);
-    gLaunchNrPhotometric=active.nrPhotometric;
+    gLaunchNrPhotometric=active.nrPhotometric;gLaunchNrResolution=active.nrResolution;
     gLaunchMode = active.mode;
     gLaunchAf = active.af;
     gLaunchMip0 = active.mip0;

@@ -11,7 +11,7 @@ class EnhancedRows(unittest.TestCase):
         fields = re.findall(r'\{"(\w+)", &Settings::(\w+), (\d+)\}', code)
         header = (root / 'direct-dlaa/enhanced_menu.hpp').read_text(encoding='utf-8')
         count = int(re.search(r'constexpr int kRows = (\d+);', header).group(1))
-        self.assertEqual(count, 53)
+        self.assertEqual(count, 54)
         self.assertEqual(len(fields), count)
         self.assertEqual(len({key for key, _, _ in fields}), count)
         self.assertEqual(len({member for _, member, _ in fields}), count)
