@@ -425,19 +425,21 @@ int main(){
     if(fc4direct::warpHudVertexRole(altered,fc4direct::kWarpHudVertexBytes[0]))return 33;
     ComPtr<ID3D11RenderTargetView> uiRtv;
     if(FAILED(d->CreateRenderTargetView(t[1].Get(),nullptr,uiRtv.GetAddressOf())))return 34;
-    for(unsigned mode=0;mode<4;++mode){
+    for(unsigned mode=0;mode<6;++mode){
         c->ClearState();cap.invalidate();const unsigned f=30+mode;
         c->OMSetRenderTargets(1,uiRtv.GetAddressOf(),nullptr);
         cap.noteHudProducer(c.Get(),mode==1?f-1:f,1,desc);
         cap.noteHudProducer(c.Get(),mode==1?f-1:f,4,desc);
         if(mode==2)cap.noteWrite(t[1].Get());
         if(mode==3)cap.noteOpaque();
+        if(mode==4)cap.noteHudProducer(c.Get(),f,0,desc); // unknown draw to tracked UI target
+        if(mode==5){c->OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);cap.noteHudProducer(c.Get(),f,0,desc);} // unrelated target
         c->ClearState();if(!capture(f))return 35;
         c->OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);c->OMSetBlendState(blend.Get(),nullptr,0xffffffffu);
         c->RSSetViewports(1,&vp);c->PSSetShaderResources(0,1,srv.GetAddressOf());
         cap.noteDraw(c.Get(),true,desc);
         if(!cap.finish(c.Get(),t[0].Get(),f,desc)||!cap.hudSourceCandidate()||
-           cap.sourceHudRoleLeads()!=(mode==0?5u:0u)||cap.directHudRoleLeads())return 36;
+           cap.sourceHudRoleLeads()!=((mode==0||mode==5)?5u:0u)||cap.directHudRoleLeads())return 36;
     }
     // Mixed straight/premultiplied layers, same original texture rewritten
     // between passes: copies are independent and order is not commutative.
@@ -492,8 +494,23 @@ int main(){
            cap.finish(c.Get(),t[0].Get(),54+mode,desc,changed)||cap.pairedFrame(54+mode))return 47;
     }
     for(Route hdr:{Route{true,true,false,false},Route{false,false,false,true}}){
-        cap.invalidate();
+        c->ClearState();cap.invalidate();
         if(cap.capture(c.Get(),t[0].Get(),t[0].Get(),t[2].Get(),t[3].Get(),57,Seam::compose,desc,hdr))return 48;
+        if(!cap.capture(c.Get(),t[0].Get(),t[0].Get(),t[2].Get(),t[3].Get(),58,Seam::compose,desc,hdr,true)||
+           !cap.finish(c.Get(),t[0].Get(),58,desc,hdr)||!cap.diagnosticOnly()||cap.rgbaPublicationCandidate()||
+           !witness.begin(c.Get(),cap,58))return 118;
+        c->Flush();fc4direct::LatewarpHudWitness::Report report{};
+        auto status=Status::pending;const auto start=GetTickCount64();
+        while(status==Status::pending&&GetTickCount64()-start<2000){status=witness.poll(c.Get(),report,&cap);if(status==Status::pending)Sleep(1);}
+        fc4direct::WarpPublicationStamp denied{};
+        if(status!=Status::noHudAgrees||!report.preHdrDiagnostic||cap.hudReadyForWarp()||
+           fc4direct::beginWarpPublication(c.Get(),c.Get(),publicationQueries,cap,58,denied))return 119;
+    }
+    {
+        D3D11_VIEWPORT v[2]={{0,0,8,8,0,1},{0,0,8,8,.8f,1}};
+        if(!fc4direct::warpRestrictedDepthViewport(v,2)||fc4direct::warpRestrictedDepthViewport(v,1))return 120;
+        v[1].Width=0;if(fc4direct::warpRestrictedDepthViewport(v,2))return 121;
+        v[1].Width=8;v[1].MinDepth=-1;if(fc4direct::warpRestrictedDepthViewport(v,2))return 122;
     }
     // A hidden native HUD is not a malformed HUD layer. Exact RGBA
     // equality is required before the private copy-only handoff can publish.

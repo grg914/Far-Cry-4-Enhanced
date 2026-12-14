@@ -18,7 +18,7 @@ public:
         std::array<std::array<unsigned char,32>,LatewarpCapture::MaxHudLayers> layerHashes{};
         std::array<bool,LatewarpCapture::MaxHudLayers> layerPremultiplied{};
         unsigned layers{},contributingMask{};
-        bool foreground{},premultiplied{},guidesPrepared{},guidesNative{},gpuSubmitted{},gpuCompared{};
+        bool foreground{},premultiplied{},guidesPrepared{},guidesNative{},gpuSubmitted{},gpuCompared{},preHdrDiagnostic{};
         unsigned guideWidth{},guideHeight{};
         std::uint64_t gpuExpectedMismatch{},gpuNativeMismatch{},gpuAlphaMismatch{};
     };
@@ -87,7 +87,8 @@ public:
         owner_=c;width_=a.Width;height_=a.Height;report_.frame=frame;report_.layers=layers;
         capture_=&cap;captureEpoch_=cap.captureEpoch_;
         for(unsigned i=0;i<layers;++i){report_.layerHashes[i]=cap.layerShaderHash(i);report_.layerPremultiplied[i]=cap.layerPremultiplied(i);}
-        report_.shaderHash=cap.shaderHash();report_.premultiplied=cap.premultiplied();return true;
+        report_.shaderHash=cap.shaderHash();report_.premultiplied=cap.premultiplied();
+        report_.preHdrDiagnostic=!cap.presentationRoute().sdrCandidate();return true;
     }
     // Optional same-frame private qualification; normal diagnostic polling
     // does not grant publication rights. Never dereference a retained pointer.
@@ -169,7 +170,7 @@ public:
         if(result!=Status::pending){
             if(result==Status::noHudAgrees&&report_.guidesPrepared&&qualify&&qualify==capture_)
                 qualify->qualifyNoHud(c,report_.frame,captureEpoch_);
-            if(result==Status::agrees&&report_.guidesPrepared&&qualify&&qualify==capture_&&
+            if(result==Status::agrees&&report_.guidesPrepared&&qualify&&qualify==capture_&&qualify->rgbaPublicationCandidate()&&
                qualify->ownsPairedFrame(c,report_.frame)&&qualify->captureEpoch_==captureEpoch_&&
                !qualify->layersVerified_&&qualify->hudLayerCount()==report_.layers){
                 qualify->foregroundSource_=foregroundSource_;qualify->foregroundCopy_=foregroundCopy_;

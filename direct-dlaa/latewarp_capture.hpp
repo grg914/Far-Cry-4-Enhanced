@@ -7,6 +7,7 @@
 #include <wrl/client.h>
 #include <cstdint>
 #include <array>
+#include <cmath>
 namespace fc4direct {
 inline constexpr GUID kWarpTailShaderTag={0x1d4967a3,0x052b,0x40ae,{0x97,0xb1,0x6d,0x0f,0x43,0xe2,0x9c,0x14}};
 // Historical FC4 roles from audit/dunia-3dmigoto-original-map.json.
@@ -42,6 +43,20 @@ struct WarpPresentationRoute {
 };
 inline constexpr bool warpSdrFormat(DXGI_FORMAT f)noexcept {
     return f==DXGI_FORMAT_R8G8B8A8_UNORM||f==DXGI_FORMAT_B8G8R8A8_UNORM;
+}
+// The native weapon/near-camera route is not established by the FOV
+// resource list or the sight shaders. Restricted viewport depth is a
+// useful candidate only, including under reversed-Z. No threshold or
+// direction of depth alone is interpreted as foreground pixel ownership.
+inline bool warpRestrictedDepthViewport(const D3D11_VIEWPORT* v,UINT n) noexcept {
+    if(!v||!n||n>D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE)return false;
+    for(UINT i=0;i<n;++i){
+        const auto& p=v[i];
+        if(std::isfinite(p.Width)&&std::isfinite(p.Height)&&p.Width>0&&p.Height>0&&
+           std::isfinite(p.MinDepth)&&std::isfinite(p.MaxDepth)&&p.MinDepth>=0&&p.MaxDepth<=1&&
+           p.MinDepth<p.MaxDepth&&(p.MinDepth>0||p.MaxDepth<1))return true;
+    }
+    return false;
 }
 class LatewarpCapture final {
     using Texture=ID3D11Texture2D;
@@ -112,7 +127,8 @@ public:
     unsigned tailDraws()const noexcept{return tailDraws_;}
     const std::array<TailBlendEvidence,3>& tailBlendEvidence()const noexcept{return tailBlend_;}
     DXGI_FORMAT format()const noexcept{return format_;}
-    bool rgbaPublicationCandidate()const noexcept{return state_==State::paired&&!diagnosticOnly_&&format_==DXGI_FORMAT_R8G8B8A8_UNORM;}
+    bool diagnosticOnly()const noexcept{return diagnosticOnly_;}
+    bool rgbaPublicationCandidate()const noexcept{return state_==State::paired&&!diagnosticOnly_&&presentationRoute_.sdrCandidate()&&format_==DXGI_FORMAT_R8G8B8A8_UNORM;}
     bool tailOpaque()const noexcept{return opaque_;}
     // All target-writing tail draws must qualify individually. Preserve
     // source snapshots in draw order; repeated use of the same original
@@ -146,22 +162,36 @@ public:
     // Exact resource join for historical depth-inactive HUD shader roles,
     // including draws preceding scene composition. Candidate metadata only.
     void noteHudProducer(ID3D11DeviceContext* c,std::uint64_t frame,unsigned role,DescReader describe) noexcept {
-        if(!c||!frame||!describe||(role!=1&&role!=2&&role!=4&&role!=8)||
+        if(!c||!frame||!describe||(role!=0&&role!=1&&role!=2&&role!=4&&role!=8)||
            c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return;
         if(hudFrame_!=frame){clearHudProducers();hudFrame_=frame;hudOwner_=c;hudThread_=GetCurrentThreadId();}
         if(hudOwner_.Get()!=c||hudThread_!=GetCurrentThreadId()){clearHudProducers();return;}
+        if(!role){
+            bool tracked=false;for(const auto& p:hudProducers_)tracked|=bool(p.texture);
+            if(!tracked)return;
+        }
         ID3D11RenderTargetView* views[8]{};Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
         c->OMGetRenderTargets(8,views,dsv.GetAddressOf());
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;unsigned count=0;
-        for(unsigned i=0;i<8;++i)if(views[i]){++count;if(!i)rtv=views[i];views[i]->Release();}
-        if(count!=1||!rtv||dsv)return;
+        for(unsigned i=0;i<8;++i)if(views[i]){++count;if(!i)rtv=views[i];}
+        // Any unclassified draw, including a depth-bound sight draw or MRT,
+        // may overwrite the same texture. Do not keep a stale HUD-role join.
+        const auto releaseAndInvalidate=[&]() noexcept {
+            for(auto*& v:views)if(v){
+                Microsoft::WRL::ComPtr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());
+                for(auto& p:hudProducers_)if(p.texture.Get()==r.Get())p={};
+                v->Release();v=nullptr;
+            }
+        };
+        if(!role||count!=1||!rtv||dsv){releaseAndInvalidate();return;}
         D3D11_RENDER_TARGET_VIEW_DESC rv{};rtv->GetDesc(&rv);
-        if(!warpSdrFormat(rv.Format)||rv.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||rv.Texture2D.MipSlice)return;
+        if(!warpSdrFormat(rv.Format)||rv.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||rv.Texture2D.MipSlice){releaseAndInvalidate();return;}
         Microsoft::WRL::ComPtr<ID3D11Resource> res;Ptr tex;rtv->GetResource(res.GetAddressOf());
-        if(!res||FAILED(res.As(&tex)))return;
+        if(!res||FAILED(res.As(&tex))){releaseAndInvalidate();return;}
         D3D11_TEXTURE2D_DESC td{};describe(tex.Get(),&td);
         Microsoft::WRL::ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
-        if(!valid(td)||td.Format!=rv.Format||!d||!belongs(tex.Get(),d.Get()))return;
+        if(!valid(td)||td.Format!=rv.Format||!d||!belongs(tex.Get(),d.Get())){releaseAndInvalidate();return;}
+        for(auto* v:views)if(v)v->Release();
         if(state_==State::candidate&&frame_==frame&&identity_.Get()==tex.Get())directRoles_|=role;
         for(auto& p:hudProducers_)if(p.texture.Get()==tex.Get()){p.roles|=role;return;}
         for(auto& p:hudProducers_)if(!p.texture){p.texture=tex;p.roles=role;return;}
@@ -247,7 +277,7 @@ public:
     bool capture(ID3D11DeviceContext* c,Texture* scene,Texture* backbuffer,Texture* depth,Texture* motion,
                  std::uint64_t frame,Seam seam,DescReader describe,WarpPresentationRoute route={},bool diagnosticOnly=false) noexcept {
         if(state_!=State::empty){identity_.Reset();state_=State::ambiguous;return false;}
-        if(!route.sdrCandidate()||!c||!scene||scene!=backbuffer||!depth||!motion||!describe||scene==depth||scene==motion||depth==motion)return false;
+        if((!route.sdrCandidate()&&!diagnosticOnly)||!c||!scene||scene!=backbuffer||!depth||!motion||!describe||scene==depth||scene==motion||depth==motion)return false;
         Microsoft::WRL::ComPtr<ID3D11Device> d;
         c->GetDevice(d.GetAddressOf());
         if(!d||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
@@ -262,10 +292,10 @@ public:
         c->CopyResource(before_.Get(),scene);
         c->CopyResource(depth_.Get(),depth);c->CopyResource(motion_.Get(),motion);
         ++captureEpoch_;noHudQualified_=false;
-        identity_=scene;owner_=c;thread_=GetCurrentThreadId();frame_=frame;seam_=seam;format_=a.Format;diagnosticOnly_=diagnosticOnly;presentationRoute_=route;state_=State::candidate;return true;
+        identity_=scene;owner_=c;thread_=GetCurrentThreadId();frame_=frame;seam_=seam;format_=a.Format;diagnosticOnly_=diagnosticOnly||!route.sdrCandidate();presentationRoute_=route;state_=State::candidate;return true;
     }
     bool finish(ID3D11DeviceContext* c,Texture* backbuffer,std::uint64_t frame,DescReader describe,WarpPresentationRoute route={}) noexcept {
-        if(!route.sdrCandidate()||!presentationRoute_.same(route)||state_!=State::candidate||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!describe||!backbuffer||backbuffer!=identity_.Get()||frame!=frame_||owner_.Get()!=c||thread_!=GetCurrentThreadId()){
+        if((!route.sdrCandidate()&&!diagnosticOnly_)||!presentationRoute_.same(route)||state_!=State::candidate||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!describe||!backbuffer||backbuffer!=identity_.Get()||frame!=frame_||owner_.Get()!=c||thread_!=GetCurrentThreadId()){
             invalidate();return false;
         }
         D3D11_TEXTURE2D_DESC a{},b{};describe(backbuffer,&a);after_->GetDesc(&b);
@@ -283,7 +313,7 @@ private:
     bool layersVerified_{},foregroundPremultiplied_{};
     // Only the completed pixel witness can mark this particular capture.
     void qualifyNoHud(ID3D11DeviceContext* c,std::uint64_t frame,std::uint64_t epoch)noexcept {
-        if(ownsPairedFrame(c,frame)&&captureEpoch_==epoch&&hudAbsentCandidate())noHudQualified_=true;
+        if(rgbaPublicationCandidate()&&ownsPairedFrame(c,frame)&&captureEpoch_==epoch&&hudAbsentCandidate())noHudQualified_=true;
     }
     std::uint64_t captureEpoch_{};bool noHudQualified_{};
     struct HudProducer {Ptr texture;unsigned roles{};};

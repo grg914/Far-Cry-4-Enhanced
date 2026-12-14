@@ -410,7 +410,8 @@ struct Render {
     std::uint64_t warpColorAttemptFrame{UINT64_MAX};
     LatewarpCameraCapture warpCamera;
     unsigned warpCameraLogs{},warpCameraAttempts{},warpConsumerRefusalLogs{};
-    unsigned warpCaptureLogs{},warpHudProducerFrames{},warpHdrRouteLogs{},warpHdrProbeFrames{};
+    unsigned warpCaptureLogs{},warpHudProducerFrames{},warpHdrRouteLogs{},warpHdrProbeFrames{},warpForegroundLogs{};
+    std::array<std::array<unsigned char,32>,16> warpForegroundSeen{};
     std::uint64_t warpHudProducerFrame{},warpHdrProbeFrame{UINT64_MAX};
     bool warpComposePending{},warpBoundaryRefused{};
     unsigned warpBoundaryLogs{};
@@ -1003,6 +1004,7 @@ void tagWarpCamera(ID3D11VertexShader* shader,const void* code,SIZE_T bytes,cons
         const UINT tag=1;shader->SetPrivateData(kHistoricalFinalVertexTag,sizeof(tag),&tag);
     }
     if(!gCfg.latewarpCapture)return;
+    shader->SetPrivateData(kWarpTailShaderTag,32,hash); // exact VS identity for candidate foreground diagnostics
     const UINT hudRole=warpHudVertexRole(hash,bytes);
     if(hudRole)shader->SetPrivateData(kWarpHudVertexTag,sizeof(hudRole),&hudRole);
     const UINT mark=warpCameraConsumerRole(hash);
@@ -2620,7 +2622,9 @@ WarpPresentationRoute warpPresentationRoute() noexcept {
 void captureWarpCandidate(ID3D11Texture2D* scene,LatewarpCapture::Seam seam,bool diagnosticOnly=false) noexcept {
     if(!gCfg.latewarpCapture||!gR->published||!gR->motionSeen||!gR->lastChainOurs||!gR->lastChain||!scene)return;
     const auto route=warpPresentationRoute();
-    if(!route.sdrCandidate())return;
+    // Inspect the typed SDR game buffer even when DX12 HDR conversion is
+    // requested. The result is never a display-linear HDR or live warp proof.
+    diagnosticOnly|=!route.sdrCandidate();
     // Count only real selected-backbuffer candidates, not intermediate compose RTs.
     ComPtr<ID3D11Texture2D> back;
     if(FAILED(gR->lastChain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf())))||scene!=back.Get())return;
@@ -2688,10 +2692,10 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
             char row[180];std::snprintf(row,sizeof(row),"latewarp_hud_layer frame=%llu index=%u sha256=%s premul=%d candidate_only\r\n",
                 static_cast<unsigned long long>(hud.frame),i,sha,hud.layerPremultiplied[i]?1:0);logRaw(row);
         }
-        char gpu[384];std::snprintf(gpu,sizeof(gpu),"latewarp_gpu_join frame=%llu guides_prepared=%d native=%d guide_extent=%ux%u hud_submitted=%d hud_compared=%d expected_mismatch=%llu native_mismatch=%llu alpha_mismatch=%llu diagnostic_only_no_publication\r\n",
+        char gpu[384];std::snprintf(gpu,sizeof(gpu),"latewarp_gpu_join frame=%llu guides_prepared=%d native=%d guide_extent=%ux%u hud_submitted=%d hud_compared=%d expected_mismatch=%llu native_mismatch=%llu alpha_mismatch=%llu pre_hdr_sdr=%d diagnostic_only_no_publication\r\n",
             static_cast<unsigned long long>(hud.frame),hud.guidesPrepared?1:0,hud.guidesNative?1:0,hud.guideWidth,hud.guideHeight,
             hud.gpuSubmitted?1:0,hud.gpuCompared?1:0,static_cast<unsigned long long>(hud.gpuExpectedMismatch),
-            static_cast<unsigned long long>(hud.gpuNativeMismatch),static_cast<unsigned long long>(hud.gpuAlphaMismatch));logRaw(gpu);
+            static_cast<unsigned long long>(hud.gpuNativeMismatch),static_cast<unsigned long long>(hud.gpuAlphaMismatch),hud.preHdrDiagnostic?1:0);logRaw(gpu);
     }
     std::uint64_t witnessFrame=0;
     unsigned lateUpdates=0,lateDiscards=0;
@@ -3864,6 +3868,44 @@ void swapPublishedScene() noexcept {
     }
 }
 void restoreConstants() noexcept;
+// Weapon sight/bow/laser roles are not the opaque first-person mesh.
+// In a bounded diagnostic, distinguish a depth-bound sight from a UI
+// texture and record actual restricted depth viewports as separate leads.
+void observeForegroundCandidate(ID3D11DeviceContext* c,ID3D11VertexShader* vs,UINT role) noexcept {
+    if(!vs||gR->warpForegroundLogs>=gR->warpForegroundSeen.size())return;
+    const bool sight=(role&14u)!=0;
+    if(!sight&&(!gR->mainBound||!gR->vpValid||!warpRestrictedDepthViewport(gR->vps,gR->vpCount)))return;
+    unsigned char digest[32]{};UINT bytes=sizeof(digest);
+    if(FAILED(vs->GetPrivateData(kWarpTailShaderTag,&bytes,digest))||bytes!=sizeof(digest))return;
+    for(unsigned i=0;i<gR->warpForegroundLogs;++i)if(!std::memcmp(gR->warpForegroundSeen[i].data(),digest,32))return;
+    D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+    UINT count=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;c->RSGetViewports(&count,vp);
+    const bool restricted=warpRestrictedDepthViewport(vp,count);
+    if(!sight&&!restricted)return;
+    ComPtr<ID3D11DepthStencilView> depth;ID3D11RenderTargetView* rt[8]{};
+    c->OMGetRenderTargets(8,rt,depth.GetAddressOf());
+    ComPtr<ID3D11Resource> dres;if(depth)depth->GetResource(dres.GetAddressOf());
+    unsigned targets=0;DXGI_FORMAT fmt=DXGI_FORMAT_UNKNOWN;
+    for(unsigned i=0;i<8;++i)if(rt[i]){++targets;if(i==0){D3D11_RENDER_TARGET_VIEW_DESC rd{};rt[i]->GetDesc(&rd);fmt=rd.Format;}rt[i]->Release();}
+    ComPtr<ID3D11DepthStencilState> ds;UINT stencil=0;c->OMGetDepthStencilState(ds.GetAddressOf(),&stencil);
+    D3D11_DEPTH_STENCIL_DESC sd{};if(ds)ds->GetDesc(&sd);
+    const bool depthWrite=depth&&(!ds||(sd.DepthEnable&&sd.DepthWriteMask==D3D11_DEPTH_WRITE_MASK_ALL));
+    const bool main=dres&&dres.Get()==gR->mainDepth.Get();
+    ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    unsigned char pd[32]{};UINT size=sizeof(pd);
+    const bool knownPs=ps&&SUCCEEDED(ps->GetPrivateData(kWarpTailShaderTag,&size,pd))&&size==sizeof(pd);
+    auto hex=[](const unsigned char* p,char* out)noexcept{
+        constexpr char h[]="0123456789abcdef";for(unsigned i=0;i<32;++i){out[i*2]=h[p[i]>>4];out[i*2+1]=h[p[i]&15];}out[64]=0;
+    };
+    char vsha[65]{},psha[65]{};hex(digest,vsha);if(knownPs)hex(pd,psha);
+    std::memcpy(gR->warpForegroundSeen[gR->warpForegroundLogs++].data(),digest,32);
+    char line[480];std::snprintf(line,sizeof(line),"latewarp_foreground_lead frame=%llu ordinal=%u vs=%s ps=%s sight_role=%u depth_bound=%d main_depth=%d depth_write=%d restricted_viewport=%d viewports=%u rt_count=%u rt0_format=%d candidate_only no_pixel_ownership\r\n",
+        static_cast<unsigned long long>(gR->frameNo),unsigned(gR->frameDraws),vsha,knownPs?psha:"unknown",role,depth?1:0,main?1:0,depthWrite?1:0,restricted?1:0,count,targets,int(fmt));logRaw(line);
+    if(restricted)for(UINT i=0;i<count;++i)if(warpRestrictedDepthViewport(vp+i,1)){
+        std::snprintf(line,sizeof(line),"latewarp_foreground_viewport frame=%llu ordinal=%u index=%u min=%.9g max=%.9g candidate_only\r\n",
+            static_cast<unsigned long long>(gR->frameNo),unsigned(gR->frameDraws),i,double(vp[i].MinDepth),double(vp[i].MaxDepth));logRaw(line);
+    }
+}
 void observeWarpTail() noexcept {
     if(!gCfg.latewarpCapture)return;
     const bool tail=gR->warpCapture.state()==LatewarpCapture::State::candidate;
@@ -3872,15 +3914,20 @@ void observeWarpTail() noexcept {
         gR->warpHudProducerFrame=gR->frameNo;++gR->warpHudProducerFrames;
     }
     UINT role=0;
-    if(gR->warpHudProducerFrame==gR->frameNo&&gR->warpHudProducerFrames){
-        ComPtr<ID3D11VertexShader> vs;gR->ctx->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+    const bool producers=gR->warpHudProducerFrame==gR->frameNo&&gR->warpHudProducerFrames;
+    ComPtr<ID3D11VertexShader> vs;
+    if(producers){
+        gR->ctx->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
         UINT bytes=sizeof(role);
         if(!vs||FAILED(vs->GetPrivateData(kWarpHudVertexTag,&bytes,&role))||bytes!=sizeof(role))role=0;
     }
-    if(!tail&&!role)return;
+    if(!tail&&!producers)return;
     Inside inside;std::uint64_t epoch=0;
     if(!warpQueryReady(epoch)){rejectWarpBoundary();return;}
-    if(role)gR->warpCapture.noteHudProducer(gR->ctx.Get(),gR->frameNo,role,realDesc);
+    if(producers){
+        observeForegroundCandidate(gR->ctx.Get(),vs.Get(),role);
+        gR->warpCapture.noteHudProducer(gR->ctx.Get(),gR->frameNo,role,realDesc);
+    }
     if(tail)gR->warpCapture.noteDraw(gR->ctx.Get(),gR->fsDraw,realDesc);
     if(!gWarpQueries.clearSince(epoch))rejectWarpBoundary();
 }
