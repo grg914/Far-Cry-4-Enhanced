@@ -200,14 +200,22 @@ int wmain(int argc,wchar_t** argv) {
     if(!backend->prepareLatewarp(c.Get(),ow,oh,b))fail("warp_prepare");
     std::vector<unsigned char> raw;
     LatewarpFixedLayers fixed;
-    for(unsigned frame=0;frame<2;++frame){
-        b.frame=in.frame=frame+1;b.synchronousQualification=frame==0;
-        XMStoreFloat4x4(&target,XMMatrixRotationY(XMConvertToRadians(frame?3.f:0.f)));
+    bool hdrCrossPassed=true;
+    // HDR only: isolate rotation from queue-only transport and the following
+    // SR dispatch. Preserve the original SDR two-case sequence.
+    for(unsigned frame=0;frame<(hdr?4u:2u);++frame){
+        const bool rotation=hdr?(frame==1||frame==3):frame!=0;
+        const bool async=hdr?frame>=2:frame!=0;
+        const bool finalCase=frame==(hdr?3u:1u);
+        const bool cross=hdr&&(frame==1||frame==2);
+        const char* phase=rotation?"rotation":"identity";
+        b.frame=in.frame=frame+1;b.synchronousQualification=!async;
+        XMStoreFloat4x4(&target,XMMatrixRotationY(XMConvertToRadians(rotation?3.f:0.f)));
         c->UpdateSubresource(w[4].Get(),0,nullptr,poison.data(),ow*bpp,0);
-        if(!backend->evaluateLatewarp(c.Get(),in,b))fail(frame?"warp_async":"warp_sync");
+        if(!backend->evaluateLatewarp(c.Get(),in,b))fail(async?"warp_async":"warp_sync");
         // Exercise the real next SR/NR evaluation after queue-only warp,
         // BEFORE any CPU readback of warp output.
-        if(frame){
+        if(finalCase){
             si.reset=true;
             c->UpdateSubresource(t[3].Get(),0,nullptr,srPoison.data(),ow*8,0);
             if(backend->evaluate(c.Get(),si)!=S_OK)fail("sr_after_async");
@@ -230,23 +238,26 @@ int wmain(int argc,wchar_t** argv) {
             if(rgbNear(output[i],scene[i]))++identity;
         }
         if(invalid)fail("invalid_or_poison");
+        const auto score=rotation?rotationScore(scene,output,target,projection):Score{count,identity};
+        const bool geometry=rotation?score.eligible>count/100&&score.matched*100>=score.eligible*80:identity==count;
         if constexpr(hdr){
-            std::printf("hybrid_latewarp_fp16 phase=%s pixels=%zu bright=%zu invalid=%zu\n",frame?"rotation":"identity",count,bright,invalid);
-            if(bright*100<count*90||(!frame&&bright!=count))fail("fp16_highlights_clipped");
+            const bool highlights=rotation?bright*100>=count*90:bright==count;
+            std::printf("hybrid_latewarp_hdr_cross transport=%s phase=%s pixels=%zu bright=%zu eligible=%zu matched=%zu invalid=%zu\n",
+                async?"async":"sync",phase,count,bright,score.eligible,score.matched,invalid);
+            hdrCrossPassed=hdrCrossPassed&&highlights&&geometry;
+            if(!cross)std::printf("hybrid_latewarp_fp16 phase=%s pixels=%zu bright=%zu invalid=%zu\n",phase,count,bright,invalid);
         }
-        if(!frame){
-            if(identity!=count)fail("identity_pixels");
-            std::printf("hybrid_latewarp_identity pixels=%zu matched=%zu\n",count,identity);
-        }else{
-            const auto score=rotationScore(scene,output,target,projection);
-            std::printf("hybrid_latewarp_rotation eligible=%zu matched=%zu\n",score.eligible,score.matched);
-            if(score.eligible<=count/100||score.matched*100<score.eligible*80)fail("rotation_pixels");
+        if(!cross){
+            if(!rotation)std::printf("hybrid_latewarp_identity pixels=%zu matched=%zu\n",count,identity);
+            else std::printf("hybrid_latewarp_rotation eligible=%zu matched=%zu\n",score.eligible,score.matched);
         }
+        if constexpr(!hdr){if(!geometry)fail(rotation?"rotation_pixels":"identity_pixels");}
         // Independent external composition on the actual returned warp.
         // Synthetic weapon and HUD are opaque/transparent disjoint or
         // overlapping stripes: exact pixels prove ordering and fixed placement.
         // No claim about the native Dunia viewmodel or vendor mask ABI.
         if constexpr(hdr){
+            if(!cross){
             ComPtr<Texture> weapon,hud,composed;
             if(!texture(d.Get(),ow,oh,cf,weapon)||!texture(d.Get(),ow,oh,cf,hud))fail("fixed_texture");
             const Pixel weaponPixel=Pixel(0x3c003800bc004400ull); // 4,-1,.5,1
@@ -282,7 +293,8 @@ int wmain(int argc,wchar_t** argv) {
                std::memcmp(raw.data(),weaponData.data(),raw.size()))fail("fixed_weapon_modified");
             if(!bytes(d.Get(),c.Get(),hud.Get(),bpp,raw)||raw.size()!=count*bpp||
                std::memcmp(raw.data(),hudData.data(),raw.size()))fail("fixed_hud_modified");
-            std::printf("hybrid_latewarp_fixed_hdr phase=%s pixels=%zu mismatches=0 inputs_preserved=1\n",frame?"rotation":"identity",count);
+            std::printf("hybrid_latewarp_fixed_hdr phase=%s pixels=%zu mismatches=0 inputs_preserved=1\n",phase,count);
+            }
         }
         const void* originals[]{scene.data(),zero.data(),depth.data(),zeroMotion.data()};
         const UINT widths[]{bpp,bpp,4,4};
@@ -290,6 +302,7 @@ int wmain(int argc,wchar_t** argv) {
             std::memcmp(raw.data(),originals[i],raw.size()))fail("warp_input_modified");
     }
     if(!backend->retireLatewarp(c.Get(),true))fail("warp_retirement_failed");
+    if constexpr(hdr){if(!hdrCrossPassed)fail("fp16_cross_quality_refused");}
     };
     if(fp16)qualifyWarp(uint64_t{});else qualifyWarp(uint32_t{});
     if(!finishHybridQualification(backend,c.Get()))fail("shutdown_or_release_failed");

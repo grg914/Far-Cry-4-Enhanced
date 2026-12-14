@@ -9,6 +9,7 @@ param(
     [string]$GameBin='C:\Game\Far Cry 4\bin',
     [ValidateSet('DLAA','Qualite','Equilibre','Performance','UltraPerf')][string]$Mode='Qualite',
     [switch]$CaptureGame,
+    [switch]$CaptureOnly,
     [switch]$ConfirmPrivateLicense
 )
 Set-StrictMode -Version Latest
@@ -47,8 +48,13 @@ function Invoke-Step([string]$Script,[string[]]$ArgsList) {
 }
 $common=@('-NgxSdkRoot',$sdk,'-NeuralRuntimeDir',$NeuralRuntimeDir,'-ConfirmPrivateLicense')
 if ($StreamlineRoot) { $common+=@('-StreamlineRoot',$StreamlineRoot) }
-Write-Host '[1/3] Four-case private RTX qualification; return the existing ZIP even on failure.'
-Invoke-Step 'run_neural_execution.ps1' ($common+@('-HybridLatewarpCampaign','-HybridLatewarpFp16'))
+if ($CaptureOnly) {
+    if (-not $CaptureGame) { throw '-CaptureOnly requires -CaptureGame.' }
+    Write-Host '[1/3] RTX qualification skipped by explicit request; no HDR or live warp certification.'
+} else {
+    Write-Host '[1/3] Four-case private RTX qualification; return the existing ZIP even on failure.'
+    Invoke-Step 'run_neural_execution.ps1' ($common+@('-HybridLatewarpCampaign','-HybridLatewarpFp16'))
+}
 Write-Host '[2/3] Compile the exact hybrid direct proxy and copy runtime inventory to the existing SDK folder.'
 $buildArgs=$common+@('-DirectDlaa','-HybridExperiment')
 if ($MinHookRoot) { $buildArgs+=@('-MinHookRoot',$MinHookRoot) }

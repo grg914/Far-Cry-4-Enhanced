@@ -82,6 +82,24 @@ function Get-FC4HybridLatewarpEvidence([string]$Text,[switch]$RequireFp16) {
             if ($bright -gt 2073600 -or $bright -lt 1866240 -or ($phase -eq 'identity' -and $bright -ne 2073600)) { $fpOk=$false }
         }
     }
+    $crossRows=@($lines | Where-Object { $_ -clike 'hybrid_latewarp_hdr_cross*' })
+    $crossOk=$crossRows.Count -eq 0
+    if ($RequireFp16) {
+        $crossOk=$crossRows.Count -eq 4
+        foreach ($transport in @('sync','async')) {
+            foreach ($phase in @('identity','rotation')) {
+                $p=@($crossRows | Where-Object { $_ -clike "hybrid_latewarp_hdr_cross transport=$transport phase=$phase *" })
+                if ($p.Count -ne 1) { $crossOk=$false; continue }
+                $m=[regex]::Match($p[0], ('\Ahybrid_latewarp_hdr_cross transport='+$transport+' phase='+$phase+' pixels=2073600 bright=([0-9]{1,7}) eligible=([0-9]{1,7}) matched=([0-9]{1,7}) invalid=0\z'))
+                if (-not $m.Success) { $crossOk=$false; continue }
+                $bright=[long]$m.Groups[1].Value; $eligible=[long]$m.Groups[2].Value; $matched=[long]$m.Groups[3].Value
+                if ($bright -gt 2073600 -or $eligible -gt 2073600 -or $matched -gt $eligible) { $crossOk=$false }
+                if ($phase -eq 'identity') {
+                    if ($bright -ne 2073600 -or $eligible -ne 2073600 -or $matched -ne 2073600) { $crossOk=$false }
+                } elseif ($bright -lt 1866240 -or $eligible -le 20736 -or $matched*100 -lt $eligible*80) { $crossOk=$false }
+            }
+        }
+    }
     $fixedRows=@($lines | Where-Object { $_ -clike 'hybrid_latewarp_fixed_hdr*' })
     $fixedOk=$fixedRows.Count -eq 0
     if ($RequireFp16) {
@@ -90,5 +108,5 @@ function Get-FC4HybridLatewarpEvidence([string]$Text,[switch]$RequireFp16) {
             if (@($fixedRows | Where-Object { $_ -ceq "hybrid_latewarp_fixed_hdr phase=$phase pixels=2073600 mismatches=0 inputs_preserved=1" }).Count -ne 1) { $fixedOk=$false }
         }
     }
-    return [ordered]@{marker=$marker;sr_before=$before;sr_after_async=$after;sr_return_pixels=$srPixels;identity=$identity;rotation=$rotation;format=$formatOk;fp16_pixels=$fpOk;fixed_hdr=$fixedOk;all_required=($marker -and $before -and $after -and $srPixels -and $identity -and $rotation -and $formatOk -and $fpOk -and $fixedOk)}
+    return [ordered]@{marker=$marker;sr_before=$before;sr_after_async=$after;sr_return_pixels=$srPixels;identity=$identity;rotation=$rotation;format=$formatOk;fp16_pixels=$fpOk;fixed_hdr=$fixedOk;hdr_cross=$crossOk;all_required=($marker -and $before -and $after -and $srPixels -and $identity -and $rotation -and $formatOk -and $fpOk -and $fixedOk -and $crossOk)}
 }
