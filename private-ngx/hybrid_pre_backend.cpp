@@ -4,6 +4,7 @@
 #include "../direct-dlaa/hybrid_transport.hpp"
 #include "../direct-dlaa/hybrid_backend_factory.hpp"
 #include "../direct-dlaa/hybrid_guide_policy.hpp"
+#include "../direct-dlaa/nr_hdr_guard_policy.hpp"
 #include "../src/streamline_loader.hpp"
 #include "../src/dunia_conversion.hpp"
 #include "latewarp_parameter_contract.hpp"
@@ -224,6 +225,68 @@ struct PostGuides12 {
     }
 };
 
+// All resources and descriptors are private to the synchronous hybrid
+// queue. Exactly one NR call per frame; transport retires before reuse.
+struct NrHdrGuard12 {
+    ComPtr<ID3D12DescriptorHeap> heap,cpu;
+    ComPtr<ID3D12RootSignature> root;
+    ComPtr<ID3D12PipelineState> pipeline;
+    bool open(ID3D12Device* d,ID3D12Resource* raw) {
+        if(!d||!raw)return false;
+        D3D12_DESCRIPTOR_RANGE ranges[2]{};
+        ranges[0].RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;ranges[0].NumDescriptors=2;
+        ranges[1].RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_UAV;ranges[1].NumDescriptors=1;
+        ranges[1].OffsetInDescriptorsFromTableStart=2;
+        D3D12_ROOT_PARAMETER param{};param.ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        param.DescriptorTable={2,ranges};param.ShaderVisibility=D3D12_SHADER_VISIBILITY_ALL;
+        D3D12_ROOT_SIGNATURE_DESC rd{};rd.NumParameters=1;rd.pParameters=&param;
+        ComPtr<ID3DBlob> sig,code;
+        if(FAILED(D3D12SerializeRootSignature(&rd,D3D_ROOT_SIGNATURE_VERSION_1,sig.GetAddressOf(),nullptr))||!sig||
+           FAILED(d->CreateRootSignature(1,sig->GetBufferPointer(),sig->GetBufferSize(),IID_PPV_ARGS(root.GetAddressOf())))||
+           FAILED(D3DCompile(guardedNrShader,sizeof(guardedNrShader)-1,nullptr,nullptr,nullptr,"main","cs_5_0",
+               D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code.GetAddressOf(),nullptr))||!code)return false;
+        D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};pd.pRootSignature=root.Get();pd.NodeMask=1;
+        pd.CS={code->GetBufferPointer(),code->GetBufferSize()};
+        if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(pipeline.GetAddressOf()))))return false;
+        D3D12_DESCRIPTOR_HEAP_DESC hd{};hd.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        hd.NumDescriptors=4;hd.NodeMask=1;hd.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        if(FAILED(d->CreateDescriptorHeap(&hd,IID_PPV_ARGS(heap.GetAddressOf()))))return false;
+        hd.NumDescriptors=1;hd.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+        if(FAILED(d->CreateDescriptorHeap(&hd,IID_PPV_ARGS(cpu.GetAddressOf()))))return false;
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uv{};uv.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;uv.ViewDimension=D3D12_UAV_DIMENSION_TEXTURE2D;
+        d->CreateUnorderedAccessView(raw,nullptr, cpu->GetCPUDescriptorHandleForHeapStart());
+        auto slot=heap->GetCPUDescriptorHandleForHeapStart();slot.ptr+=3ull*d->GetDescriptorHandleIncrementSize(hd.Type);
+        d->CopyDescriptorsSimple(1,slot,cpu->GetCPUDescriptorHandleForHeapStart(),hd.Type);return true;
+    }
+    bool poison(ID3D12Device* d,ID3D12GraphicsCommandList* l,ID3D12Resource* raw) noexcept {
+        if(!d||!l||!raw||!heap||!cpu)return false;
+        auto gpu=heap->GetGPUDescriptorHandleForHeapStart();gpu.ptr+=3ull*d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        ID3D12DescriptorHeap* heaps[]{heap.Get()};l->SetDescriptorHeaps(1,heaps);
+        const float bad[]{-65504.f,-65504.f,-65504.f,-65504.f};
+        l->ClearUnorderedAccessViewFloat(gpu,cpu->GetCPUDescriptorHandleForHeapStart(),raw,bad,0,nullptr);
+        D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;b.UAV.pResource=raw;l->ResourceBarrier(1,&b);return true;
+    }
+    bool record(ID3D12Device* d,ID3D12GraphicsCommandList* l,ID3D12Resource* ref,ID3D12Resource* raw,ID3D12Resource* out) noexcept {
+        if(!d||!l||!ref||!raw||!out||ref==raw||ref==out||raw==out||!heap||!pipeline||!root)return false;
+        const auto a=ref->GetDesc(),b=raw->GetDesc(),c=out->GetDesc();
+        for(const auto& v:{a,b,c})if(v.Dimension!=D3D12_RESOURCE_DIMENSION_TEXTURE2D||
+            v.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||v.Width!=a.Width||v.Height!=a.Height||
+            !v.Width||!v.Height||v.Width>16384||v.Height>16384||v.MipLevels!=1||v.DepthOrArraySize!=1||
+            v.SampleDesc.Count!=1||v.SampleDesc.Quality)return false;
+        if(!(c.Flags&D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))return false;
+        auto slot=heap->GetCPUDescriptorHandleForHeapStart();const auto step=d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        D3D12_SHADER_RESOURCE_VIEW_DESC sv{};sv.Format=a.Format;sv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
+        sv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;sv.Texture2D.MipLevels=1;
+        d->CreateShaderResourceView(ref,&sv,slot);slot.ptr+=step;d->CreateShaderResourceView(raw,&sv,slot);slot.ptr+=step;
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uv{};uv.Format=a.Format;uv.ViewDimension=D3D12_UAV_DIMENSION_TEXTURE2D;
+        d->CreateUnorderedAccessView(out,&uv,slot);
+        ID3D12DescriptorHeap* heaps[]{heap.Get()};l->SetDescriptorHeaps(1,heaps);
+        l->SetComputeRootSignature(root.Get());l->SetPipelineState(pipeline.Get());
+        l->SetComputeRootDescriptorTable(0,heap->GetGPUDescriptorHandleForHeapStart());
+        l->Dispatch((UINT(a.Width)+7)/8,(a.Height+7)/8,1);return true;
+    }
+};
+
 class HybridPreBackend final:public Backend {
 public:
     explicit HybridPreBackend(bool ldr,bool post=false,bool nr=true) noexcept:ldr_(ldr),post_(post),nrEnabled_(nr){}
@@ -255,7 +318,9 @@ public:
             if(nrEnabled_) {hr=transport_->setup(&createNR,this);if(FAILED(hr))return stop(hr);}
             hr=transport_->setup(&createSR,this);if(FAILED(hr))return stop(hr);
             if(!modules(true))return stop(E_FAIL);
-            first_=true;ready_=true;note(!nrEnabled_?"hybrid_backend_ready sr_only\r\n":post_?"hybrid_backend_ready post\r\n":"hybrid_backend_ready pre\r\n");return S_OK;
+            first_=true;ready_=true;
+            if(nrEnabled_&&!ldr_)note("hybrid_nr_hdr_guard active relative_delta_max=0.025 highlight_passthrough=1 alpha_preserved=1 reset_only=1\r\n");
+            note(!nrEnabled_?"hybrid_backend_ready sr_only\r\n":post_?"hybrid_backend_ready post\r\n":"hybrid_backend_ready pre\r\n");return S_OK;
         }catch(...){return stop(E_FAIL);}
     }
     HRESULT evaluate(ID3D11DeviceContext* c,const BackendInputs& in) noexcept override {
@@ -410,7 +475,7 @@ private:
         // and descriptor heaps. Same NGX session/device remains resident.
         expansion_=NrMotionExpand12{};
         postGuides_=PostGuides12{};
-        motion_.Reset();intermediate_.Reset();postDepth_.Reset();
+        motion_.Reset();intermediate_.Reset();postDepth_.Reset();nrRaw_.Reset();nrGuard_=NrHdrGuard12{};
         first_=true;return modules(true);
     }
     static void note(const char* line) noexcept {
@@ -507,7 +572,7 @@ private:
     }
     bool allocateFeatures() {
         auto* d12=transport_->device12();
-        if(!d12||nrMap_||srMap_||nr_||sr_||motion_||intermediate_||postDepth_)return false;
+        if(!d12||nrMap_||srMap_||nr_||sr_||motion_||intermediate_||postDepth_||nrRaw_)return false;
         if(!ok(NVSDK_NGX_D3D12_GetCapabilityParameters(&nrMap_))||!nrMap_)return false;
         int srAvailable=0;
         if(!ok(NVSDK_NGX_Parameter_GetI(nrMap_,NVSDK_NGX_Parameter_SuperSampling_Available,&srAvailable))||srAvailable!=1)return false;
@@ -521,7 +586,8 @@ private:
         const UINT nw=post_?ow_:w_,nh=post_?oh_:h_;
         return privateTexture(d12,DXGI_FORMAT_R32G32_FLOAT,nw,nh,motion_)&&
             privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,intermediate_)&&
-            (!post_||privateTexture(d12,DXGI_FORMAT_R32_FLOAT,nw,nh,postDepth_));
+            (!post_||privateTexture(d12,DXGI_FORMAT_R32_FLOAT,nw,nh,postDepth_))&&
+            (ldr_|| (privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrRaw_)&&nrGuard_.open(d12,nrRaw_.Get())));
     }
     static HRESULT createNR(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
         auto& b=*static_cast<HybridPreBackend*>(self);
@@ -574,7 +640,15 @@ private:
         NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Color",color);
         NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Depth",depth);
         NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.MVec",motion_.Get());
-        NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Output",out);
+        // Keep raw NR pixels out of the SR history / presented image.
+        auto* raw=ldr_?out:nrRaw_.Get();
+        auto* device=transport_->device12();
+        if(!ldr_){
+            if(!raw||raw==color||raw==out)return false;
+            transition(list,raw,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if(!nrGuard_.poison(device,list,raw))return false;
+        }
+        NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Output",raw);
         NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Enabled",1u);
         NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.DepthInverted",1u);
         // No speculative temporal/jitter keys. Reset-only NR remains.
@@ -582,7 +656,10 @@ private:
         NVSDK_NGX_Parameter_SetF(p,"DLSSNR.MVecScaleX",sx);
         NVSDK_NGX_Parameter_SetF(p,"DLSSNR.MVecScaleY",sy);
         probeRegions(p,nw,nh);
-        return ok(NVSDK_NGX_D3D12_EvaluateFeature(list,nr_,p,nullptr))&&modules(true);
+        if(!ok(NVSDK_NGX_D3D12_EvaluateFeature(list,nr_,p,nullptr))||!modules(true))return false;
+        if(ldr_)return true;
+        transition(list,raw,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        return nrGuard_.record(device,list,color,raw,out);
     }
     static HRESULT recordFirst(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
         auto& b=*static_cast<HybridPreBackend*>(self);
@@ -610,7 +687,7 @@ private:
         }catch(...){return E_FAIL;}
     }
     HybridTransport* transport_{};ComPtr<ID3D11DeviceContext> context_;
-    ComPtr<ID3D12Resource> motion_,intermediate_,postDepth_;NrMotionExpand12 expansion_;PostGuides12 postGuides_;
+    ComPtr<ID3D12Resource> motion_,intermediate_,postDepth_,nrRaw_;NrMotionExpand12 expansion_;PostGuides12 postGuides_;NrHdrGuard12 nrGuard_;
     fc4::VerifiedFile srPin_,nrPin_,warpPin_;fs::path srPath_,nrPath_,warpPath_;std::wstring directory_,data_;
     std::string project_;const wchar_t* paths_[1]{};NVSDK_NGX_FeatureCommonInfo common_{};
     NVSDK_NGX_Parameter* nrMap_{},*srMap_{},*warpMap_{};NVSDK_NGX_Handle* nr_{},*sr_{},*warp_{};
