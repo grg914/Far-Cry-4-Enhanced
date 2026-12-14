@@ -15,6 +15,7 @@
 // scene) stays at paper white.
 #include <d3d11.h>
 #include <dxgi.h>
+#include <cstdint>
 
 namespace fc4native {
 
@@ -27,6 +28,25 @@ struct DisplayOptions {
 
 // The full runtime's compose pass (tone mapping) inputs and output, copied
 // this frame. All optional: without them the picture is SDR in HDR.
+// Frame-local provenance for the source producer. No COM ownership or
+// capability claim; the render-thread owner retains the actual textures.
+// Frame zero is valid, but an empty/pending/failed stamp is never usable.
+struct HdrSourceStamp {
+    const void* chain{};
+    std::uint64_t frame{};
+    bool pending{},complete{};
+    void clear() noexcept {*this={};}
+    void begin(const void* owner,std::uint64_t id) noexcept {
+        clear();if(owner){chain=owner;frame=id;pending=true;}
+    }
+    bool finish(const void* owner,std::uint64_t id,bool issuedAndCopied) noexcept {
+        if(!pending||!issuedAndCopied||!owner||owner!=chain||id!=frame){clear();return false;}
+        pending=false;complete=true;return true;
+    }
+    bool matches(const void* owner,std::uint64_t id)const noexcept {
+        return complete&&!pending&&owner&&owner==chain&&id==frame;
+    }
+};
 struct HdrSources {
     ID3D11ShaderResourceView* scene{}; // linear HDR scene the game tone-maps (compose t0)
     ID3D11ShaderResourceView* bloom{}; // bloom added before tone mapping (compose t2)

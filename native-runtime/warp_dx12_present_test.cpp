@@ -12,6 +12,22 @@ using Microsoft::WRL::ComPtr;
 namespace {
 int curveChecks() {
     using namespace fc4native;
+    // Test exact producer stamp before any optional WARP interop skip.
+    HdrSourceStamp stamp;int a{},b{};
+    if(stamp.matches(&a,0)||stamp.finish(&a,0,true))return 29;
+    stamp.begin(&a,0);
+    if(stamp.matches(&a,0)||!stamp.finish(&a,0,true)||!stamp.matches(&a,0)||
+       stamp.matches(&b,0)||stamp.matches(&a,1))return 30;
+    stamp.begin(&a,1);
+    if(stamp.matches(&a,0)||stamp.finish(&a,1,false)||stamp.matches(&a,1))return 31;
+    stamp.begin(&a,2);
+    if(stamp.finish(&b,2,true)||stamp.matches(&a,2))return 32;
+    stamp.begin(&a,3);
+    if(stamp.finish(&a,4,true)||stamp.matches(&a,3))return 33;
+    stamp.begin(&a,4);
+    if(!stamp.finish(&a,4,true))return 34;
+    stamp.clear();if(stamp.matches(&a,4))return 35;
+    stamp.begin(nullptr,5);if(stamp.finish(nullptr,5,true))return 36;
     if (std::fabs(hdrCurve(1.f) - 0.7027f) > 1e-3f || hdrCurve(0.f) != 0.f || hdrCurve(100.f) != 1.f) return 20;
     if (hdrGain(0.5f, 1.f, 2.f) != 1.f || hdrShoulder(0.8f, 1.f, 2.f) != hdrCurve(0.8f)) return 21;  // below the knee: game's picture
     float last = hdrShoulder(1.f, 1.f, 2.f);

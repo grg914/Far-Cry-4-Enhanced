@@ -146,9 +146,13 @@ bool gHdrCapture = false;                                // render thread: copy 
 uint64_t gDx12Presents = 0; unsigned gDx12Fails = 0; const char* gDx12Why = nullptr;
 struct HdrCapture {
     ComPtr<ID3D11Texture2D> tex[3]; ComPtr<ID3D11ShaderResourceView> srv[3]; D3D11_TEXTURE2D_DESC desc[3]{};
-    bool fresh[3]{}, pending{}; unsigned logs{};
+    bool fresh[3]{}; unsigned logs{};
     DXGI_FORMAT viewFormat[3]{};
     ComPtr<ID3D11Texture2D> composeOutput;
+    fc4native::HdrSourceStamp stamp;
+    void invalidate() noexcept {
+        fresh[0]=fresh[1]=fresh[2]=false;stamp.clear();composeOutput.Reset();
+    }
 } gHdrCap; // slots: 0 scene (compose t0), 1 bloom (t2), 2 compose output (RT0)
 // Pass 262: depth of field off. The DOF pixel shaders keep cbuffer
 // CPostFxDepthOfFieldParameterProvider with _BlurScale; the same table and
@@ -2540,6 +2544,7 @@ HRESULT ensureSized() noexcept {
 
 // Forget the main depth identity and everything sized from it.
 void forgetScene() noexcept {
+    gHdrCap.invalidate();
     gR->warpCapture.release();gR->warpCamera.invalidate();gR->warpHud.invalidate();gR->warpComposePending=false;
     forgetTwins();
     gR->lastScene.Reset(); gR->preReaderCount = gR->adoptedCount = gR->missCandidateCount = 0;
@@ -3094,10 +3099,12 @@ void subresRun(const char* why) noexcept {
         // The HDR shader compares exact output pixels against a pre-UI reference.
         // Only promote the reference if the captured compose output is the very
         // small texture consumed by this successful SR dispatch.
-        if (gHdrCapture && gHdrCap.fresh[0] && gHdrCap.fresh[2] &&
-            gHdrCap.composeOutput.Get() == smallTex.Get()) {
+        if (gHdrCapture && gHdrCap.stamp.matches(gR->lastChain,gR->frameNo) &&
+            gHdrCap.fresh[0] && gHdrCap.fresh[2] && gHdrCap.composeOutput.Get() == smallTex.Get()) {
             gHdrCap.fresh[2] = false;
-            hdrCopy(2, gR->subresResult.Get(), lf);
+            // The Present fallback may already contain the native HUD.
+            // Do not promote it into the pre-interface HDR reference.
+            if(std::strcmp(why,"present")!=0)hdrCopy(2, gR->subresResult.Get(), lf);
         }
     }
     gR->published = true; ++gR->st.copies; ++gR->subresRuns;
@@ -3794,7 +3801,7 @@ void observeWarpTail() noexcept {
     if(tail)gR->warpCapture.noteDraw(gR->ctx.Get(),gR->fsDraw,realDesc);
     if(!gWarpQueries.clearSince(epoch))rejectWarpBoundary();
 }
-void afterDraw() noexcept {
+void afterDraw(bool issued) noexcept {
     if (gR->warpComposePending) {
         gR->warpComposePending=false;
         // Exact known compose role, full viewport, no depth attachment.
@@ -3813,7 +3820,9 @@ void afterDraw() noexcept {
             }
         }
     }
-    if (gHdrCap.pending) hdrAfterCompose();
+    if (gHdrCap.stamp.pending) {
+        if(issued)hdrAfterCompose();else gHdrCap.invalidate();
+    }
     if (gR->cbMask[0] | gR->cbMask[1]) restoreConstants();
     if (!gR->swappedMask) return;
     for (UINT i = 0; i < 16; ++i) {
@@ -4038,8 +4047,9 @@ void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     beforeDraw();
     probeBeforeDraw();
     captureDraw("draw", a, 1, b);
-    if (!diagSkip()) { if(a){observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false);observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDraw(c, a, b); }else gR->warpComposePending=false;
-    afterDraw();
+    bool issued=false;
+    if (!diagSkip()) { if(a){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false);observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDraw(c, a, b); }else gR->warpComposePending=false;
+    afterDraw(issued);
 }
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
     if (tVt && tVtCtx == c) vtDraw(c);
@@ -4049,8 +4059,9 @@ void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed", a, 1, b);
-    if (!diagSkip()) { if(a){observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false);observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexed(c, a, b, v); }else gR->warpComposePending=false;
-    afterDraw();
+    bool issued=false;
+    if (!diagSkip()) { if(a){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false);observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexed(c, a, b, v); }else gR->warpComposePending=false;
+    afterDraw(issued);
 }
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
     if (tVt && tVtCtx == c) vtDraw(c);
@@ -4060,8 +4071,9 @@ void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, U
     beforeDraw();
     probeBeforeDraw();
     captureDraw("instanced", a, b, d);
-    if (!diagSkip()) { if(a&&b){observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false);observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawInstanced(c, a, b, d, e); }else gR->warpComposePending=false;
-    afterDraw();
+    bool issued=false;
+    if (!diagSkip()) { if(a&&b){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false);observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawInstanced(c, a, b, d, e); }else gR->warpComposePending=false;
+    afterDraw(issued);
 }
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
     if (tVt && tVtCtx == c) vtDraw(c);
@@ -4071,8 +4083,9 @@ void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UI
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed_instanced", a, b, d);
-    if (!diagSkip()) { if(a&&b){observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false);observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexedInstanced(c, a, b, d, v, e); }else gR->warpComposePending=false;
-    afterDraw();
+    bool issued=false;
+    if (!diagSkip()) { if(a&&b){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false);observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexedInstanced(c, a, b, d, v, e); }else gR->warpComposePending=false;
+    afterDraw(issued);
 }
 
 // ---------------------------------------------------------------- swapchain
@@ -4100,6 +4113,7 @@ bool bind(IDXGISwapChain* chain) noexcept {
 
 void die(const char* reason) noexcept {
     if (gR) {
+        gHdrCap.invalidate();gHdrCapture=false;
         if (gCfg.subres) subresRestore(); // selected Present, restore owned engine setting before disabling hooks
         gR->decision = {};
         refreshViewports(); // leave the game's own viewport in place
@@ -4202,6 +4216,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     }
     if (!owner()) return;
     if (chain != gR->lastChain) {
+        gHdrCap.invalidate();gHdrCapture=false;
         ComPtr<ID3D11Device> d;
         gR->warpCapture.invalidate();gR->warpCamera.invalidate();gR->warpHud.invalidate();gR->warpComposePending=false;
         gR->lastChain = chain;
@@ -4211,6 +4226,9 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         if (!gR->lastChainOurs && d && !gR->foreignPresentLogged) { gR->foreignPresentLogged = true; logLine("present_from_other_device_ignored"); }
     }
     if (!gR->lastChainOurs) { ++gR->st.foreignPresents; return; }
+    if(!gDx12.load(std::memory_order_relaxed)||!gHdrOn.load(std::memory_order_relaxed)){
+        gHdrCap.invalidate();gHdrCapture=false;
+    }
     LARGE_INTEGER now{}; QueryPerformanceCounter(&now);
     if (gR->frequency.QuadPart) {
         const float ms = float(double(now.QuadPart - gR->lastPresent.QuadPart) * 1000.0 / double(gR->frequency.QuadPart));
@@ -4512,13 +4530,15 @@ DXGI_FORMAT noSrgb(DXGI_FORMAT f) noexcept {
     return f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ? DXGI_FORMAT_B8G8R8A8_UNORM : f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? DXGI_FORMAT_R8G8B8A8_UNORM : f;
 }
 bool hdrCopy(int i, ID3D11Resource* src, DXGI_FORMAT view) noexcept {
+    if(i<0||i>=3)return false;
+    auto& c = gHdrCap;c.fresh[i]=false;
     ComPtr<ID3D11Texture2D> t;
     if (!src || FAILED(src->QueryInterface(IID_PPV_ARGS(t.GetAddressOf())))) return false;
+    ComPtr<ID3D11Device> actual;t->GetDevice(actual.GetAddressOf());
+    if(actual.Get()!=gR->device.Get())return false;
     D3D11_TEXTURE2D_DESC d{}; realDesc(t.Get(), &d);
-    if (d.SampleDesc.Count != 1 || !d.Width || !d.Height) return false;
+    if (d.SampleDesc.Count != 1 || d.SampleDesc.Quality || d.ArraySize!=1 || !d.MipLevels || !d.Width || !d.Height) return false;
     if (view == DXGI_FORMAT_UNKNOWN) view = d.Format;
-    auto& c = gHdrCap;
-    c.fresh[i] = false;
     if (!c.tex[i] || c.desc[i].Width != d.Width || c.desc[i].Height != d.Height || c.desc[i].Format != d.Format || c.viewFormat[i] != view) {
         c.srv[i].Reset(); c.tex[i].Reset(); c.desc[i] = {};
         D3D11_TEXTURE2D_DESC n{}; n.Width = d.Width; n.Height = d.Height; n.MipLevels = n.ArraySize = n.SampleDesc.Count = 1;
@@ -4542,8 +4562,9 @@ bool hdrCopy(int i, ID3D11Resource* src, DXGI_FORMAT view) noexcept {
 void hdrBeforeCompose() noexcept { // after the runtime's view swaps: t0 is what the compose pass reads
     Inside inside;
     // Never pair inputs from different compose draws, even within one frame.
-    gHdrCap.fresh[0] = gHdrCap.fresh[1] = gHdrCap.fresh[2] = false;
-    gHdrCap.composeOutput.Reset();
+    gHdrCap.invalidate();
+    if(!gR->lastChainOurs||!gR->lastChain)return;
+    gHdrCap.stamp.begin(gR->lastChain,gR->frameNo);
     ID3D11ShaderResourceView* v[3]{}; gR->ctx->PSGetShaderResources(0, 3, v);
     for (int k = 0; k < 3; k += 2) {
         if (!v[k]) continue;
@@ -4553,29 +4574,30 @@ void hdrBeforeCompose() noexcept { // after the runtime's view swaps: t0 is what
         hdrCopy(k ? 1 : 0, r.Get(), vd.Format);
     }
     for (auto* x : v) if (x) x->Release();
-    gHdrCap.pending = true;
 }
 void hdrAfterCompose() noexcept {
-    gHdrCap.pending = false;
     Inside inside;
     ComPtr<ID3D11RenderTargetView> rtv; gR->ctx->OMGetRenderTargets(1, rtv.GetAddressOf(), nullptr);
-    if (!rtv) return;
+    if (!rtv) {gHdrCap.invalidate();return;}
     D3D11_RENDER_TARGET_VIEW_DESC rd{}; rtv->GetDesc(&rd);
     ComPtr<ID3D11Resource> r; rtv->GetResource(r.GetAddressOf());
-    if (rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D && rd.Texture2D.MipSlice == 0 &&
-        hdrCopy(2, r.Get(), noSrgb(rd.Format))) r.As(&gHdrCap.composeOutput); // encoded output
+    const bool copied=gHdrCap.fresh[0]&&rd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&rd.Texture2D.MipSlice==0&&
+        hdrCopy(2,r.Get(),noSrgb(rd.Format))&&SUCCEEDED(r.As(&gHdrCap.composeOutput));
+    if(!gHdrCap.stamp.finish(gR->lastChain,gR->frameNo,copied))gHdrCap.invalidate();
 }
 // Our Direct3D 12 chain instead of the game's Present. false: present the game's chain.
-bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c, UINT sync, UINT flags, HRESULT& hr) noexcept {
+bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c, UINT sync, UINT flags, HRESULT& hr,
+                 bool sourceFrameValid=false,std::uint64_t sourceFrame=0) noexcept {
     if (!gDx12.load(std::memory_order_relaxed) || (flags & DXGI_PRESENT_TEST) || !chain || !d || !c) return false;
     if (!gPresenter) gPresenter = new (std::nothrow) fc4native::Dx12Presenter();
     if (!gPresenter) return false;
     fc4native::DisplayOptions o{}; o.hdr = gHdrOn.load(std::memory_order_relaxed); o.paperNits = gHdrPaper.load(std::memory_order_relaxed);
     auto& cap = gHdrCap;
     fc4native::HdrSources s{};
-    const bool have = cap.fresh[0] && cap.fresh[2];
+    const bool have = o.hdr&&sourceFrameValid&&!gDead.load(std::memory_order_relaxed)&&
+        cap.stamp.matches(chain,sourceFrame)&&cap.fresh[0]&&cap.fresh[2]&&cap.srv[0]&&cap.srv[2];
     if (have) { s.scene = cap.srv[0].Get(); s.sdr = cap.srv[2].Get(); if (cap.fresh[1]) s.bloom = cap.srv[1].Get(); }
-    cap.fresh[0] = cap.fresh[1] = cap.fresh[2] = false; cap.pending = false; cap.composeOutput.Reset();
+    cap.invalidate(); // cached SRVs remain owned through the synchronous presenter call
     HRESULT r;
     { Inside inside; r = gPresenter->present(chain, d, c, sync, flags, o, have ? &s : nullptr); }
     const bool used = r != S_FALSE;
@@ -4619,6 +4641,11 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
         if (outer && litePresentOurs(chain, sync, flags, ours)) return ours;
         return oPresent(chain, sync, flags);
     }
+    // onPresent advances frameNo before the alternate presenter. Preserve
+    // the identity of the frame that is actually being presented.
+    const bool sourceFrameValid=outer&&!(flags&DXGI_PRESENT_TEST)&&gR&&owner()&&
+        !gDead.load(std::memory_order_relaxed)&&gR->lastChain==chain&&gR->lastChainOurs;
+    const std::uint64_t sourceFrame=sourceFrameValid?gR->frameNo:0;
     if (!tInside && !gDead.load(std::memory_order_relaxed) && !(flags & DXGI_PRESENT_TEST)) onPresent(chain);
     // Reflex markers are also sent with Reflex off, to measure PC latency for comparison.
     const bool lowLatency = !tInside && !(flags & DXGI_PRESENT_TEST) && owner() && !gDead.load(std::memory_order_relaxed);
@@ -4629,8 +4656,13 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
     // Pass 269: our Direct3D 12 chain (menu "affichage DX12") for the bound device's chain.
     HRESULT hr;
     const bool ours = outer && gR && owner() && chain == gR->lastChain && gR->lastChainOurs &&
-        presentOurs(chain, gR->device.Get(), gR->ctx.Get(), sync, flags, hr);
+        presentOurs(chain, gR->device.Get(), gR->ctx.Get(), sync, flags, hr,sourceFrameValid,sourceFrame);
     if (!ours) hr = oPresent(chain, sync, flags);
+    // Never carry a source pair across a real Present, even when DX12
+    // was disabled, initialization failed, or the native chain was used.
+    if(outer&&!(flags&DXGI_PRESENT_TEST)&&owner()){
+        gHdrCap.invalidate();if(!ours)gHdrCapture=false;
+    }
     if (marks) {
         reflex::mark(reflex::presentEnd);
         ++reflex::frame;
@@ -4654,6 +4686,7 @@ HRESULT STDMETHODCALLTYPE hkResizeBuffers(IDXGISwapChain* chain, UINT n, UINT w,
         return hr;
     }
     if (!tInside && !gDead.load() && owner() && chain == gR->lastChain && gR->lastChainOurs) {
+        gHdrCap.invalidate();
         gR->decision = {};
         refreshViewports();
         forgetScene(); // releases every private reference before the buffers go away
