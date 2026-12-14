@@ -47,6 +47,37 @@ bool bytes(ID3D11Device* d,ID3D11DeviceContext* c,Texture* t,UINT bpp,std::vecto
         std::memcpy(out.data()+size_t(y)*desc.Width*bpp,static_cast<unsigned char*>(map.pData)+size_t(y)*map.RowPitch,desc.Width*bpp);
     c->Unmap(stage.Get(),0);return d->GetDeviceRemovedReason()==S_OK;
 }
+// Independent D3D11 consumer-side audit: the private D3D12 intermediate
+// audit alone cannot prove the texture actually returned to D3D11.
+bool auditSrReturn(ID3D11Device* d,ID3D11DeviceContext* c,Texture* output,
+                   const std::array<ComPtr<Texture>,4>& inputs,
+                   const std::vector<uint16_t>& color,const std::vector<float>& depth,
+                   const std::vector<uint32_t>& motion,const char* phase) {
+    std::vector<unsigned char> raw;
+    const size_t count=size_t(ow)*oh;
+    if(!bytes(d,c,output,8,raw)||raw.size()!=count*8)return false;
+    size_t invalid=0,nonzero=0,varied=0;
+    uint16_t first[3]{};
+    std::memcpy(first,raw.data(),sizeof(first));
+    for(size_t i=0;i<count;++i){
+        uint16_t rgb[3]{};
+        std::memcpy(rgb,raw.data()+i*8,sizeof(rgb));
+        bool finite=true,lit=false;
+        for(auto v:rgb){finite=finite&&((v&0x7c00u)!=0x7c00u);lit=lit||((v&0x7fffu)!=0);}
+        if(!finite)++invalid;
+        if(lit&&finite)++nonzero;
+        if(std::memcmp(rgb,first,sizeof(rgb)))++varied;
+    }
+    const void* original[]{color.data(),depth.data(),motion.data()};
+    const size_t lengths[]{color.size()*sizeof(uint16_t),depth.size()*sizeof(float),motion.size()*sizeof(uint32_t)};
+    const UINT bpp[]{8,4,4};
+    for(unsigned i=0;i<3;++i)
+        if(!bytes(d,c,inputs[i].Get(),bpp[i],raw)||raw.size()!=lengths[i]||
+           std::memcmp(raw.data(),original[i],raw.size()))return false;
+    std::printf("hybrid_latewarp_sr_pixels phase=%s pixels=%zu nonzero=%zu invalid=%zu varied=%zu inputs_preserved=1\n",
+        phase,count,nonzero,invalid,varied);
+    return invalid==0&&nonzero==count&&varied>count/100;
+}
 bool rgbNear(uint32_t a,uint32_t b)noexcept {
     for(unsigned s=0;s<24;s+=8)if(std::abs(int((a>>s)&255)-int((b>>s)&255))>3)return false;
     return true;
@@ -114,7 +145,10 @@ int wmain(int argc,wchar_t** argv) {
     BackendInputs si{};si.color=t[0].Get();si.depth=t[1].Get();si.motion=t[2].Get();si.output=t[3].Get();
     si.width=rw;si.height=rh;si.mvScaleX=rw;si.mvScaleY=rh;si.frameTimeMs=16.f;si.reset=true;si.physicalDesc=physical;
     if(backend->prepare(c.Get(),rw,rh,ow,oh)!=S_OK)fail("sr_prepare");
+    const std::vector<uint16_t> srPoison(size_t(ow)*oh*4,0x7e00u);
+    c->UpdateSubresource(t[3].Get(),0,nullptr,srPoison.data(),ow*8,0);
     if(backend->evaluate(c.Get(),si)!=S_OK)fail("sr_before");
+    if(!auditSrReturn(d.Get(),c.Get(),t[3].Get(),t,sc,sd,sm,"before"))fail("sr_before_pixels");
     std::puts("hybrid_latewarp_sr_before=1");
     // Independent synthetic SDR scene, not a claim of SR output feeding
     // the game's actual tonemap/warp chain. The actual SR/NR remains live.
@@ -147,7 +181,13 @@ int wmain(int argc,wchar_t** argv) {
         if(!backend->evaluateLatewarp(c.Get(),in,b))fail(frame?"warp_async":"warp_sync");
         // Exercise the real next SR/NR evaluation after queue-only warp,
         // BEFORE any CPU readback of warp output.
-        if(frame){si.reset=true;if(backend->evaluate(c.Get(),si)!=S_OK)fail("sr_after_async");std::puts("hybrid_latewarp_sr_after_async=1");}
+        if(frame){
+            si.reset=true;
+            c->UpdateSubresource(t[3].Get(),0,nullptr,srPoison.data(),ow*8,0);
+            if(backend->evaluate(c.Get(),si)!=S_OK)fail("sr_after_async");
+            if(!auditSrReturn(d.Get(),c.Get(),t[3].Get(),t,sc,sd,sm,"after_async"))fail("sr_after_async_pixels");
+            std::puts("hybrid_latewarp_sr_after_async=1");
+        }
         if(!bytes(d.Get(),c.Get(),w[4].Get(),4,raw)||raw.size()!=count*4)fail("warp_readback");
         std::memcpy(output.data(),raw.data(),raw.size());
         size_t invalid=0,identity=0;

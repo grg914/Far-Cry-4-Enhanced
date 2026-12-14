@@ -729,9 +729,9 @@
       "jobs": "5/5",
       "verified": true,
       "source_commit": "cbba8e35a05ecb294df3019cdb56153d69396b6f",
-      "new_ci": "T67 CI49203811358 3/5 observed, Windows failure, full-adapter Windows in_progress; T68 pending"
+      "new_ci": "T68 CI49204267740 4/5 observed, native Windows in_progress; T69 pending"
     },
-    "next": "Verify T68 Windows parser and regression CI, then private RTX qualification and independent FC4 camera/HUD proof. No repeat T24/T52.",
+    "next": "Verify complete T68/T69 CI, then distinct private grouped RTX qualification with exact report evidence; independent FC4 camera/HUD producer and publication remain unproven. No repeat T24/T52.",
     "owner_trial": {
       "archive_sha256": "63f45b8495ec94265f0668c9ade88e1c0172c45767f9dbf8750540f6a13dde8b",
       "runtime_exact_commit": null,
@@ -1568,6 +1568,25 @@
       "ci_verified": false,
       "private_compiled": false,
       "rtx_executed": false
+    },
+    "t69": {
+      "base_commit": "164713b27440784bbc8c2a106d6d641ab6e20e09",
+      "t68_ci": 49204267740,
+      "t68_jobs": "4/5 observed, native Windows in_progress",
+      "independent_d3d11_sr_return_audit": true,
+      "phases": [
+        "before",
+        "after_async"
+      ],
+      "poison_rgb_half_nan": true,
+      "pixels_per_phase": 2073600,
+      "all_three_sr_inputs_bytewise_checked": true,
+      "exact_report_evidence": true,
+      "private_compiled": false,
+      "rtx_executed": false,
+      "independent_pose_proven": false,
+      "game_verified": false,
+      "live_caller": false
     }
   }
 }

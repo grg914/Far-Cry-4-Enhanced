@@ -41,7 +41,9 @@ foreach ($name in @('run_neural_execution.ps1','run_direct_dlaa.ps1','neural_pro
     }
 }
 $good=@(
+    'hybrid_latewarp_sr_pixels phase=before pixels=2073600 nonzero=2073600 invalid=0 varied=100000 inputs_preserved=1',
     'hybrid_latewarp_sr_before=1',
+    'hybrid_latewarp_sr_pixels phase=after_async pixels=2073600 nonzero=2073600 invalid=0 varied=100000 inputs_preserved=1',
     'hybrid_latewarp_sr_after_async=1',
     'hybrid_latewarp_identity pixels=2073600 matched=2073600',
     'hybrid_latewarp_rotation eligible=100000 matched=80000',
@@ -51,6 +53,14 @@ if (-not (Get-FC4HybridLatewarpEvidence $good).all_required) { throw 'Valid hybr
 if (-not (Get-FC4HybridLatewarpEvidence ($good.Replace("`n","`r`n"))).all_required) { throw 'CRLF hybrid report refused.' }
 foreach ($bad in @(
     $good.Replace('matched=80000','matched=79999'),
+    $good.Replace('invalid=0','invalid=1'),
+    $good.Replace('nonzero=2073600','nonzero=2073599'),
+    $good.Replace('varied=100000','varied=20736'),
+    $good.Replace('varied=100000','varied=2073601'),
+    $good.Replace('inputs_preserved=1','inputs_preserved=0'),
+    $good.Replace('phase=after_async','phase=before'),
+    $good.Replace('hybrid_latewarp_sr_pixels phase=before','missing_sr_pixels phase=before'),
+    ($good+"`nhybrid_latewarp_sr_pixels malformed"),
     $good.Replace('matched=80000','matched=100001'),
     $good.Replace('eligible=100000 matched=80000','eligible=20736 matched=20736'),
     $good.Replace('eligible=100000 matched=80000','eligible=2073601 matched=2073601'),

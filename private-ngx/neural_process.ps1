@@ -56,5 +56,15 @@ function Get-FC4HybridLatewarpEvidence([string]$Text) {
             $rotation=$eligible -gt 20736 -and $eligible -le 2073600 -and $matched -le $eligible -and $matched*100 -ge $eligible*80
         }
     }
-    return [ordered]@{marker=$marker;sr_before=$before;sr_after_async=$after;identity=$identity;rotation=$rotation;all_required=($marker -and $before -and $after -and $identity -and $rotation)}
+    $srRows=@($lines | Where-Object { $_ -clike 'hybrid_latewarp_sr_pixels*' })
+    $srPixels=$srRows.Count -eq 2
+    foreach ($phase in @('before','after_async')) {
+        $p=@($srRows | Where-Object { $_ -clike "hybrid_latewarp_sr_pixels phase=$phase *" })
+        if ($p.Count -ne 1) { $srPixels=$false; continue }
+        $m=[regex]::Match($p[0], ('\Ahybrid_latewarp_sr_pixels phase='+$phase+' pixels=2073600 nonzero=2073600 invalid=0 varied=([0-9]{1,7}) inputs_preserved=1\z'))
+        if (-not $m.Success) { $srPixels=$false; continue }
+        $varied=[long]$m.Groups[1].Value
+        if ($varied -le 20736 -or $varied -gt 2073600) { $srPixels=$false }
+    }
+    return [ordered]@{marker=$marker;sr_before=$before;sr_after_async=$after;sr_return_pixels=$srPixels;identity=$identity;rotation=$rotation;all_required=($marker -and $before -and $after -and $srPixels -and $identity -and $rotation)}
 }
