@@ -269,7 +269,7 @@ struct NrHdrGuard12 {
         hd.NumDescriptors=1;hd.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
         if(FAILED(d->CreateDescriptorHeap(&hd,IID_PPV_ARGS(cpu.GetAddressOf()))))return false;
         D3D12_UNORDERED_ACCESS_VIEW_DESC uv{};uv.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;uv.ViewDimension=D3D12_UAV_DIMENSION_TEXTURE2D;
-        d->CreateUnorderedAccessView(raw,nullptr, cpu->GetCPUDescriptorHandleForHeapStart());
+        d->CreateUnorderedAccessView(raw,nullptr,&uv,cpu->GetCPUDescriptorHandleForHeapStart());
         auto slot=heap->GetCPUDescriptorHandleForHeapStart();slot.ptr+=3ull*d->GetDescriptorHandleIncrementSize(hd.Type);
         d->CopyDescriptorsSimple(1,slot,cpu->GetCPUDescriptorHandleForHeapStart(),hd.Type);return true;
     }
@@ -294,7 +294,7 @@ struct NrHdrGuard12 {
         sv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;sv.Texture2D.MipLevels=1;
         d->CreateShaderResourceView(ref,&sv,slot);slot.ptr+=step;d->CreateShaderResourceView(raw,&sv,slot);slot.ptr+=step;
         D3D12_UNORDERED_ACCESS_VIEW_DESC uv{};uv.Format=a.Format;uv.ViewDimension=D3D12_UAV_DIMENSION_TEXTURE2D;
-        d->CreateUnorderedAccessView(out,&uv,slot);
+        d->CreateUnorderedAccessView(out,nullptr,&uv,slot);
         ID3D12DescriptorHeap* heaps[]{heap.Get()};l->SetDescriptorHeaps(1,heaps);
         l->SetComputeRootSignature(root.Get());l->SetPipelineState(pipeline.Get());
         l->SetComputeRootDescriptorTable(0,heap->GetGPUDescriptorHandleForHeapStart());
