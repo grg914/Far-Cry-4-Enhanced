@@ -1,6 +1,6 @@
 # Far Cry 4 Enhanced
 
-> [T96 · Reflex classique sans DLSS, NR, DX12 et limites](docs/evidence/t96-coherence.md)
+> [T96–T97 · Reflex classique sans DLSS, NR, DX12, mesures et limites](docs/evidence/t96-coherence.md)
 >
 > **Branche gpt-test, 14 décembre 2026** — [Audit des 45 réglages, compatibilité, installation et limites](docs/evidence/t95-audit-gpt-test.md). Le mode Frame Warp reste inactif dans le jeu. Les badges historiques ci-dessous concernent d’autres versions.
 

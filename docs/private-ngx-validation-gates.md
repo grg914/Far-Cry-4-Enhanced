@@ -2,6 +2,11 @@
 
 Owner requirement, 2026-12-05: prevent repeatable software regressions before game trials. Do not use the owner's play session as a compiler or basic code-review substitute.
 
+## Régressions gpt-test T97
+
+- Une exécution directe du test DX12 ne gérait pas la sortie 77. Les tests Windows facultatifs passent par CTest. Vérifier le graphe privé et le reçu avec audit/test_local_folders.py.
+- Éviter de mélanger latence native et SR ou de masquer les intervalles lents. Essais de quantiles dans direct_dlaa_core_test et groupes de mesures dans audit/test_neural_process.ps1.
+
 ## Régressions gpt-test T96
 
 - En mode natif le menu enregistrait le compteur et Reflex sans appliquer ces choix. Exercer le changement à chaud et le redimensionnement avec native_warp_without_sr. Ne pas confondre le compteur avec la disponibilité du pilote.

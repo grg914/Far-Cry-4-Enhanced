@@ -271,6 +271,7 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     const auto choice=admitHybrid(request,hybridCompiled,flag(L"FC4_DIRECT_HYBRID_CONSENT"),
         menu.mode==1&&(cfg.quality||cfg.subres),cfg.jitter,copyStage()||cfg.diag||cfg.keepMask!=0);
     setNrGuardPreferences(menu.nrStrength,menu.nrLimit,menu.nrHighlights);
+    cfg.hybrid=choice;
     Backend* backend=nullptr;
 #ifdef FC4_DIRECT_HYBRID_EXPERIMENT
     if(choice==HybridAdmission::pre)backend=createHybridPreBackend(cfg.subres);

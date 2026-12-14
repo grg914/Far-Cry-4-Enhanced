@@ -35,6 +35,16 @@ class LocalFolders(unittest.TestCase):
         for text in (paths, build, run, read('clean_local_folders.ps1')):
             self.assertTrue(text.isascii())  # Windows PowerShell 5.1 reads BOM-less files as ANSI
 
+    def test_private_presentation_preflight(self):
+        graph = read("CMakeLists.txt")
+        self.assertIn('COMMAND "$<TARGET_FILE:warp_direct_dlaa_test>" native', graph)
+        self.assertNotIn('COMMAND "$<TARGET_FILE:warp_dx12_present_test>"', graph)
+        self.assertIn('--no-tests=error -R "^native_warp_(dx12_present|directcomposition)$"', graph)
+        self.assertIn('warp_dx12_present_test warp_dcomp_test', graph)
+        self.assertIn("optional API preflight may skip", read("build_private_proxy.ps1"))
+        self.assertIn('native_warp_dx12_present native_warp_directcomposition PROPERTIES SKIP_RETURN_CODE 77',
+                      (ROOT / "native-runtime/CMakeLists.txt").read_text(encoding="utf-8"))
+
     def test_runtime_inventory_is_not_an_sdk_replacement(self):
         build = read('build_private_proxy.ps1')
         run = read('run_direct_dlaa.ps1')

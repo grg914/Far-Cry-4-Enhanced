@@ -1,5 +1,6 @@
 // Direct DLAA route — Windows runtime. See direct_dlaa_runtime.hpp.
 #include "direct_dlaa_runtime.hpp"
+#include "nr_hdr_guard_policy.hpp"
 #include "subres_color.hpp"
 #include "af16_scope.hpp"
 #include "dxbc_rdef.hpp"
@@ -4633,6 +4634,12 @@ void sampleLatency() noexcept {
     if(!n || newest<=gDriverLevel.lastReport)return;
     gDriverLevel.lastReport=newest;
     gLatencyMs=sum/n/1000.0;
+    if(gLite.load()&&gCfg.logPath[0]&&frame%120==0){
+        char sample[160];
+        std::snprintf(sample,sizeof(sample),"native_marker mode=native pc_latency_ms=%.1f reflex_applied=%d reports=%u\r\n",
+                      gLatencyMs,gDriverLevel.applied,n);
+        logRaw(sample);
+    }
     // Pass 237, every 240 frames: is the frame limited by the CPU or the GPU?
     // cpu = render thread from the end of the Reflex sleep to Present (game
     // and mod work, waits for the game's other threads included); gpu_active =
@@ -4803,6 +4810,39 @@ bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c,
     hr = r;
     return true;
 }
+// Measured at the return of Present, before driver sleep. The next
+// interval therefore includes any sleep. This is not scanout latency.
+PresentWindow presentWindow;
+void recordPacing(HRESULT hr,bool alternate,bool native) noexcept {
+    if(!gCfg.logPath[0]||gLogFailed)return;
+    if(hr!=S_OK||(!native&&(!gR||!gR->controller.stats().consecutive))){
+        presentWindow.clear();return;
+    }
+    const bool hdr=alternate&&gPresenter&&gPresenter->hdrActive();
+    const unsigned path=native?0u:gCfg.subres?1u:gCfg.quality?2u:3u;
+    const unsigned output=alternate?(hdr?2u:1u):0u;
+    const auto selected=gCfg.hybrid;
+    const bool nr=selected==HybridAdmission::pre||selected==HybridAdmission::post;
+    // The menu snapshot separates measurement windows. This is a launch
+    // label and mix request, not evidence that a given NR image was valid.
+    const unsigned guard=nr?nrGuardSnapshot():0;
+    const char* backend=native?"none":selected==HybridAdmission::srOnly?"sr12":
+        !nr?"direct":!(guard&7u)?"bypass":selected==HybridAdmission::pre?"pre":"post";
+    const auto key=(uint64_t(guard)<<49)|uint64_t(path|(output<<2)|(unsigned(gDriverLevel.applied+1)<<4))|
+                   (uint64_t(gDisplayW.load())<<8)|(uint64_t(gDisplayH.load())<<32);
+    static const auto hz=[](){LARGE_INTEGER f{};QueryPerformanceFrequency(&f);return f.QuadPart;}();
+    LARGE_INTEGER now{};PresentSummary sample{};
+    if(!QueryPerformanceCounter(&now)){presentWindow.clear();return;}
+    if(!presentWindow.add(now.QuadPart,hz,key,sample))return;
+    char line[288];
+    const char* paths[]{"native","motor","scaled","dlaa"};
+    const char* outputs[]{"game","dx12_sdr","dx12_hdr"};
+    std::snprintf(line,sizeof(line),
+        "pacing path=%s backend=%s mix=%u output=%s applied=%d frames=120 fps=%.2f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f\r\n",
+        paths[path],backend,(guard&7u)*25u,outputs[output],gDriverLevel.applied,1000./sample.avgMs,
+        sample.p50,sample.p95,sample.p99,sample.maxMs);
+    logRaw(line);
+}
 // Tag one native swapchain without retaining a COM reference or accepting
 // a different chain at a recycled address. Do not bind the full gR owner.
 std::atomic<DWORD> liteThread{};
@@ -4838,7 +4878,9 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
         drawMeter(chain,gLiteDevice.Get(),c.Get(),-1);
         const bool marks=tracking&&reflex::begin(chain);
         HRESULT hr;
-        if(!presentOurs(chain,gLiteDevice.Get(),c.Get(),sync,flags,hr))hr=oPresent(chain,sync,flags);
+        const bool ours=presentOurs(chain,gLiteDevice.Get(),c.Get(),sync,flags,hr);
+        if(!ours)hr=oPresent(chain,sync,flags);
+        recordPacing(hr,ours,true);
         if(marks)reflex::finish(hr);
         return hr;
     }
@@ -4862,6 +4904,7 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
     if(outer&&!(flags&DXGI_PRESENT_TEST)&&owner()){
         gHdrCap.invalidate();if(!ours)gHdrCapture=false;
     }
+    if(lowLatency)recordPacing(hr,ours,false);
     if(marks)reflex::finish(hr);
     return hr;
 }
@@ -4870,6 +4913,7 @@ void noteDisplay(IDXGISwapChain* chain) noexcept;
 HRESULT STDMETHODCALLTYPE hkResizeBuffers(IDXGISwapChain* chain, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT flags) {
     if (gLite.load()) {
         const bool own=!tInside&&nativeChain(chain,false);
+        if(own)presentWindow.clear();
         if(own&&gFinalPost)gFinalPost->release();
         Inside inside;
         const HRESULT hr = oResizeBuffers(chain, n, w, h, f, flags);
@@ -4877,6 +4921,7 @@ HRESULT STDMETHODCALLTYPE hkResizeBuffers(IDXGISwapChain* chain, UINT n, UINT w,
         return hr;
     }
     if (!tInside && !gDead.load() && owner() && chain == gR->lastChain && gR->lastChainOurs) {
+        presentWindow.clear();
         if(gFinalPost)gFinalPost->release();
         gHdrCap.invalidate();
         gR->decision = {};

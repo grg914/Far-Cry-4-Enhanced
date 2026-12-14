@@ -9,18 +9,44 @@
 // broken backend is terminal.
 #include <cstdint>
 #include <cmath>
+#include <algorithm>
+#include <array>
 
 namespace fc4direct {
 // Conservative discontinuity heuristic, not proof of a camera cut.
 constexpr bool historyGap(float ms) noexcept {return !(ms>0.f && ms<250.f);}
 
 
-// Keep the last successful driver level, including when disabling fails.
-// Rate-limit retries while the same rejected choice remains selected.
+// Non-overlapping windows of successful Present completion intervals.
+// Drop mixed windows, keep slow frames (including loading stalls). No
+// per-frame allocation, disk write, GPU timestamp or GPU wait.
+struct PresentSummary {double avgMs{},p50{},p95{},p99{},maxMs{};};
+struct PresentWindow {
+    std::array<double,120> ms{};
+    std::int64_t last{};
+    unsigned count{};
+    std::uint64_t key{};
+    void clear() noexcept {last=0;count=0;}
+    bool add(std::int64_t now,std::int64_t hz,std::uint64_t path,PresentSummary& out) noexcept {
+        if(now<=0||hz<=0){clear();return false;}
+        if(!last||now<=last||key!=path){count=0;key=path;last=now;return false;}
+        ms[count++]=1000.*double(now-last)/double(hz);
+        last=now;
+        if(count<ms.size())return false;
+        count=0;
+        std::sort(ms.begin(),ms.end());
+        double sum=0;for(double v:ms)sum+=v;
+        // Median of middle pair, P95/P99 by nearest rank.
+        out={sum/ms.size(),.5*(ms[59]+ms[60]),ms[113],ms[118],ms[119]};
+        return true;
+    }
+};
+
 constexpr bool needNativeMarkers(int requested,int applied,int counter) noexcept {
     // Continue until an Off request is accepted. FPS alone needs no NVAPI.
     return requested>0 || applied>0 || counter==2 || counter==3;
 }
+// Rate-limit rejected choices and retain the last accepted driver level.
 struct ReflexApplication {
     int applied{-1}, rejected{-1};
     uint64_t retryFrame{}, since{}, lastReport{};

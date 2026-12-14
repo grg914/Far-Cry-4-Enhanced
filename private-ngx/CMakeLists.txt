@@ -187,12 +187,15 @@ if(FC4_NGX_FRAME_BACKEND)
     add_custom_target(FC4DirectDlaaChecks
       COMMAND "$<TARGET_FILE:direct_dlaa_core_test>"
       COMMAND "$<TARGET_FILE:warp_direct_dlaa_test>"
+      COMMAND "$<TARGET_FILE:warp_direct_dlaa_test>" native
       COMMAND "$<TARGET_FILE:enhanced_menu_test>"
       COMMAND "$<TARGET_FILE:neural_rendering_menu_test>"
-      COMMAND "$<TARGET_FILE:warp_dx12_present_test>"
+      # Unsupported presentation APIs return 77. Only CTest knows how
+      # to distinguish that result from a failed assertion.
+      COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}/fc4-native" -C "$<CONFIG>" --output-on-failure --no-tests=error -R "^native_warp_(dx12_present|directcomposition)$"
       COMMAND "$<TARGET_FILE:warp_subres_color_test>"
       VERBATIM USES_TERMINAL)
-    add_dependencies(FC4DirectDlaaChecks FC4DirectDlaaProxy warp_direct_dlaa_test direct_dlaa_core_test enhanced_menu_test neural_rendering_menu_test warp_dx12_present_test warp_subres_color_test)
+    add_dependencies(FC4DirectDlaaChecks FC4DirectDlaaProxy warp_direct_dlaa_test direct_dlaa_core_test enhanced_menu_test neural_rendering_menu_test warp_dx12_present_test warp_dcomp_test warp_subres_color_test)
     if(FC4_DIRECT_HYBRID_EXPERIMENT)
       add_custom_target(FC4HybridProxyChecks
         COMMAND "$<TARGET_FILE:hybrid_launch_policy_test>"
@@ -202,7 +205,7 @@ if(FC4_NGX_FRAME_BACKEND)
       COMMAND "$<TARGET_FILE:latewarp_parameter_contract_test>"
       COMMAND "$<TARGET_FILE:latewarp_camera_policy_test>"
       COMMAND "$<TARGET_FILE:warp_latewarp_camera_test>"
-        COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}/fc4-native" -C Release --output-on-failure -R "^native_warp_hybrid_backend_inputs$"
+        COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}/fc4-native" -C "$<CONFIG>" --output-on-failure --no-tests=error -R "^native_warp_hybrid_backend_inputs$"
         DEPENDS FC4DirectDlaaChecks FC4HybridPrivateChecks hybrid_launch_policy_test hybrid_guide_policy_test warp_hybrid_guides_test warp_hybrid_transport_test warp_latewarp_capture_test latewarp_parameter_contract_test latewarp_camera_policy_test warp_latewarp_camera_test
         VERBATIM USES_TERMINAL)
     endif()

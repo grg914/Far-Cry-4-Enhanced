@@ -167,7 +167,7 @@ if ($DirectDlaa) {
     $directReceipt = [ordered]@{ schema=1; scope='private compilation only'; route='direct-dlaa'; source_commit=$commit; hybrid_experiment=[bool]$HybridExperiment;
         minhook_commit=$minPin; streamline_headers_commit=$slPin; configuration='Release x64';
         files=@([ordered]@{ name='d3d11.dll'; bytes=$direct.Length; sha256=(Get-FileHash -LiteralPath $direct.FullName -Algorithm SHA256).Hash.ToLowerInvariant() });
-        compiled=$true; game_verified=$false; deployable=$false; checks=@('direct_dlaa_core_test','warp_direct_dlaa_test','enhanced_menu_test','neural_rendering_menu_test','warp_dx12_present_test','warp_subres_color_test') }
+        compiled=$true; game_verified=$false; deployable=$false; checks=@('direct_dlaa_core_test','warp_direct_dlaa_test','warp_direct_dlaa_test native','enhanced_menu_test','neural_rendering_menu_test','native_warp_dx12_present and native_warp_directcomposition (CTest, optional API preflight may skip)','warp_subres_color_test') }
     $directReceipt['local_runtime_inventory']=$runtimeInventory
     $directReceipt['local_runtime_directory']=$(if ($runtimeInventory.Count) { $runtimeDirectory } else { $null })
     $directReceipt['local_runtime_execution_qualified']=$false

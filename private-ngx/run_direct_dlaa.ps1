@@ -270,18 +270,13 @@ if (Test-Path -LiteralPath $log) {
 }
 $ngxLogs = @(Get-ChildItem -LiteralPath $data -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue)
 if ($ngxLogs.Count) { Write-Host "Journaux NGX : $($ngxLogs.Count) fichier(s) dans $data" }
-Write-Host "Etape : $Stage, mode : $Mode, preset : $Preset, Reflex : $Reflex, CPU : $(if ($CpuTweaks) { 'reglages' } else { 'normal' }), mip bias : $(if ($SansMipBias) { 'non' } else { 'oui' }), jitter : $(if ($SansJitter) { 'non' } elseif ($JitterDepth) { 'profondeur' } else { 'scene' })"
+Write-Host "Demandes du lanceur (le menu peut les remplacer) : etape $Stage, mode $Mode, preset $Preset, Reflex $Reflex, CPU : $(if ($CpuTweaks) { 'reglages' } else { 'normal' }), mip bias : $(if ($SansMipBias) { 'non' } else { 'oui' }), jitter : $(if ($SansJitter) { 'non' } elseif ($JitterDepth) { 'profondeur' } else { 'scene' })"
 $rows = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'mode=(\w+).*frame_ms_avg=([0-9.]+)' } | ForEach-Object { [pscustomobject]@{ Mode = $Matches[1]; Ms = [double]$Matches[2] } } | Where-Object { $_.Ms -gt 0 })
 foreach ($g in ($rows | Group-Object Mode)) { Write-Host ("Temps d'image moyen ({0}) : {1:N2} ms" -f $g.Name, (($g.Group | Measure-Object Ms -Average).Average)) }
-# The saved menu, Boost and the Frame Warp preference may override -Reflex.
-# Group only fresh samples under the level the driver actually accepted.
-$lat = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | ForEach-Object {
-    if ($_ -match 'mode=armed.*pc_latency_ms=([0-9.]+).*reflex_applied=([012])') {
-        if ([double]$Matches[1] -gt 0) { [pscustomobject]@{ Ms=[double]$Matches[1]; Level=$Matches[2] } }
-    }
-})
-foreach ($g in ($lat | Group-Object Level)) {
-    Write-Host ("Latence des marqueurs PC (Reflex {0}, {1} mesures) : {2:N1} ms" -f @('Off','On','Boost')[[int]$g.Name],$g.Count,($g.Group | Measure-Object Ms -Average).Average)
+# Report the actually accepted level, separately for native and armed.
+. (Join-Path $PSScriptRoot 'present_report.ps1')
+if (Test-Path -LiteralPath $log -PathType Leaf) {
+    Write-FC4PresentReport (Get-Content -LiteralPath $log)
 }
 $gpu = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match '^gpu_ms frame=([0-9.]+) scene=([0-9.]+) dlss=([0-9.]+) after=([0-9.]+)' } | ForEach-Object { [pscustomobject]@{ F = [double]$Matches[1]; S = [double]$Matches[2]; D = [double]$Matches[3]; A = [double]$Matches[4] } })
 if ($gpu.Count) { Write-Host ("Temps GPU moyen ({0} mesures) : image {1:N2} ms = scene {2:N2} + fin {3:N2} (DLSS compris dans fin)" -f $gpu.Count, ($gpu | Measure-Object F -Average).Average, ($gpu | Measure-Object S -Average).Average, ($gpu | Measure-Object A -Average).Average) }

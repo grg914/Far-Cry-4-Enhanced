@@ -183,6 +183,18 @@ int main() {
     for(int desired=0;desired<=2;++desired)for(int applied=-1;applied<=2;++applied)
         for(int mode=0;mode<4;++mode)
             CHECK(needNativeMarkers(desired,applied,mode)==(desired!=0||applied>=1||mode>=2));
+    PresentWindow window;PresentSummary summary{};
+    CHECK(!window.add(100,1000,1,summary)&&!window.add(110,1000,1,summary));
+    CHECK(!window.add(250,1000,2,summary)&&!window.count);
+    std::int64_t time=250;
+    for(int interval=120;interval>=1;--interval){
+        time+=interval;
+        CHECK(window.add(time,1000,2,summary)==(interval==1));
+    }
+    CHECK(summary.avgMs==60.5&&summary.p50==60.5&&summary.p95==114&&summary.p99==119&&summary.maxMs==120);
+    CHECK(!window.add(time+900,1000,2,summary)&&window.count==1&&window.ms[0]==900.);
+    CHECK(!window.add(time,1000,2,summary)&&!window.count);
+    CHECK(!window.add(time+1,0,2,summary)&&!window.last);
     ReflexApplication level;
     level.result(2,1,false);
     CHECK(!level.current(1,2)&&!level.needed(2,120)&&level.needed(1,2));
