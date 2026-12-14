@@ -212,11 +212,11 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
         // No qualified NR backend is linked. The empty evidence is deliberate;
         // only a future verified live adapter can supply it, never the INI.
         const auto nr = fc4nr::selectMenu(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
-            {menu.nrEnhanced, menu.nrMotor});
+            {menu.nrEnhanced, menu.nrMotor, menu.nrHybrid});
         proxyNote("proxy_nr method=%d requested=%d effective=%d reason=%d enhanced=%d motor=%d",
             int(nr.method), int(nr.requested), int(nr.effective), int(nr.reason), menu.nrEnhanced, menu.nrMotor);
         const bool latewarp = fc4nr::latewarpRequested(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
-            {menu.latewarpEnhanced, menu.latewarpMotor});
+            {menu.latewarpEnhanced, menu.latewarpMotor, menu.latewarpHybrid});
         proxyNote("proxy_latewarp method=%d requested=%d effective=0 backend_unavailable enhanced=%d motor=%d",
             int(nr.method), int(latewarp), menu.latewarpEnhanced, menu.latewarpMotor);
         static const float scales[] = {1.f, 2.f / 3.f, 0.58f, 0.52f, 1.f / 3.f};
@@ -238,7 +238,7 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
             if (menu.route == 1 && mode != 0) { cfg.subres = true; cfg.quality = false; proxyNote("proxy_subres scale=%.3f phases=%u", double(cfg.scale), phases[mode]); }
         }
         cfg.reflex = fc4nr::reflexLevel(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
-            menu.reflex, {menu.latewarpEnhanced, menu.latewarpMotor});
+            menu.reflex, {menu.latewarpEnhanced, menu.latewarpMotor, menu.latewarpHybrid});
         proxyNote("proxy_reflex_classic requested=%d effective=%d", menu.reflex, cfg.reflex);
         cfg.fpsOverlay = menu.counter != 0; cfg.counter = menu.counter ? menu.counter : 3;
         cfg.af16 = menu.af == 1;
@@ -255,7 +255,9 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     HybridRequest request=HybridRequest::off;
     wchar_t hv[16]{};
     const DWORD hn=GetEnvironmentVariableW(L"FC4_DIRECT_HYBRID",hv,16);
-    if(hn)request=hn<16&&!_wcsicmp(hv,L"off")?HybridRequest::off:
+    if(hn==4&&!_wcsicmp(hv,L"menu"))
+        request=menuHybridRequest(menu.mode,menu.route,fc4nr::methodPreference(menu.mode,menu.route,{menu.nrEnhanced,menu.nrMotor,menu.nrHybrid}));
+    else if(hn)request=hn<16&&!_wcsicmp(hv,L"off")?HybridRequest::off:
         hn<16&&!_wcsicmp(hv,L"pre")?HybridRequest::pre:
         hn<16&&!_wcsicmp(hv,L"post")?HybridRequest::post:HybridRequest::invalid;
 #ifdef FC4_DIRECT_HYBRID_EXPERIMENT
@@ -269,15 +271,16 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
 #ifdef FC4_DIRECT_HYBRID_EXPERIMENT
     if(choice==HybridAdmission::pre)backend=createHybridPreBackend(cfg.subres);
     else if(choice==HybridAdmission::post)backend=createHybridPostBackend(cfg.subres);
-    if(choice==HybridAdmission::pre||choice==HybridAdmission::post) {
+    else if(choice==HybridAdmission::srOnly)backend=createHybridSrBackend(cfg.subres);
+    if(choice==HybridAdmission::pre||choice==HybridAdmission::post||choice==HybridAdmission::srOnly) {
         // Immutable backend for this process. Never instantiate native NGX
         // after experimental selection, including on allocation/failure.
         proxyNote("proxy_hybrid_candidate placement=%s scene=%s",
-            choice==HybridAdmission::pre?"pre":"post",cfg.subres?"ldr":"hdr");
+            choice==HybridAdmission::pre?"pre":choice==HybridAdmission::post?"post":"sr_only",cfg.subres?"ldr":"hdr");
     } else
 #endif
     {
-        if(choice==HybridAdmission::refused)
+        if(choice==HybridAdmission::refused||(menu.mode==1&&menu.route==2))
             proxyNote("proxy_hybrid_refused compiled=%d quality=%d jitter=%d diagnostic=%d; native route retained",
                 int(hybridCompiled),int(menu.mode==1),int(cfg.jitter),int(copyStage()||cfg.diag||cfg.keepMask!=0));
         backend=copyStage()?static_cast<Backend*>(&copy):createBackend(cfg.subres);

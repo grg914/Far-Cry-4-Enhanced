@@ -85,7 +85,7 @@ constexpr SettingField kFields[] = {
     {"dx12", &Settings::dx12, 1},
     {"hdr", &Settings::hdr, 1},
     {"hdr_white", &Settings::hdrWhite, 5},
-    {"dlss_route", &Settings::route, 1},
+    {"dlss_route", &Settings::route, 2},
     {"contrast", &Settings::contrast, 3},
     {"saturation", &Settings::saturation, 3},
     {"exposure", &Settings::exposure, 4},
@@ -95,7 +95,9 @@ constexpr SettingField kFields[] = {
     {"nr_enhanced", &Settings::nrEnhanced, 2},
     {"nr_motor", &Settings::nrMotor, 2},
     {"latewarp_enhanced", &Settings::latewarpEnhanced, 1},
-    {"latewarp_motor", &Settings::latewarpMotor, 1}
+    {"latewarp_motor", &Settings::latewarpMotor, 1},
+    {"nr_hybrid", &Settings::nrHybrid, 2},
+    {"latewarp_hybrid", &Settings::latewarpHybrid, 1}
 };
 static_assert(sizeof(kFields)/sizeof(kFields[0]) == kRows, "every menu row must persist");
 }
@@ -330,6 +332,8 @@ int gLaunchDx12 = 0;          // Pass 269: Direct3D 12 presentation this launch 
 int gLaunchLighting = 0;      // Pass 273: Golden Path lighting / water packages (patch_hd) this launch started with
 int gLaunchWaterColor = 0;
 bool gLaunchDiagnostic = false;
+int gLaunchNr = 0;
+bool gLaunchMenuHybrid = false;
 int gLaunchRoute = 0;         // Pass 271: DLSS method this launch runs with
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
@@ -378,9 +382,9 @@ const wchar_t* const kWater[] = {L"Jeu d'origine", L"Haute (x2)"};
 const wchar_t* const kHd[] = {L"Jeu d'origine", L"Activ\u00e9"};
 const wchar_t* const kOnOff[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9"};
 const wchar_t* const kHdrWhite[] = {L"Comme Windows", L"100 nits", L"150 nits", L"200 nits", L"250 nits", L"300 nits"};
-const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)"};
+const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)", L"Hybride (exp\u00e9rimental)"};
 // Preferences only, deliberately not advertised as available inference.
-const wchar_t* const kNrRequest[] = {L"D\u00e9sactiv\u00e9", L"Pre-SR (en attente)", L"Post-SR (en attente)"};
+const wchar_t* const kNrRequest[] = {L"D\u00e9sactiv\u00e9", L"Pre-SR (exp\u00e9rimental)", L"Post-SR (exp\u00e9rimental)"};
 const wchar_t* const kLatewarpRequest[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9 (en attente)"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
 const wchar_t* const kGrade[] = {L"Jeu d'origine", L"L\u00e9ger", L"Fort", L"R\u00e9duit"};
@@ -392,19 +396,11 @@ void addRows() noexcept {
         L"Far Cry Enhanced. DLAA, DLSS Super Resolution ou D\u00e9sactiv\u00e9 (rendu d'origine, sans compteur ni Reflex). Pris en compte au prochain lancement du jeu.", kModes, 6, gShown.mode);
     // Pass 271: second DLSS method, the engine's own lower resolution (idea from FarCry4-DLSS, MIT).
     addSelector(kFirstIndex + 29, L"Enhanced : m\u00e9thode DLSS",
-        L"Far Cry Enhanced. Enhanced : effets du jeu en pleine r\u00e9solution, qualit\u00e9 maximale. Moteur : le jeu dessine lui-m\u00eame en plus petit, effets compris ; plus rapide, interface nette. Sans effet en DLAA. Pris en compte au prochain lancement du jeu.", kRoute, 2, gShown.route);
-    addSelector(kFirstIndex + 36, L"DLSS NR - Enhanced (pr\u00e9f\u00e9rence)",
-        L"Enregistre le choix NR de la m\u00e9thode Enhanced. Backend NR D3D11 indisponible dans cette version : aucune inf\u00e9rence, m\u00eame si Pre-SR ou Post-SR est s\u00e9lectionn\u00e9.", kNrRequest, 3, gShown.nrEnhanced);
-    addSelector(kFirstIndex + 37, L"DLSS NR - Moteur (pr\u00e9f\u00e9rence)",
-        L"Enregistre ind\u00e9pendamment le choix NR de la m\u00e9thode Moteur. Backend NR D3D11 indisponible dans cette version. Aucune activation, aucune g\u00e9n\u00e9ration d'images.", kNrRequest, 3, gShown.nrMotor);
+        L"Far Cry Enhanced. Enhanced : effets du jeu en pleine r\u00e9solution, qualit\u00e9 maximale. Moteur : le jeu dessine lui-m\u00eame en plus petit, effets compris ; plus rapide, interface nette. Hybride : backend D3D12 sur le rendu Enhanced, Qualit\u00e9 seulement, lancement priv\u00e9 autoris\u00e9. Sans effet en DLAA. Pris en compte au prochain lancement du jeu.", kRoute, 3, gShown.route);
     addSelector(kFirstIndex + 1, L"Enhanced : preset DLSS",
         L"Far Cry Enhanced. Mod\u00e8le DLSS. Appliqu\u00e9 tout de suite.", kPresets, 4, gShown.preset);
     addSelector(kFirstIndex + 2, L"Enhanced : NVIDIA Reflex",
         L"Far Cry Enhanced. R\u00e9duit la latence. Appliqu\u00e9 tout de suite.", kReflex, 3, gShown.reflex);
-    addSelector(kFirstIndex + 38, L"Reflex 2 - Enhanced (pr\u00e9f\u00e9rence)",
-        L"Frame Warp pour la m\u00e9thode Enhanced. Active au minimum Reflex classique, conserve Boost. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpEnhanced);
-    addSelector(kFirstIndex + 39, L"Reflex 2 - Moteur (pr\u00e9f\u00e9rence)",
-        L"Frame Warp pour la m\u00e9thode Moteur. Active au minimum Reflex classique, conserve Boost. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpMotor);
     addSelector(kFirstIndex + 3, L"Enhanced : compteur",
         L"Far Cry Enhanced. Compteur en haut \u00e0 gauche. Appliqu\u00e9 tout de suite.", kCounter, 4, gShown.counter);
     addSelector(kFirstIndex + 4, L"Enhanced : filtrage anisotrope",
@@ -474,6 +470,19 @@ void addRows() noexcept {
         L"Far Cry Enhanced. \u00c9clairage, nuages, ciel, brouillard et rayons de soleil du salon E3 2014 (paquet de votre fichier Golden Path). Pris en compte au prochain lancement du jeu.", kHd, 2, gShown.lighting);
     addSelector(kFirstIndex + 35, L"Enhanced : eau \u00e9meraude",
         L"Far Cry Enhanced. Eau des rivi\u00e8res et des lacs plus verte et plus vive (paquet de votre fichier Golden Path). Pris en compte au prochain lancement du jeu.", kHd, 2, gShown.waterColor);
+    // New graphics options follow every Claude row, retaining all original IDs.
+    addSelector(kFirstIndex + 36, L"DLSS NR - Enhanced",
+        L"Pre-SR ou Post-SR, exp\u00e9rimental en Qualit\u00e9 avec lanceur Hybrid Menu. D\u00e9sactiv\u00e9 conserve SR D3D11. Relance requise.", kNrRequest, 3, gShown.nrEnhanced);
+    addSelector(kFirstIndex + 37, L"DLSS NR - Moteur",
+        L"Pre-SR ou Post-SR, exp\u00e9rimental en Qualit\u00e9 avec lanceur Hybrid Menu. D\u00e9sactiv\u00e9 conserve SR D3D11. Relance requise.", kNrRequest, 3, gShown.nrMotor);
+    addSelector(kFirstIndex + 40, L"DLSS NR - Hybride",
+        L"Ind\u00e9pendant : d\u00e9sactiv\u00e9 conserve SR D3D12, Pre-SR ou Post-SR ajoute NR. Qualit\u00e9 et lanceur Hybrid Menu requis. Relance requise.", kNrRequest, 3, gShown.nrHybrid);
+    addSelector(kFirstIndex + 38, L"Reflex 2 - Enhanced (pr\u00e9f\u00e9rence)",
+        L"Frame Warp pour la m\u00e9thode Enhanced. Active au minimum Reflex classique, conserve Boost. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpEnhanced);
+    addSelector(kFirstIndex + 39, L"Reflex 2 - Moteur (pr\u00e9f\u00e9rence)",
+        L"Frame Warp pour la m\u00e9thode Moteur. Active au minimum Reflex classique, conserve Boost. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpMotor);
+    addSelector(kFirstIndex + 41, L"Reflex 2 - Hybride (pr\u00e9f\u00e9rence)",
+        L"Ind\u00e9pendant de NR. Active au minimum Reflex classique. Frame Warp en attente du raccordement cam\u00e9ra et HUD.", kLatewarpRequest, 2, gShown.latewarpHybrid);
 }
 
 // A wrong address must end the menu, never the game.
@@ -581,7 +590,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     // Use the actual launch route, not a method change pending restart.
     const auto reflexFor = [](const Settings& s) {
         return fc4nr::reflexLevel(gLaunchMode, gLaunchRoute, gLaunchDiagnostic, s.reflex,
-            {s.latewarpEnhanced, s.latewarpMotor});
+            {s.latewarpEnhanced, s.latewarpMotor, s.latewarpHybrid});
     };
     if (reflexFor(next) != reflexFor(gShown)) {
         fc4direct::setReflexLevel(reflexFor(next));
@@ -610,8 +619,8 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
-    else if (row >= 38) logLine("menu_latewarp_preferences enhanced=%d motor=%d effective=0 backend_unavailable", next.latewarpEnhanced, next.latewarpMotor);
-    else if (row >= 36) logLine("menu_nr_preferences enhanced=%d motor=%d effective=0 backend_unavailable", next.nrEnhanced, next.nrMotor);
+    else if (row == 38 || row == 39 || row == 41) logLine("menu_latewarp_preferences enhanced=%d motor=%d hybrid=%d effective=0 backend_unavailable", next.latewarpEnhanced, next.latewarpMotor, next.latewarpHybrid);
+    else if (row == 36 || row == 37 || row == 40) logLine("menu_nr_preferences enhanced=%d motor=%d hybrid=%d pending_restart=%d", next.nrEnhanced, next.nrMotor, next.nrHybrid, int(gLaunchMenuHybrid));
     else if (row >= 34) logLine("menu_apply_golden lighting=%d water_color=%d launch=%d/%d", next.lighting, next.waterColor, gLaunchLighting, gLaunchWaterColor);
     else if (row >= 30) logLine("menu_apply_grade contrast=%d saturation=%d exposure=%d vignette=%d", next.contrast, next.saturation, next.exposure, next.vignette);
     else if (row == 29) logLine("menu_apply_route route=%d launch=%d", next.route, gLaunchRoute);
@@ -625,7 +634,9 @@ void applyOurs(int row, uint32_t value) noexcept {
     if ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
         (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.dx12 != gLaunchDx12) ||
         (row == 29 && next.route != gLaunchRoute) || (row == 34 && next.lighting != gLaunchLighting) ||
-        (row == 35 && next.waterColor != gLaunchWaterColor)) gRestartPending = true;
+        (row == 35 && next.waterColor != gLaunchWaterColor) ||
+        (gLaunchMenuHybrid && (row == 36 || row == 37 || row == 40) &&
+         fc4nr::methodPreference(gLaunchMode,gLaunchRoute,{next.nrEnhanced,next.nrMotor,next.nrHybrid}) != gLaunchNr)) gRestartPending = true;
 }
 
 // Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
@@ -705,7 +716,8 @@ void __fastcall hkUpdate(void* self) {
         gRestartPending = false;
         if (gShown.mode != gLaunchMode || gShown.af != gLaunchAf || gShown.mip0 != gLaunchMip0 ||
             gShown.hdTextures != gLaunchHd || gShown.dx12 != gLaunchDx12 || gShown.route != gLaunchRoute ||
-            gShown.lighting != gLaunchLighting || gShown.waterColor != gLaunchWaterColor) offerRestart();
+            gShown.lighting != gLaunchLighting || gShown.waterColor != gLaunchWaterColor ||
+            (gLaunchMenuHybrid && fc4nr::methodPreference(gLaunchMode,gLaunchRoute,{gShown.nrEnhanced,gShown.nrMotor,gShown.nrHybrid}) != gLaunchNr)) offerRestart();
     }
     void* dispatcher = *reinterpret_cast<void**>(static_cast<char*>(self) + 8);
     if (!dispatcher || gBroken.load()) return;
@@ -1371,9 +1383,9 @@ bool readSettingsBytes(const wchar_t* path, char* text, DWORD capacity, DWORD& g
     return ok;
 }
 void logPersisted(const char* phase, unsigned count, const Settings& s) noexcept {
-    logLine("menu_%s keys=%u/%d density=%d world=%d blood=%d contrast=%d saturation=%d hdr=%d nr_enhanced=%d nr_motor=%d latewarp_enhanced=%d latewarp_motor=%d",
+    logLine("menu_%s keys=%u/%d density=%d world=%d blood=%d contrast=%d saturation=%d hdr=%d nr_enhanced=%d nr_motor=%d latewarp_enhanced=%d latewarp_motor=%d nr_hybrid=%d latewarp_hybrid=%d",
         phase, count, detail::kRows, s.density, s.world, s.blood, s.contrast, s.saturation, s.hdr,
-        s.nrEnhanced, s.nrMotor, s.latewarpEnhanced, s.latewarpMotor);
+        s.nrEnhanced, s.nrMotor, s.latewarpEnhanced, s.latewarpMotor, s.nrHybrid, s.latewarpHybrid);
 }
 }
 bool loadSaved(Settings& s) noexcept {
@@ -1454,6 +1466,9 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
     gLaunchMip0 = active.mip0;
     gLaunchHd = active.hdTextures;
     gLaunchRoute = active.route;
+    gLaunchNr = fc4nr::methodPreference(active.mode,active.route,{active.nrEnhanced,active.nrMotor,active.nrHybrid});
+    wchar_t hybridMode[16]{};
+    gLaunchMenuHybrid = GetEnvironmentVariableW(L"FC4_DIRECT_HYBRID",hybridMode,16)==4 && !_wcsicmp(hybridMode,L"menu");
     gLaunchDiagnostic = diagnostic;
     gLaunchLighting = active.lighting;
     gLaunchWaterColor = active.waterColor;

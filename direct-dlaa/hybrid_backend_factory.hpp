@@ -5,4 +5,5 @@ namespace fc4direct {
 // Process lifetime ownership, as with the existing direct backend.
 Backend* createHybridPreBackend(bool ldr) noexcept;
 Backend* createHybridPostBackend(bool ldr) noexcept;
+Backend* createHybridSrBackend(bool ldr) noexcept;
 }

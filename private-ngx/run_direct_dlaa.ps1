@@ -23,7 +23,7 @@ param(
     [switch]$AF16,                                    # Pass 250: 16x anisotropic filtering (ChatGPT's AF16 rule; the in-game menu overrides it)
     # Pass 239 A/B: no negative mip bias in DLSS modes (tells mip shimmer from missing object motion vectors)
     [switch]$SansMipBias,
-    [ValidateSet('Off','PreSR','PostSR')][string]$Hybrid = 'Off',
+    [ValidateSet('Off','PreSR','PostSR','Menu')][string]$Hybrid = 'Off',
     [switch]$ConfirmExperimentalHybrid,
     [string]$ModDir,
     [string]$NeuralRuntimeDir
@@ -158,7 +158,7 @@ if ($hybridRequested) {
     if (-not $srSource -or -not $nrSource) { throw 'Exact T24 runtime pair not found; specify -ModDir / -NeuralRuntimeDir.' }
     $hybridRuntime=Join-Path $session 'runtime-nr'
     New-FC4RuntimePair $hybridRuntime $srSource $nrSource 'nvngx_dlssnr.dll' 58956912 $srHash 266424944 $nrHash
-    Write-Host 'Hybrid experimental pair staged. Saved menu must be Qualite; Enhanced/Moteur and preset remain user preferences.'
+    Write-Host 'Hybrid experimental pair staged. Saved menu must be Qualite; Menu selects independent NR preference or SR-only Hybrid. Explicit PreSR/PostSR override the menu for qualification.'
 }
 
 # ---------------------------------------------------------------- install, launch, rollback
@@ -166,7 +166,7 @@ $exitCode = $null
 $saved = @{}
 $vars = [ordered]@{
     FC4_DIRECT_DLAA = '1'; FC4_DIRECT_DLAA_LOG = $log
-    FC4_DIRECT_HYBRID = $(switch ($Hybrid) { 'PreSR' { 'pre' } 'PostSR' { 'post' } default { 'off' } })
+    FC4_DIRECT_HYBRID = $(switch ($Hybrid) { 'PreSR' { 'pre' } 'PostSR' { 'post' } 'Menu' { 'menu' } default { 'off' } })
     FC4_DIRECT_HYBRID_CONSENT = $(if ($hybridRequested) { '1' } else { '0' })
     FC4_ENHANCED_NGX_HYBRID_RUNTIME = $hybridRuntime
     FC4_DIRECT_DLAA_STAGE = $(if ($Stage -eq 'sans-ngx') { 'copy' } else { $null })

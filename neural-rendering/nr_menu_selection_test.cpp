@@ -40,5 +40,11 @@ int main() {
     CHECK(reflexLevel(1,1,false,0,{1,0})==0);
     CHECK(reflexLevel(1,1,false,2,{0,1})==2);
     CHECK(reflexLevel(1,1,false,0,{0,0})==0);
+    CHECK(methodPreference(1,2,{1,2,0})==0);
+    CHECK(methodPreference(0,2,{1,2,0})==1);
+    CHECK(selectMenu(1,2,false,{0,0,2},pre,post).requested==Request::postSR);
+    CHECK(selectMenu(1,2,false,{0,0,2},pre,post).effective==Request::off);
+    CHECK(latewarpRequested(1,2,false,{0,0,1}));
+    CHECK(reflexLevel(1,2,false,2,{0,0,1})==2);
     return failures?1:0;
 }

@@ -216,7 +216,7 @@ struct PostGuides12 {
 
 class HybridPreBackend final:public Backend {
 public:
-    explicit HybridPreBackend(bool ldr,bool post=false) noexcept:ldr_(ldr),post_(post){}
+    explicit HybridPreBackend(bool ldr,bool post=false,bool nr=true) noexcept:ldr_(ldr),post_(post),nrEnabled_(nr){}
     // Process-lifetime owner. Never switch to the native backend or re-init
     // another NGX session after uncertain create/evaluate/retirement.
     HRESULT prepare(ID3D11DeviceContext* c,UINT w,UINT h,UINT ow,UINT oh) noexcept override {
@@ -238,10 +238,11 @@ public:
             }
             w_=w;h_=h;ow_=ow;oh_=oh;
             if(!allocateFeatures())return stop(E_FAIL);
-            auto hr=transport_->setup(&createNR,this);if(FAILED(hr))return stop(hr);
+            HRESULT hr=S_OK;
+            if(nrEnabled_) {hr=transport_->setup(&createNR,this);if(FAILED(hr))return stop(hr);}
             hr=transport_->setup(&createSR,this);if(FAILED(hr))return stop(hr);
             if(!modules(true))return stop(E_FAIL);
-            first_=true;ready_=true;note(post_?"hybrid_backend_ready post\r\n":"hybrid_backend_ready pre\r\n");return S_OK;
+            first_=true;ready_=true;note(!nrEnabled_?"hybrid_backend_ready sr_only\r\n":post_?"hybrid_backend_ready post\r\n":"hybrid_backend_ready pre\r\n");return S_OK;
         }catch(...){return stop(E_FAIL);}
     }
     HRESULT evaluate(ID3D11DeviceContext* c,const BackendInputs& in) noexcept override {
@@ -251,11 +252,11 @@ public:
             // Input metadata has a synchronous lifetime through run().
             current_=&in;
             const bool audit=first_||in.reset;
-            const auto hr=transport_->run(c,in,&recordFirst,this,&recordSecond,audit);
+            const auto hr=transport_->run(c,in,&recordFirst,this,nrEnabled_?&recordSecond:nullptr,audit);
             current_=nullptr;
             if(FAILED(hr)||!modules(true))return stop(FAILED(hr)?hr:E_FAIL);
             if(audit) {char line[128]{};std::snprintf(line,sizeof(line),"hybrid_output_rgb_audit pixels=%llu invalid_or_poison=0\r\n",static_cast<unsigned long long>(transport_->auditedPixels()));note(line);}
-            if(first_)note(post_?"hybrid_backend_first_evaluation_retired post\r\n":"hybrid_backend_first_evaluation_retired pre\r\n");
+            if(first_)note(!nrEnabled_?"hybrid_backend_first_evaluation_retired sr_only\r\n":post_?"hybrid_backend_first_evaluation_retired post\r\n":"hybrid_backend_first_evaluation_retired pre\r\n");
             first_=false;return S_OK;
         }catch(...){current_=nullptr;return stop(E_FAIL);}
     }
@@ -272,11 +273,11 @@ public:
 private:
     bool releaseFeatures() {
         if(!ready_||!transport_||!transport_->retired()||!modules(true)||
-           !sr_||!nr_||!srMap_||!nrMap_||sr_==nr_||srMap_==nrMap_)return false;
+           !sr_||(nrEnabled_&&!nr_)||!srMap_||!nrMap_||sr_==nr_||srMap_==nrMap_)return false;
         ready_=false;
         if(!ok(NVSDK_NGX_D3D12_ReleaseFeature(sr_)))return false;
         sr_=nullptr;
-        if(!ok(NVSDK_NGX_D3D12_ReleaseFeature(nr_)))return false;
+        if(nr_&&!ok(NVSDK_NGX_D3D12_ReleaseFeature(nr_)))return false;
         nr_=nullptr;
         if(!ok(NVSDK_NGX_D3D12_DestroyParameters(srMap_)))return false;
         srMap_=nullptr;
@@ -323,7 +324,7 @@ private:
     }
     bool modules(bool required) {
         return !GetModuleHandleW(L"sl.interposer.dll")&&pinnedModule(L"nvngx_dlss.dll",srPath_,required)&&
-            pinnedModule(L"nvngx_dlssnr.dll",nrPath_,required);
+            pinnedModule(L"nvngx_dlssnr.dll",nrPath_,required&&nrEnabled_);
     }
     bool init(ID3D11DeviceContext* c) {
         // Dedicated exact runtime pair, independent of SDK's ordinary lib dir.
@@ -350,7 +351,7 @@ private:
         info.Identifier.v.ProjectDesc.ProjectId=project_.c_str();info.Identifier.v.ProjectDesc.EngineType=NVSDK_NGX_ENGINE_TYPE_CUSTOM;
         info.Identifier.v.ProjectDesc.EngineVersion="FC4Enhanced-HybridPre";info.ApplicationDataPath=data_.c_str();info.FeatureInfo=&common_;
         if(!featureSupport(adapter.Get(),info,NVSDK_NGX_Feature_SuperSampling)||!modules(false)||
-           !featureSupport(adapter.Get(),info,NVSDK_NGX_Feature_Reserved18)||!modules(false))return false;
+           (nrEnabled_&&!featureSupport(adapter.Get(),info,NVSDK_NGX_Feature_Reserved18))||!modules(false))return false;
         auto* d12=transport_->device12();if(!d12)return false;
         if(!ok(NVSDK_NGX_D3D12_Init_with_ProjectID(project_.c_str(),NVSDK_NGX_ENGINE_TYPE_CUSTOM,
             "FC4Enhanced-HybridPre",data_.c_str(),d12,&common_))||!modules(true))return false;
@@ -368,6 +369,7 @@ private:
         if(!ok(NGX_DLSS_GET_OPTIMAL_SETTINGS(nrMap_,ow_,oh_,NVSDK_NGX_PerfQuality_Value_MaxQuality,
             &rw,&rh,&maxw,&maxh,&minw,&minh,&sharp))||rw!=w_||rh!=h_||w_<minw||h_<minh||w_>maxw||h_>maxh)return false;
         preset_=requestedPreset();if(!preset_)return false;
+        if(!nrEnabled_)return true;
         const UINT nw=post_?ow_:w_,nh=post_?oh_:h_;
         return privateTexture(d12,DXGI_FORMAT_R32G32_FLOAT,nw,nh,motion_)&&
             privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,intermediate_)&&
@@ -437,8 +439,10 @@ private:
     static HRESULT recordFirst(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
         auto& b=*static_cast<HybridPreBackend*>(self);
         try {
-            if(!b.current_||!b.nr_||!b.sr_||!b.modules(true))return E_FAIL;
-            const auto& in=*b.current_;auto* mid=b.intermediate_.Get();
+            if(!b.current_||(b.nrEnabled_&&!b.nr_)||!b.sr_||!b.modules(true))return E_FAIL;
+            const auto& in=*b.current_;
+            if(!b.nrEnabled_)return b.recordSR(list,r,r.color,r.output,in)?S_OK:E_FAIL;
+            auto* mid=b.intermediate_.Get();
             transition(list,mid,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             const bool good=b.post_?b.recordSR(list,r,r.color,mid,in):
                 b.expansion_.record(list,b.motion_.Get(),b.w_,b.h_)&&b.recordNR(list,r.color,r.depth,mid,in);
@@ -463,11 +467,12 @@ private:
     std::string project_;const wchar_t* paths_[1]{};NVSDK_NGX_FeatureCommonInfo common_{};
     NVSDK_NGX_Parameter* nrMap_{},*srMap_{};NVSDK_NGX_Handle* nr_{},*sr_{};
     const BackendInputs* current_{};UINT w_{},h_{},ow_{},oh_{};
-    char preset_{};bool ldr_{},post_{},attempted_{},session_{},ready_{},broken_{},first_{true};
+    char preset_{};bool ldr_{},post_{},nrEnabled_{true},attempted_{},session_{},ready_{},broken_{},first_{true};
 };
 }
 // Only the explicit experimental proxy selects these. Ownership is process lifetime,
 // same convention as createBackend in the established direct route.
 Backend* createHybridPreBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr);}
 Backend* createHybridPostBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr,true);}
+Backend* createHybridSrBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr,false,false);}
 }

@@ -40,7 +40,7 @@ int main() {
     check(ourRow(0x7E26, &row) && row == 37, "NR Motor");
     check(ourRow(0x7E27, &row) && row == 38, "Latewarp Enhanced");
     check(ourRow(0x7E28, &row) && row == 39, "Latewarp Motor");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E29, &row) && !ourRow(0x48, &row), "game rows");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E2B, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -111,7 +111,8 @@ int main() {
     s = withValue(s, 28, 6); check(s.hdrWhite == 5, "hdr white range");
     check(hdrPaperNits(0) == 0.f && hdrPaperNits(1) == 100.f && hdrPaperNits(3) == 200.f && hdrPaperNits(5) == 300.f && hdrPaperNits(6) == 0.f, "hdr paper nits");
     s = withValue(s, 29, 1); check(s.route == 1 && s.hdrWhite == 5, "dlss route");
-    s = withValue(s, 29, 2); check(s.route == 1, "dlss route range");
+    check(withValue(s, 29, 2).route == 2, "hybrid route");
+    s = withValue(s, 29, 3); check(s.route == 1, "dlss route range");
     s = withValue(s, 30, 2); check(s.contrast == 2 && s.route == 1, "contrast");
     s = withValue(s, 31, 3); check(s.saturation == 3, "saturation");
     s = withValue(s, 32, 4); check(s.exposure == 4, "exposure");
@@ -123,7 +124,7 @@ int main() {
     s = withValue(s, 34, 1); check(s.lighting == 1 && s.vignette == 1, "lighting");
     s = withValue(s, 35, 1); check(s.waterColor == 1 && s.lighting == 1, "water color");
     s = withValue(s, 35, 2); check(s.waterColor == 1, "water color range");
-    s = withValue(s, 40, 0); check(s.waterColor == 1 && s.lighting == 1 && s.vignette == 1 && s.exposure == 4 && s.saturation == 3 && s.contrast == 2 && s.route == 1 && s.hdrWhite == 5 && s.hdr == 1 && s.dx12 == 1 && s.water == 1 && s.adsZoom == 3 && s.adsSens == 1 && s.weaponFov == 5 && s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
+    s = withValue(s, 42, 0); check(s.waterColor == 1 && s.lighting == 1 && s.vignette == 1 && s.exposure == 4 && s.saturation == 3 && s.contrast == 2 && s.route == 1 && s.hdrWhite == 5 && s.hdr == 1 && s.dx12 == 1 && s.water == 1 && s.adsZoom == 3 && s.adsSens == 1 && s.weaponFov == 5 && s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
     check(groupFactor(Group::Lod, 0, 0) == 1.f && groupFactor(Group::Lod, 1, 0) == 0.7f && groupFactor(Group::Lod, 2, 0) == 0.5f &&
         groupFactor(Group::Lod, 2, 1) == 1.f && groupFactor(Group::Lod, 1, 1) == 1.f, "lod factor (kill scale kept)");
     check(groupFactor(Group::Vegetation, 2, 0) == 0.3f && groupFactor(Group::Vegetation, 3, 0) == 1.f, "vegetation factor");
@@ -137,6 +138,8 @@ int main() {
     check(s.nrEnhanced == 1 && s.nrMotor == 2, "independent NR choices");
     s = withValue(s, 38, 1);
     s = withValue(s, 39, 0);
+    s = withValue(s, 40, 2);s = withValue(s, 41, 1);
+    check(ourRow(0x7E29,&row)&&row==40&&ourRow(0x7E2A,&row)&&row==41&&s.nrHybrid==2&&s.latewarpHybrid==1,"hybrid preferences");
     check(s.latewarpEnhanced == 1 && s.latewarpMotor == 0 && s.nrMotor == 2, "independent Latewarp choices");
     check(withValue(s, 38, 2).latewarpEnhanced == 1 && withValue(s, 39, 1).latewarpMotor == 1, "Latewarp ranges");
     check(withValue(s, 36, 3).nrEnhanced == 1 && withValue(s, 37, -1).nrMotor == 2, "NR ranges");
@@ -148,7 +151,7 @@ int main() {
         const char old[] = "dlss_route=1\n";
         fc4menu::Settings migrated{};
         check(parseSettings(old, sizeof(old)-1, migrated)==1 && migrated.route==1 &&
-            migrated.nrEnhanced==0 && migrated.nrMotor==0 && migrated.latewarpEnhanced==0 && migrated.latewarpMotor==0, "legacy INI defaults NR and Latewarp off");
+            migrated.nrEnhanced==0 && migrated.nrMotor==0 && migrated.latewarpEnhanced==0 && migrated.latewarpMotor==0 && migrated.nrHybrid==0 && migrated.latewarpHybrid==0, "legacy INI defaults NR and Latewarp off");
     }
     // Every row independently round-trips, so schema order swaps are caught.
     for (int i = 0; i < kRows; ++i) {
@@ -157,7 +160,7 @@ int main() {
         char text[4096]{};
         const auto n = formatSettings(changed, text, sizeof(text));
         fc4menu::Settings loaded{};
-        check(n && parseSettings(text, n, loaded) == kRows && sameSettings(changed, loaded), "all 40 settings round trip");
+        check(n && parseSettings(text, n, loaded) == kRows && sameSettings(changed, loaded), "all 42 settings round trip");
         check(!formatSettings(changed, text, 3), "short buffer rejected");
     }
     {
