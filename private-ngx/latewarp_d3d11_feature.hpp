@@ -23,9 +23,9 @@ public:
     D3D11Feature()=default;
     D3D11Feature(const D3D11Feature&)=delete;
     D3D11Feature& operator=(const D3D11Feature&)=delete;
-    bool bindInitialized(ID3D11DeviceContext* context,NVSDK_NGX_Parameter* srMap=nullptr) noexcept {
+    bool bindInitialized(ID3D11DeviceContext* context,NVSDK_NGX_Parameter* srMap=nullptr,NVSDK_NGX_Handle* srFeature=nullptr) noexcept {
         if(!context||context->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||owner_||state_!=State::empty)return false;
-        owner_=context;thread_=GetCurrentThreadId();otherMap_=srMap;return true;
+        owner_=context;thread_=GetCurrentThreadId();otherMap_=srMap;otherFeature_=srFeature;return true;
     }
     bool allocate(ID3D11DeviceContext* c,bool exactModules,NVSDK_NGX_Result& result) noexcept {
         if(!owns(c)||!exactModules||state_!=State::empty)return false;
@@ -37,7 +37,7 @@ public:
         if(!owns(c)||!exactModules||state_!=State::allocated)return false;
         NgxSink sink{map_};if(!writeCreation(sink,w,h))return false;
         result=NVSDK_NGX_D3D11_CreateFeature(c,NVSDK_NGX_Feature_Reserved15,map_,&feature_);
-        if(result!=NVSDK_NGX_Result_Success||!feature_){state_=State::terminal;return false;}
+        if(result!=NVSDK_NGX_Result_Success||!feature_||feature_==otherFeature_){state_=State::terminal;return false;}
         width_=w;height_=h;state_=State::ready;return true;
     }
     // Caller must establish matching device, same-frame guides, verified
@@ -79,7 +79,7 @@ private:
     }
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> owner_;
     DWORD thread_{};State state_{};
-    NVSDK_NGX_Parameter* otherMap_{},*map_{};NVSDK_NGX_Handle* feature_{};
+    NVSDK_NGX_Parameter* otherMap_{},*map_{};NVSDK_NGX_Handle* feature_{},*otherFeature_{};
     unsigned width_{},height_{},lastFrame_{};
 };
 }

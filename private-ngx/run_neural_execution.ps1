@@ -8,6 +8,7 @@ param(
     [string]$LatewarpRuntimeDir,
     [switch]$NrOnly,
     [switch]$LatewarpDuniaOnly,
+    [switch]$LatewarpDuniaCampaign,
     [switch]$NrD3D12,
     [switch]$NrSharedReturn,
     [switch]$NrSharedRoundTrip,
@@ -20,6 +21,7 @@ if ($NrHybridCampaign) { $NrD3D12=$true }
 if ($NrSharedRoundTrip) { $NrSharedReturn=$true }
 if ($NrSharedReturn) { $NrD3D12=$true }
 if ($NrD3D12) { $NrOnly=$true }
+if ($LatewarpDuniaCampaign) { $LatewarpDuniaOnly=$true }
 if ($LatewarpDuniaOnly -and $NrOnly) { throw 'LatewarpDuniaOnly is independent of NR campaigns.' }
 if (-not $ConfirmPrivateLicense) { throw 'Review your NVIDIA licenses and confirm authorized private use.' }
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Windows x64 PowerShell required.' }
@@ -203,7 +205,9 @@ try {
     if (-not $NrOnly) {
         $data = Join-Path $root 'data-latewarp'
         $null = New-Item -ItemType Directory -Path $data
-        if ($LatewarpDuniaOnly) {
+        if ($LatewarpDuniaCampaign) {
+            $stop = ExecuteProbe 'latewarp-dunia-grouped' $warpExe @('--confirm-authorized-latewarp-use',$guid.ToString(),$warp,$data,'--evaluate-dunia-grouped') 'latewarp_dunia_grouped_synthetic_positive_only'
+        } elseif ($LatewarpDuniaOnly) {
             $stop = ExecuteProbe 'latewarp-dunia-reverse-z' $warpExe @('--confirm-authorized-latewarp-use',$guid.ToString(),$warp,$data,'--evaluate-dunia-reverse-z') 'latewarp_dunia_reverse_z_rotation_positive_only'
         } else {
             $stop = ExecuteProbe 'latewarp' $warpExe @('--confirm-authorized-latewarp-use',$guid.ToString(),$warp,$data,'--evaluate-public-d3d11') 'latewarp_public_synthetic_camera_response_positive_only'
@@ -241,8 +245,8 @@ try {
     $failure = Redact $_.Exception.Message
     Write-Warning $failure
 } finally {
-    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; nr_only=[bool]$NrOnly; latewarp_dunia_only=[bool]$LatewarpDuniaOnly; nr_d3d12_comparison=[bool]($NrD3D12 -and -not $NrSharedReturn -and -not $NrHybridCampaign); nr_hybrid_campaign=[bool]$NrHybridCampaign; nr_shared_return=[bool]($NrSharedReturn -and -not $NrSharedRoundTrip); nr_shared_roundtrip=[bool]$NrSharedRoundTrip; compiled=$built; game_verified=$false;
-        scope=$(if ($LatewarpDuniaOnly) { 'synthetic native D3D11 RH reverse-Z rotation reference; no NR, HUD, game or late input proof' } elseif ($NrHybridCampaign) { 'grouped synthetic shared roundtrip and combined D3D11/D3D12 NR/SR chains; no game or temporal proof' } elseif ($NrSharedRoundTrip) { 'synthetic D3D11 inputs -> D3D12 NR -> D3D11 shared readback; no SR or game' } elseif ($NrSharedReturn) { 'synthetic NR D3D12 direct shared output readback under D3D11; no SR or game' } elseif ($NrD3D12) { 'isolated synthetic D3D12 comparison only; no interop' } else { 'isolated synthetic native D3D11 execution only' }); failure=$failure; tests=@($results.ToArray()) }
+    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; nr_only=[bool]$NrOnly; latewarp_dunia_only=[bool]$LatewarpDuniaOnly; latewarp_dunia_campaign=[bool]$LatewarpDuniaCampaign; nr_d3d12_comparison=[bool]($NrD3D12 -and -not $NrSharedReturn -and -not $NrHybridCampaign); nr_hybrid_campaign=[bool]$NrHybridCampaign; nr_shared_return=[bool]($NrSharedReturn -and -not $NrSharedRoundTrip); nr_shared_roundtrip=[bool]$NrSharedRoundTrip; compiled=$built; game_verified=$false;
+        scope=$(if ($LatewarpDuniaCampaign) { 'same-session independent SR before/after Latewarp RH reverse-Z rotation/translation, fixed HUD, nonzero motion execution only; no game or late input proof' } elseif ($LatewarpDuniaOnly) { 'synthetic native D3D11 RH reverse-Z rotation reference; no NR, HUD, game or late input proof' } elseif ($NrHybridCampaign) { 'grouped synthetic shared roundtrip and combined D3D11/D3D12 NR/SR chains; no game or temporal proof' } elseif ($NrSharedRoundTrip) { 'synthetic D3D11 inputs -> D3D12 NR -> D3D11 shared readback; no SR or game' } elseif ($NrSharedReturn) { 'synthetic NR D3D12 direct shared output readback under D3D11; no SR or game' } elseif ($NrD3D12) { 'isolated synthetic D3D12 comparison only; no interop' } else { 'isolated synthetic native D3D11 execution only' }); failure=$failure; tests=@($results.ToArray()) }
     $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $report 'neural-execution-report.json') -Encoding UTF8
     # Only text and report files; raw driver data, DLLs, executables, game
     # resources and settings remain local. Review the ZIP before sharing.

@@ -16,6 +16,7 @@
 #include <nvsdk_ngx.h>
 #include <nvsdk_ngx_params.h>
 #include <nvsdk_ngx_helpers.h>
+#include "synthetic_sr_d3d11.hpp"
 #ifdef FC4_NR_CAPABILITY_DEFS
 #include FC4_NR_DEFS_FILE
 #endif
@@ -539,15 +540,7 @@ void makeSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query* eve
     const auto alloc=NVSDK_NGX_D3D11_AllocateParameters(&sr.params);
     if(alloc!=NVSDK_NGX_Result_Success||!sr.params||sr.params==nrMap)
         creationAbort("coexist_sr_parameter_map_refused_or_alias");
-    NVSDK_NGX_DLSS_Create_Params create{};
-    create.Feature.InWidth=srWidth; create.Feature.InHeight=srHeight;
-    create.Feature.InTargetWidth=nrWidth; create.Feature.InTargetHeight=nrHeight;
-    create.Feature.InPerfQualityValue=NVSDK_NGX_PerfQuality_Value_MaxQuality;
-    create.InFeatureCreateFlags=NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
-    if(!ldrChain(chain))create.InFeatureCreateFlags|=NVSDK_NGX_DLSS_Feature_Flags_IsHDR|NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
-    NVSDK_NGX_Parameter_SetUI(sr.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
-        NVSDK_NGX_DLSS_Hint_Render_Preset_M);
-    const auto made=NGX_D3D11_CREATE_DLSS_EXT(context,&sr.feature,sr.params,&create);
+    const auto made=fc4probe::createSr11(context,sr.params,&sr.feature,srWidth,srHeight,nrWidth,nrHeight,!ldrChain(chain));
     std::printf("coexist_sr_create result=0x%08x nonnull=%d preset_requested=M\n",
         static_cast<unsigned>(made),sr.feature?1:0);
     if(made!=NVSDK_NGX_Result_Success||!sr.feature||sr.feature==nrFeature)
@@ -579,16 +572,8 @@ bool evaluateSr11(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Query*
         }
         context->UpdateSubresource(sr.surfaces[i].texture.Get(),0,nullptr,upload.data(),pitch,0);
     }
-    NVSDK_NGX_D3D11_DLSS_Eval_Params eval{};
-    eval.Feature.pInColor=chainColor?chainColor:sr.surfaces[0].texture.Get();
-    eval.pInDepth=sr.surfaces[1].texture.Get();
-    eval.pInMotionVectors=sr.surfaces[2].texture.Get();
-    eval.Feature.pInOutput=sr.surfaces[3].texture.Get();
-    eval.InRenderSubrectDimensions.Width=srWidth; eval.InRenderSubrectDimensions.Height=srHeight;
-    eval.InMVScaleX=eval.InMVScaleY=1.f;
-    eval.InPreExposure=eval.InExposureScale=1.f;
-    eval.InFrameTimeDeltaInMsec=16.6667f; eval.InReset=(frame==0||chain!=Chain11::independent)?1:0;
-    const auto result=NGX_D3D11_EVALUATE_DLSS_EXT(context,sr.feature,sr.params,&eval);
+    const auto result=fc4probe::evalSr11(context,sr.params,sr.feature,chainColor?chainColor:sr.surfaces[0].texture.Get(),
+        sr.surfaces[1].texture.Get(),sr.surfaces[2].texture.Get(),sr.surfaces[3].texture.Get(),srWidth,srHeight,frame==0||chain!=Chain11::independent);
     std::printf("coexist_sr_eval frame=%u chain=%s nr_output_consumed=%d result=0x%08x\n",frame,chainName(chain),chainColor?1:0,static_cast<unsigned>(result));
     if(result!=NVSDK_NGX_Result_Success)creationAbort("coexist_sr_evaluation_refused");
     context->ClearState();
