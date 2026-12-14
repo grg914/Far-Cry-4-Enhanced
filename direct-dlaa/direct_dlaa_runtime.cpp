@@ -5,6 +5,7 @@
 #include "dxbc_rdef.hpp"
 #include "enhanced_menu.hpp"
 #include "latewarp_capture.hpp"
+#include "latewarp_hud_witness.hpp"
 #include "latewarp_camera_capture.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include "../native-runtime/final_post.hpp"
@@ -389,6 +390,7 @@ struct Render {
     // frame
     bool motionSeen{}, anchorSeen{}, published{}, backendFailed{};
     LatewarpCapture warpCapture;
+    LatewarpHudWitness warpHud;unsigned warpHudAttempts{};
     LatewarpCameraCapture warpCamera;
     unsigned warpCameraLogs{};
     unsigned warpCaptureLogs{};
@@ -980,6 +982,7 @@ HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code,
     if (FAILED(hr) || !out || !*out || !code || !size || size > ULONG_MAX || gDead.load() || tInside) return hr;
     unsigned char digest[32]{};
     if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
+    if(gCfg.latewarpCapture)(*out)->SetPrivateData(kWarpTailShaderTag,sizeof(digest),digest);
     notePixelShader(*out, code, size, digest);
     try { std::lock_guard<std::mutex> lock(gPsIdMutex); if (gPsId.size() < 65536) gPsId[*out] = (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3]; } catch (...) {}
     if (gCfg.quality) { const uint32_t id = (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3]; if (captureId(id)) keepCode(*out, id, code, size); }
@@ -2494,7 +2497,7 @@ HRESULT ensureSized() noexcept {
 
 // Forget the main depth identity and everything sized from it.
 void forgetScene() noexcept {
-    gR->warpCapture.release();gR->warpCamera.invalidate();gR->warpComposePending=false;
+    gR->warpCapture.release();gR->warpCamera.invalidate();gR->warpHud.invalidate();gR->warpComposePending=false;
     forgetTwins();
     gR->lastScene.Reset(); gR->preReaderCount = gR->adoptedCount = gR->missCandidateCount = 0;
     for (auto& rt : gR->anchorRts) rt.Reset();
@@ -2544,6 +2547,16 @@ void observeWarpCamera() noexcept {
 void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     if(!gCfg.latewarpCapture)return;
     Inside inside;
+    LatewarpHudWitness::Report hud{};
+    const auto hudResult=gR->warpHud.poll(gR->ctx.Get(),hud);
+    if(hudResult!=LatewarpHudWitness::Status::none&&hudResult!=LatewarpHudWitness::Status::pending){
+        char sha[65]{};constexpr char hex[]="0123456789abcdef";
+        for(unsigned i=0;i<32;++i){sha[i*2]=hex[hud.shaderHash[i]>>4];sha[i*2+1]=hex[hud.shaderHash[i]&15];}
+        char line[360];std::snprintf(line,sizeof(line),"latewarp_hud_rgb frame=%llu result=%d sha256=%s premul=%d pixels=%llu mismatch=%llu partial_alpha=%llu visible=%llu diagnostic_only\r\n",
+            static_cast<unsigned long long>(hud.frame),int(hudResult),sha,hud.premultiplied?1:0,
+            static_cast<unsigned long long>(hud.pixels),static_cast<unsigned long long>(hud.mismatches),
+            static_cast<unsigned long long>(hud.partialAlpha),static_cast<unsigned long long>(hud.visibleChange));logRaw(line);
+    }
     std::uint64_t witnessFrame=0;
     unsigned lateUpdates=0;
     const auto witness=gR->warpCamera.poll(gR->ctx.Get(),witnessFrame,&lateUpdates);
@@ -2563,6 +2576,10 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     if(paired&&gR->warpCaptureLogs<=8){
         char line[192];std::snprintf(line,sizeof(line),"latewarp_tail draws=%u opaque=%d alpha_source_candidate=%d no_hud_proof\r\n",
             gR->warpCapture.tailDraws(),gR->warpCapture.tailOpaque()?1:0,gR->warpCapture.hudSourceCandidate()?1:0);logRaw(line);
+    }
+    // At most two readback attempts per process, no waits or game writes.
+    if(paired&&gR->warpCapture.hudSourceCandidate()&&!gR->warpHud.pending()&&gR->warpHudAttempts<2){
+        ++gR->warpHudAttempts;gR->warpHud.begin(gR->ctx.Get(),gR->warpCapture,gR->frameNo);
     }
     // Sample the same source at the final boundary, never fabricate input.
     gR->warpCamera.seal(gR->ctx.Get(),gR->frameNo,paired);
@@ -3952,7 +3969,7 @@ void die(const char* reason) noexcept {
         gR->decision = {};
         refreshViewports(); // leave the game's own viewport in place
         gR->depthSrv.Reset();
-        gR->warpCapture.release();gR->warpCamera.invalidate();gR->warpComposePending=false;
+        gR->warpCapture.release();gR->warpCamera.invalidate();gR->warpHud.invalidate();gR->warpComposePending=false;
         logLine(reason);
     }
     gDead.store(true);
@@ -4051,7 +4068,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (!owner()) return;
     if (chain != gR->lastChain) {
         ComPtr<ID3D11Device> d;
-        gR->warpCapture.invalidate();gR->warpCamera.invalidate();gR->warpComposePending=false;
+        gR->warpCapture.invalidate();gR->warpCamera.invalidate();gR->warpHud.invalidate();gR->warpComposePending=false;
         gR->lastChain = chain;
         gR->lastChainOurs = chainDevice(chain, d) && d.Get() == gR->device.Get();
         // Another device (overlay, helper window): ignored, never terminal.

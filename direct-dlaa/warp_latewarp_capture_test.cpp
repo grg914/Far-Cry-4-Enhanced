@@ -1,4 +1,5 @@
 #include "latewarp_capture.hpp"
+#include "latewarp_hud_witness.hpp"
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -53,6 +54,33 @@ int main(){
     if(!cap.finish(c.Get(),t[0].Get(),6,desc)||cap.hudSourceCandidate()||cap.tailDraws()!=2)return 8;
     cap.invalidate();if(!capture(7))return 9;cap.noteDraw(c.Get(),true,desc);cap.noteOpaque();
     if(!cap.finish(c.Get(),t[0].Get(),7,desc)||cap.hudSourceCandidate()||!cap.tailOpaque())return 10;
+    // Exercise real staging/readback and exact RGB algebra for both modes.
+    // These CPU-authored expected bytes are not a Dunia shader qualification.
+    fc4direct::LatewarpHudWitness witness;
+    using Status=fc4direct::LatewarpHudWitness::Status;
+    for(unsigned mode=0;mode<3;++mode){
+        c->ClearState();cap.invalidate();
+        std::array<unsigned,64> base{},ui{},final{};
+        base.fill(0xff646464);ui.fill(mode==0?0x80323232:0x80646464);
+        final.fill(0xff646464); // 50 + round(100*127/255) = 100; replace base for visible witness.
+        base.fill(0xff141414);final.fill(0xff3c3c3c); // 50 + 10 = 60
+        if(mode==2)final[17]=0xff000000;
+        c->UpdateSubresource(t[0].Get(),0,nullptr,base.data(),32,0);
+        c->UpdateSubresource(t[1].Get(),0,nullptr,ui.data(),32,0);
+        if(!capture(10+mode))return 11;
+        ComPtr<ID3D11BlendState> blendMode;b.SrcBlend=mode==0?D3D11_BLEND_ONE:D3D11_BLEND_SRC_ALPHA;
+        if(FAILED(d->CreateBlendState(&bd,blendMode.GetAddressOf())))return 12;
+        c->OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);c->OMSetBlendState(blendMode.Get(),nullptr,0xffffffffu);
+        c->RSSetViewports(1,&vp);c->PSSetShaderResources(0,1,srv.GetAddressOf());
+        cap.noteDraw(c.Get(),true,desc);
+        c->ClearState();c->UpdateSubresource(t[0].Get(),0,nullptr,final.data(),32,0);
+        if(!cap.finish(c.Get(),t[0].Get(),10+mode,desc)||!witness.begin(c.Get(),cap,10+mode))return 13;
+        cap.invalidate();c->Flush();fc4direct::LatewarpHudWitness::Report report{};
+        auto result=Status::pending;const auto start=GetTickCount64();
+        while(result==Status::pending&&GetTickCount64()-start<2000){result=witness.poll(c.Get(),report);if(result==Status::pending)Sleep(1);}
+        if(result!=(mode==2?Status::mismatch:Status::agrees)||report.pixels!=64||report.partialAlpha!=64||
+           report.visibleChange!=64||report.mismatches!=(mode==2?1u:0u)||report.frame!=10+mode)return 14;
+    }
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     std::puts("Latewarp same-frame private capture: identity, stale, ambiguous and pixel checks passed.");return 0;
 }

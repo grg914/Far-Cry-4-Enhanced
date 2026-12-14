@@ -4,7 +4,9 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cstdint>
+#include <array>
 namespace fc4direct {
+inline constexpr GUID kWarpTailShaderTag={0x1d4967a3,0x052b,0x40ae,{0x97,0xb1,0x6d,0x0f,0x43,0xe2,0x9c,0x14}};
 class LatewarpCapture final {
     using Texture=ID3D11Texture2D;
     using Ptr=Microsoft::WRL::ComPtr<Texture>;
@@ -12,7 +14,7 @@ public:
     using DescReader=void(*)(Texture*,D3D11_TEXTURE2D_DESC*) noexcept;
     enum class State {empty,candidate,ambiguous,paired};
     enum class Seam {compose,engineEnlarge};
-    void invalidate() noexcept {identity_.Reset();state_=State::empty;tailDraws_=0;opaque_=sourceReady_=false;}
+    void invalidate() noexcept {identity_.Reset();state_=State::empty;tailDraws_=0;opaque_=sourceReady_=premultiplied_=false;shaderHash_.fill(0);}
     void release() noexcept {invalidate();before_.Reset();after_.Reset();depth_.Reset();motion_.Reset();hudSource_.Reset();}
     State state()const noexcept{return state_;}
     Texture* before()const noexcept{return state_==State::paired?before_.Get():nullptr;}
@@ -26,6 +28,8 @@ public:
     Texture* hudSourceCandidate()const noexcept {
         return state_==State::paired&&tailDraws_==1&&!opaque_&&sourceReady_?hudSource_.Get():nullptr;
     }
+    bool premultiplied()const noexcept{return premultiplied_;}
+    const std::array<unsigned char,32>& shaderHash()const noexcept{return shaderHash_;}
     void noteOpaque() noexcept {if(state_==State::candidate)opaque_=true;}
     void noteWrite(ID3D11Resource* r) noexcept {if(state_==State::candidate&&r==identity_.Get())opaque_=true;}
     void noteDraw(ID3D11DeviceContext* c,bool fullscreenLike,DescReader describe) noexcept {
@@ -71,6 +75,10 @@ public:
         if(!valid(src)||src.Format!=dst.Format||src.Width!=dst.Width||src.Height!=dst.Height||
            !dev||!belongs(tex.Get(),dev.Get())||!allocate(dev.Get(),src,hudSource_))return;
         c->CopyResource(hudSource_.Get(),tex.Get());sourceReady_=true;
+        premultiplied_=b.SrcBlend==D3D11_BLEND_ONE;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+        UINT bytes=UINT(shaderHash_.size());
+        if(!ps||FAILED(ps->GetPrivateData(kWarpTailShaderTag,&bytes,shaderHash_.data()))||bytes!=shaderHash_.size())shaderHash_.fill(0);
     }
     bool capture(ID3D11DeviceContext* c,Texture* scene,Texture* backbuffer,Texture* depth,Texture* motion,
                  std::uint64_t frame,Seam seam,DescReader describe) noexcept {
@@ -117,6 +125,6 @@ private:
         a.MipLevels=a.ArraySize=a.SampleDesc.Count=1;a.Usage=D3D11_USAGE_DEFAULT;a.BindFlags=D3D11_BIND_SHADER_RESOURCE;
         return SUCCEEDED(d->CreateTexture2D(&a,nullptr,p.GetAddressOf()));
     }
-    Ptr identity_,before_,after_,depth_,motion_,hudSource_;unsigned tailDraws_{};bool opaque_{},sourceReady_{};std::uint64_t frame_{};Seam seam_{};State state_{};
+    Ptr identity_,before_,after_,depth_,motion_,hudSource_;unsigned tailDraws_{};bool opaque_{},sourceReady_{},premultiplied_{};std::array<unsigned char,32> shaderHash_{};std::uint64_t frame_{};Seam seam_{};State state_{};
 };
 }
