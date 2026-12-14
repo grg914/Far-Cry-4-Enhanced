@@ -4,6 +4,7 @@
 #include "latewarp_query_boundary.hpp"
 #include "../private-ngx/latewarp_submission.hpp"
 #include "latewarp_present_pass.hpp"
+#include "latewarp_fixed_layers.hpp"
 #include <vector>
 #include <array>
 #include <cstdio>
@@ -72,6 +73,7 @@ bool compositeTest(ID3D11Device* d,ID3D11DeviceContext* c) {
 // a double white scaling or loss of negative scRGB components.
 bool hdrCompositeTest(ID3D11Device* d,ID3D11DeviceContext* c) {
     fc4direct::LatewarpHudComposite pass;
+    fc4direct::LatewarpFixedLayers fixed;
     constexpr unsigned w=17,h=11;
     using Pixel=std::array<std::uint16_t,4>;
     constexpr std::uint16_t z=0,one=0x3c00,half=0x3800,quarter=0x3400;
@@ -119,6 +121,18 @@ bool hdrCompositeTest(ID3D11Device* d,ID3D11DeviceContext* c) {
            !pass.submitScRgb(c,out.Get(),b.Get(),mode!=0,next)||!next||
            out.Get()==a.Get()||out.Get()==b.Get()||next.Get()==out.Get())return false;
         if(!read(out.Get(),expected)||!read(next.Get(),second)||!read(a.Get(),scene)||!read(b.Get(),ui))return false;
+        ComPtr<ID3D11Texture2D> another,joined;
+        if(!make(ui,another))return false;
+        fc4direct::FixedWarpLayer weapon{b.Get(),1,mode!=0,true};
+        std::array<fc4direct::FixedWarpLayer,4> layers{};
+        layers[0]={another.Get(),1,mode!=0,true};
+        auto stale=weapon;stale.frame=2;
+        auto unproven=weapon;unproven.coverageVerified=false;
+        if(fixed.submit(c,a.Get(),1,true,true,stale,layers,1,joined)||joined||
+           fixed.submit(c,a.Get(),1,true,true,unproven,layers,1,joined)||joined||
+           fixed.submit(c,a.Get(),1,true,true,{},layers,1,joined)||joined||
+           !fixed.submit(c,a.Get(),1,true,true,weapon,layers,1,joined)||!joined||
+           !read(joined.Get(),second)||!read(another.Get(),ui))return false;
     }
     c->ClearState();return true;
 }
@@ -282,10 +296,16 @@ int main(){
     matrices.renderedProjection[0]=2.f;mock.fail=true;
     if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||composed||mock.calls!=1)return 28;
     mock.fail=false;
+    fc4native::NativeActiveQueries publicationQueries;
+    fc4direct::WarpPublicationStamp stamp{};
+    if(!fc4direct::beginWarpPublication(c.Get(),c.Get(),publicationQueries,cap,20,stamp))return 67;
+    auto badStamp=stamp;++badStamp.generation;
     if(!pass.submit(c.Get(),mock,cap,proof,matrices,composed)||!composed||mock.calls!=2||
        cap.publishQualified(c.Get(),t[1].Get(),composed.Get(),20,desc)||
        cap.publishQualified(c.Get(),t[0].Get(),composed.Get(),19,desc)||
-       !cap.publishQualified(c.Get(),t[0].Get(),composed.Get(),20,desc)||
+       fc4direct::finishWarpPublication(c.Get(),c.Get(),publicationQueries,cap,t[0].Get(),composed.Get(),badStamp,true,desc)||
+       fc4direct::finishWarpPublication(c.Get(),c.Get(),publicationQueries,cap,t[0].Get(),composed.Get(),stamp,false,desc)||
+       !fc4direct::finishWarpPublication(c.Get(),c.Get(),publicationQueries,cap,t[0].Get(),composed.Get(),stamp,true,desc)||
        cap.publishQualified(c.Get(),t[0].Get(),composed.Get(),20,desc))return 29;
     c->CopyResource(stage.Get(),t[0].Get());D3D11_MAPPED_SUBRESOURCE out{};
     if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&out)))return 30;

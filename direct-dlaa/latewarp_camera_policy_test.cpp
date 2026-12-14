@@ -25,5 +25,20 @@ int main(){
     if(compareWarpCamera(a,b,64,36)!=WarpCameraResult::invalid)return 5;
     b=a;b[176]=b[120]=2;b[181]=b[125]=2*16.f/9;b[192]=2;b[197]=2*16.f/9;
     if(compareWarpCamera(a,b,64,36)!=WarpCameraResult::otherChanged)return 6;
+    NativeLatePoseStamp rendered{1,2,3,4,10,100,9,false,true,false};
+    NativeLatePoseStamp late{1,2,3,4,11,101,10,true,true,false};
+    if(!nativeLatePoseFresh(rendered,late,10,102))return 7;
+    for(unsigned mode=0;mode<11;++mode){
+        auto bad=late;
+        switch(mode){
+        case 0:bad.camera++;break;case 1:bad.world++;break;case 2:bad.owner++;break;
+        case 3:bad.projection++;break;case 4:bad.renderFrame++;break;
+        case 5:bad.sequence=100;break;case 6:bad.sequence=102;break;
+        case 7:bad.inputConsumed=9;break;case 8:bad.independentProducer=false;break;
+        case 9:bad.firstPerson=false;break;case 10:bad.transition=true;break;
+        }
+        if(nativeLatePoseFresh(rendered,bad,10,102))return 8;
+    }
+    late.renderFrame=10;if(!nativeLatePoseFresh(rendered,late,10,102))return 9;
     std::puts("Latewarp camera candidate policy: exact layout, view change, projection change and refusal passed.");return 0;
 }

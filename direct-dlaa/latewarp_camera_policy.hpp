@@ -1,6 +1,7 @@
 #pragma once
 #include "../native-runtime/fc4_camera_fields.hpp"
 #include <array>
+#include <cstdint>
 #include <cmath>
 namespace fc4direct {
 using WarpCameraWords=std::array<float,232>;
@@ -9,6 +10,24 @@ struct WarpCameraObservation {
     WarpCameraWords rendered{},target{};
     unsigned width{},height{};
 };
+// Metadata from an independently verified native producer, not the
+// diagnostic constant-buffer observer. No camera pointer dereference.
+struct NativeLatePoseStamp {
+    std::uint64_t camera{},world{},owner{},projection{},renderFrame{},sequence{},inputConsumed{};
+    bool independentProducer{},firstPerson{},transition{};
+};
+inline bool nativeLatePoseFresh(const NativeLatePoseStamp& rendered,const NativeLatePoseStamp& late,
+                                std::uint64_t frame,std::uint64_t presentSequence) noexcept {
+    if(!frame||!rendered.camera||!rendered.world||!rendered.owner||!rendered.projection||
+       !rendered.sequence||!late.sequence||!rendered.inputConsumed||
+       !late.independentProducer||!rendered.firstPerson||!late.firstPerson||
+       rendered.transition||late.transition)return false;
+    return rendered.camera==late.camera&&rendered.world==late.world&&rendered.owner==late.owner&&
+        rendered.projection==late.projection&&rendered.renderFrame==frame&&
+        (late.renderFrame==frame||(late.renderFrame>frame&&late.renderFrame-frame==1))&&
+        rendered.sequence<late.sequence&&late.sequence<presentSequence&&
+        late.inputConsumed>rendered.inputConsumed;
+}
 enum class WarpCameraResult { none, pending, invalid, same, viewChanged, otherChanged };
 inline bool warpCameraCandidate(const WarpCameraWords& w,unsigned width,unsigned height) noexcept {
     if(!fc4native::nativeCameraWordsCandidate(w.data(),width,height))return false;

@@ -3,6 +3,7 @@
 // Reuses original T51/T52 RH rotation reference (not external GPL code).
 #include "../direct-dlaa/hybrid_backend_factory.hpp"
 #include "latewarp_parameter_contract.hpp"
+#include "../direct-dlaa/latewarp_fixed_layers.hpp"
 #include <DirectXMath.h>
 #include <wrl/client.h>
 #include <dxgi.h>
@@ -198,6 +199,7 @@ int wmain(int argc,wchar_t** argv) {
         &target,&projection,&rendered,&projection,ow,oh,1,fc4warp::DepthConvention::reverseZ};
     if(!backend->prepareLatewarp(c.Get(),ow,oh,b))fail("warp_prepare");
     std::vector<unsigned char> raw;
+    LatewarpFixedLayers fixed;
     for(unsigned frame=0;frame<2;++frame){
         b.frame=in.frame=frame+1;b.synchronousQualification=frame==0;
         XMStoreFloat4x4(&target,XMMatrixRotationY(XMConvertToRadians(frame?3.f:0.f)));
@@ -239,6 +241,48 @@ int wmain(int argc,wchar_t** argv) {
             const auto score=rotationScore(scene,output,target,projection);
             std::printf("hybrid_latewarp_rotation eligible=%zu matched=%zu\n",score.eligible,score.matched);
             if(score.eligible<=count/100||score.matched*100<score.eligible*80)fail("rotation_pixels");
+        }
+        // Independent external composition on the actual returned warp.
+        // Synthetic weapon and HUD are opaque/transparent disjoint or
+        // overlapping stripes: exact pixels prove ordering and fixed placement.
+        // No claim about the native Dunia viewmodel or vendor mask ABI.
+        if constexpr(hdr){
+            ComPtr<Texture> weapon,hud,composed;
+            if(!texture(d.Get(),ow,oh,cf,weapon)||!texture(d.Get(),ow,oh,cf,hud))fail("fixed_texture");
+            const Pixel weaponPixel=Pixel(0x3c003800bc004400ull); // 4,-1,.5,1
+            const Pixel hudPixel=Pixel(0x3c00480034004000ull); // 2,.25,8,1
+            std::vector<Pixel> weaponData(count,0),hudData(count,0);
+            size_t fixedPixels=0,weaponPixels=0,hudPixels=0;
+            for(size_t i=0;i<count;++i){
+                const auto x=i%ow,y=i/ow;
+                if(x>=ow/3&&x<2*ow/3&&y>=oh/2)weaponData[i]=weaponPixel;
+                if(y>=oh*3/4&&x>=ow/2&&x<ow*3/4)hudData[i]=hudPixel;
+                if(hudData[i])++hudPixels;else if(weaponData[i])++weaponPixels;else ++fixedPixels;
+            }
+            c->UpdateSubresource(weapon.Get(),0,nullptr,weaponData.data(),ow*bpp,0);
+            c->UpdateSubresource(hud.Get(),0,nullptr,hudData.data(),ow*bpp,0);
+            FixedWarpLayer wl{weapon.Get(),b.frame,false,true};
+            std::array<FixedWarpLayer,4> layers{};layers[0]={hud.Get(),b.frame,false,true};
+            auto stale=wl;stale.frame++;
+            if(fixed.submit(c.Get(),w[4].Get(),b.frame,true,true,stale,layers,1,composed)||composed)fail("fixed_stale");
+            if(!fixed.submit(c.Get(),w[4].Get(),b.frame,true,true,wl,layers,1,composed)||!composed||
+                !bytes(d.Get(),c.Get(),composed.Get(),bpp,raw)||raw.size()!=count*bpp)fail("fixed_composite");
+            size_t mismatch=0;
+            for(size_t i=0;i<count;++i){
+                Pixel actual{};std::memcpy(&actual,raw.data()+i*bpp,bpp);
+                // Output is opaque. Transparent areas preserve signed RGB.
+                const Pixel expected=hudData[i]?hudData[i]:weaponData[i]?weaponData[i]:
+                    (output[i]&Pixel(0x0000ffffffffffffull))|Pixel(0x3c00000000000000ull);
+                if(actual!=expected)++mismatch;
+            }
+            if(mismatch||!fixedPixels||!weaponPixels||!hudPixels)fail("fixed_pixels");
+            if(!bytes(d.Get(),c.Get(),w[4].Get(),bpp,raw)||raw.size()!=count*bpp||
+               std::memcmp(raw.data(),output.data(),raw.size()))fail("fixed_warp_modified");
+            if(!bytes(d.Get(),c.Get(),weapon.Get(),bpp,raw)||raw.size()!=count*bpp||
+               std::memcmp(raw.data(),weaponData.data(),raw.size()))fail("fixed_weapon_modified");
+            if(!bytes(d.Get(),c.Get(),hud.Get(),bpp,raw)||raw.size()!=count*bpp||
+               std::memcmp(raw.data(),hudData.data(),raw.size()))fail("fixed_hud_modified");
+            std::printf("hybrid_latewarp_fixed_hdr phase=%s pixels=%zu mismatches=0 inputs_preserved=1\n",frame?"rotation":"identity",count);
         }
         const void* originals[]{scene.data(),zero.data(),depth.data(),zeroMotion.data()};
         const UINT widths[]{bpp,bpp,4,4};

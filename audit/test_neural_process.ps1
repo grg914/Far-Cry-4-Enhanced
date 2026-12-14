@@ -78,7 +78,7 @@ foreach ($bad in @(
 }
 Write-Host 'Hybrid Latewarp report: script parsing, exact markers and pixel thresholds passed.'
 
-$hdr=$good.Replace('hybrid_latewarp_format=rgba8','hybrid_latewarp_format=fp16')+"`nhybrid_latewarp_fp16 phase=identity pixels=2073600 bright=2073600 invalid=0`nhybrid_latewarp_fp16 phase=rotation pixels=2073600 bright=1866240 invalid=0"
+$hdr=$good.Replace('hybrid_latewarp_format=rgba8','hybrid_latewarp_format=fp16')+"`nhybrid_latewarp_fp16 phase=identity pixels=2073600 bright=2073600 invalid=0`nhybrid_latewarp_fp16 phase=rotation pixels=2073600 bright=1866240 invalid=0`nhybrid_latewarp_fixed_hdr phase=identity pixels=2073600 mismatches=0 inputs_preserved=1`nhybrid_latewarp_fixed_hdr phase=rotation pixels=2073600 mismatches=0 inputs_preserved=1"
 if (-not (Get-FC4HybridLatewarpEvidence $hdr -RequireFp16).all_required -or (Get-FC4HybridLatewarpEvidence $hdr).all_required -or (Get-FC4HybridLatewarpEvidence $good -RequireFp16).all_required) { throw 'FP16 format isolation regression.' }
 foreach ($bad in @(
     $hdr.Replace('bright=1866240','bright=1866239'),
@@ -87,6 +87,9 @@ foreach ($bad in @(
     $hdr.Replace('bright=1866240 invalid=0','bright=1866240 invalid=1'),
     $hdr.Replace('phase=rotation pixels=','phase=identity pixels='),
     ($hdr+"`nhybrid_latewarp_format=fp16"),
-    ($hdr+"`nhybrid_latewarp_fp16 malformed")
+    ($hdr+"`nhybrid_latewarp_fp16 malformed"),
+    $hdr.Replace('hybrid_latewarp_fixed_hdr phase=identity','missing_fixed_hdr phase=identity'),
+    $hdr.Replace('mismatches=0 inputs_preserved=1','mismatches=1 inputs_preserved=1'),
+    ($hdr+"`nhybrid_latewarp_fixed_hdr phase=identity pixels=2073600 mismatches=0 inputs_preserved=1")
 )) { if ((Get-FC4HybridLatewarpEvidence $bad -RequireFp16).all_required) { throw 'Invalid FP16 evidence accepted.' } }
 Write-Host 'Hybrid FP16 capability evidence: format, highlight counts and refusal passed.'

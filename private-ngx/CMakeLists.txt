@@ -154,7 +154,7 @@ if(FC4_NGX_FRAME_BACKEND)
     target_compile_features(fc4_ngx_hybrid_warp_qualification PRIVATE cxx_std_17)
     target_compile_definitions(fc4_ngx_hybrid_warp_qualification PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_compile_options(fc4_ngx_hybrid_warp_qualification PRIVATE /analyze /we6011 /we6001)
-    target_link_libraries(fc4_ngx_hybrid_warp_qualification PRIVATE fc4_ngx_hybrid_pre d3d11 dxgi)
+    target_link_libraries(fc4_ngx_hybrid_warp_qualification PRIVATE fc4_ngx_hybrid_pre d3d11 dxgi d3dcompiler)
     set_target_properties(fc4_ngx_hybrid_warp_qualification PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/hybrid-warp")
     add_custom_target(FC4HybridPrivateChecks
       COMMAND "$<TARGET_FILE:fc4_ngx_hybrid_link_check>"

@@ -2,6 +2,7 @@
 #include "direct_dlaa_runtime.hpp"
 #include "latewarp_capture.hpp"
 #include "latewarp_hud_composite.hpp"
+#include "latewarp_query_boundary.hpp"
 #include "../private-ngx/latewarp_parameter_contract.hpp"
 #include <array>
 #include <cmath>
@@ -15,6 +16,28 @@ struct QualifiedWarpMatrices {
     // Exact SDK matrix ABI, independently established by the caller.
     alignas(16) std::array<float,16> targetView{},targetProjection{},renderedView{},renderedProjection{};
 };
+// Final private SDR publication join. Caller must obtain output completion
+// from its actual backend; these checks cannot manufacture that evidence.
+struct WarpPublicationStamp {
+    std::uint64_t frame{},generation{},queryEpoch{};
+};
+inline bool beginWarpPublication(ID3D11DeviceContext* c,ID3D11DeviceContext* observed,
+    const fc4native::NativeActiveQueries& queries,const LatewarpCapture& cap,
+    std::uint64_t frame,WarpPublicationStamp& stamp) noexcept {
+    if(stamp.frame||!cap.ownsPairedFrame(c,frame)||!cap.hudReadyForWarp())return false;
+    std::uint64_t epoch{};
+    if(!latewarpQueryBoundary(c,observed,queries,epoch))return false;
+    stamp={frame,cap.captureGeneration(),epoch};return true;
+}
+inline bool finishWarpPublication(ID3D11DeviceContext* c,ID3D11DeviceContext* observed,
+    const fc4native::NativeActiveQueries& queries,LatewarpCapture& cap,
+    ID3D11Texture2D* target,ID3D11Texture2D* output,const WarpPublicationStamp& stamp,
+    bool outputComplete,LatewarpCapture::DescReader describe) noexcept {
+    std::uint64_t epoch{};
+    return outputComplete&&stamp.frame&&stamp.generation==cap.captureGeneration()&&
+        cap.exactTarget(c,target,stamp.frame)&&latewarpQueryBoundary(c,observed,queries,epoch)&&
+        epoch==stamp.queryEpoch&&cap.publishQualified(c,target,output,stamp.frame,describe);
+}
 class LatewarpPresentPass final {
     using Ptr=Microsoft::WRL::ComPtr<ID3D11Texture2D>;
 public:

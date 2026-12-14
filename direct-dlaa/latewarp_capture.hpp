@@ -55,6 +55,7 @@ public:
     void release() noexcept {invalidate();before_.Reset();after_.Reset();depth_.Reset();motion_.Reset();for(auto& l:layers_)l.texture.Reset();}
     State state()const noexcept{return state_;}
     bool pairedFrame(std::uint64_t frame)const noexcept{return frame&&state_==State::paired&&frame_==frame;}
+    std::uint64_t captureGeneration()const noexcept{return captureEpoch_;}
     bool ownsPairedFrame(ID3D11DeviceContext* c,std::uint64_t frame)const noexcept {
         return pairedFrame(frame)&&!published_&&c&&owner_.Get()==c&&thread_==GetCurrentThreadId();
     }
