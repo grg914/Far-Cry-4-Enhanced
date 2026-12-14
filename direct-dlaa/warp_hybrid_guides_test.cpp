@@ -218,7 +218,7 @@ bool photometricPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
 bool reducedPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
     using P=std::array<float,4>;constexpr UINT w=6,h=6,sw=4,sh=4;
     std::array<P,w*h> original{},out{};
-    std::array<P,sw*sh> small{},answer{};
+    std::array<P,sw*sh> reducedBase{},answer{};
     for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){const float v=.1f+.02f*((x+y)%2);original[y*w+x]={v,v*.5f,v*.25f,.25f};}
     original[0]={-.25f,.1f,.05f,.75f};
     ComPtr<ID3D11ComputeShader> shader[2];const char* entries[]{"downsample","residual"};
@@ -250,12 +250,12 @@ bool reducedPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
         if(ok)for(UINT y=0;y<dh;++y)std::memcpy(dst+y*dw,static_cast<const unsigned char*>(map.pData)+y*map.RowPitch,dw*sizeof(P));
         c->Unmap(t[4+phase].Get(),0);return ok;
     };
-    if(!run(0,small.data(),sw,sh))return false;
+    if(!run(0,reducedBase.data(),sw,sh))return false;
     // First area is [0,1.5]^2, exact weights 1,.5,.5,.25.
-    if(std::abs(small[0][0]-(original[0][0]+.5f*original[1][0]+.5f*original[w][0]+.25f*original[w+1][0])/2.25f)>1e-6f)return false;
-    c->UpdateSubresource(t[2].Get(),0,nullptr,small.data(),sw*sizeof(P),0);
+    if(std::abs(reducedBase[0][0]-(original[0][0]+.5f*original[1][0]+.5f*original[w][0]+.25f*original[w+1][0])/2.25f)>1e-6f)return false;
+    c->UpdateSubresource(t[2].Get(),0,nullptr,reducedBase.data(),sw*sizeof(P),0);
     if(!run(1,out.data(),w,h)||out!=original)return false;
-    answer=small;for(auto& px:answer)if(px[0]>=0)px[0]+=.04f;
+    answer=reducedBase;for(auto& px:answer)if(px[0]>=0)px[0]+=.04f;
     c->UpdateSubresource(t[2].Get(),0,nullptr,answer.data(),sw*sizeof(P),0);
     if(!run(1,out.data(),w,h)||out[0]!=original[0]||out[w*h-1][0]<=original[w*h-1][0])return false;
     for(unsigned i=0;i<w*h;++i)if(out[i][3]!=original[i][3]||!std::isfinite(out[i][0])||
