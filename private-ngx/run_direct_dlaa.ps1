@@ -22,7 +22,11 @@ param(
     [switch]$CpuTweaks,
     [switch]$AF16,                                    # Pass 250: 16x anisotropic filtering (ChatGPT's AF16 rule; the in-game menu overrides it)
     # Pass 239 A/B: no negative mip bias in DLSS modes (tells mip shimmer from missing object motion vectors)
-    [switch]$SansMipBias
+    [switch]$SansMipBias,
+    [ValidateSet('Off','PreSR','PostSR')][string]$Hybrid = 'Off',
+    [switch]$ConfirmExperimentalHybrid,
+    [string]$ModDir,
+    [string]$NeuralRuntimeDir
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -83,6 +87,10 @@ if ($Uninstall) {
 }
 
 # ---------------------------------------------------------------- build selection
+$hybridRequested = $Hybrid -ne 'Off'
+if ($hybridRequested -and (-not $ConfirmExperimentalHybrid -or $Mode -ne 'Qualite' -or $Stage -ne 'complet' -or $Diag -or $KeepFull -or $SansJitter)) {
+    throw 'Hybrid experimental trial requires explicit consent, Qualite, complet, jitter and no diagnostics.'
+}
 $repo = Ordinary-Directory (Join-Path $PSScriptRoot '..')
 $commit = (& git -C $repo rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'git rev-parse failed.' }
@@ -94,13 +102,16 @@ if (-not $Build) {
         Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'private-build-receipt.json') } | Sort-Object LastWriteTime -Descending
     foreach ($c in $candidates) {
         $r = Get-Content -LiteralPath (Join-Path $c.FullName 'private-build-receipt.json') -Raw | ConvertFrom-Json
-        if (($r.PSObject.Properties.Name -contains 'route') -and $r.route -eq 'direct-dlaa') { $Build = $c.FullName; break }
+        $hasHybrid = ($r.PSObject.Properties.Name -contains 'hybrid_experiment') -and $r.hybrid_experiment -eq $true
+        if (($r.PSObject.Properties.Name -contains 'route') -and $r.route -eq 'direct-dlaa' -and $hasHybrid -eq $hybridRequested) { $Build = $c.FullName; break }
     }
     if (-not $Build) { throw "Aucune build privee direct-dlaa pour le commit $commit. Lancer d'abord build_private_proxy.ps1 -DirectDlaa." }
 }
 $Build = Ordinary-Directory $Build
 $receipt = Get-Content -LiteralPath (Join-Path $Build 'private-build-receipt.json') -Raw | ConvertFrom-Json
 if ($receipt.route -ne 'direct-dlaa' -or $receipt.source_commit -ne $commit) { throw 'Recu de build incompatible avec le commit courant.' }
+$hasHybrid = ($receipt.PSObject.Properties.Name -contains 'hybrid_experiment') -and $receipt.hybrid_experiment -eq $true
+if ($hybridRequested -and -not $hasHybrid) { throw 'Use a private build with -DirectDlaa -HybridExperiment.' }
 $dll = Join-Path $Build 'direct-proxy\Release\d3d11.dll'
 $dllHash = Sha256 $dll
 if ($dllHash -ne $receipt.files[0].sha256) { throw 'd3d11.dll de la build ne correspond pas au recu.' }
@@ -122,22 +133,42 @@ $guidText = (Read-Host 'GUID de projet NGX autorise (le meme que pour les essais
 $guid = [Guid]::Empty
 if (-not [Guid]::TryParse($guidText, [ref]$guid) -or $guid -eq [Guid]::Empty) { throw 'GUID invalide.' }
 Write-Host ''
-Write-Host "ESSAI PRIVE DLAA DIRECT ($Stage) - campagne principale, solo hors ligne."
+Write-Host "ESSAI PRIVE DLAA DIRECT ($Stage, Hybrid=$Hybrid) - campagne principale, solo hors ligne."
 Write-Host 'Avant de continuer : Auto HDR Windows desactive pour FC4, jeu en plein ecran fenetre (borderless),'
 Write-Host 'overlays coupes, anticrenelage Off, flou de mouvement et profondeur de champ desactives.'
 Write-Host 'Fermer le jeu au moindre probleme ; le rollback est automatique a la fermeture.'
 if ((Read-Host 'Continuer ? [o/N]').Trim().ToLowerInvariant() -ne 'o') { Write-Host 'Annule.'; exit 0 }
 
-$session = Join-Path $Build ('direct-trial-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss'))
+$session = Join-Path $Build ('direct-trial-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
 $data = Join-Path $session 'ngx-data'
 New-Item -ItemType Directory -Path $data -Force | Out-Null
 $log = Join-Path $session 'direct-dlaa.log'
+$hybridRuntime = $null
+if ($hybridRequested) {
+    . (Join-Path $PSScriptRoot 'neural_runtime_pairs.ps1')
+    $srHash='d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e'
+    $nrHash='2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f'
+    if (-not $NeuralRuntimeDir) {
+        $NeuralRuntimeDir=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)) 'GAME\app\dlss\streamline-runtime new'
+    }
+    $srSource=if ($ModDir) { Find-FC4PinnedRuntime @($ModDir) 'nvngx_dlss.dll' 58956912 $srHash 6 } else {
+        Find-FC4PinnedRuntime @($repo,$GameBin,$runtime,(Join-Path (Get-FC4WorkRoot) 'ngx-dll-extra'),(Join-Path (Get-FC4WorkRoot) 'builds'),(Get-FC4LegacyBuildRoot)) 'nvngx_dlss.dll' 58956912 $srHash 6
+    }
+    $nrSource=Find-FC4PinnedRuntime @($NeuralRuntimeDir) 'nvngx_dlssnr.dll' 266424944 $nrHash
+    if (-not $srSource -or -not $nrSource) { throw 'Exact T24 runtime pair not found; specify -ModDir / -NeuralRuntimeDir.' }
+    $hybridRuntime=Join-Path $session 'runtime-nr'
+    New-FC4RuntimePair $hybridRuntime $srSource $nrSource 'nvngx_dlssnr.dll' 58956912 $srHash 266424944 $nrHash
+    Write-Host 'Hybrid experimental pair staged. Saved menu must be Qualite; Enhanced/Moteur and preset remain user preferences.'
+}
 
 # ---------------------------------------------------------------- install, launch, rollback
 $exitCode = $null
 $saved = @{}
 $vars = [ordered]@{
     FC4_DIRECT_DLAA = '1'; FC4_DIRECT_DLAA_LOG = $log
+    FC4_DIRECT_HYBRID = $(switch ($Hybrid) { 'PreSR' { 'pre' } 'PostSR' { 'post' } default { 'off' } })
+    FC4_DIRECT_HYBRID_CONSENT = $(if ($hybridRequested) { '1' } else { '0' })
+    FC4_ENHANCED_NGX_HYBRID_RUNTIME = $hybridRuntime
     FC4_DIRECT_DLAA_STAGE = $(if ($Stage -eq 'sans-ngx') { 'copy' } else { $null })
     FC4_DIRECT_DLAA_PRESET = $(if ($Preset -ne 'Auto') { $Preset } else { $null })
     FC4_ENHANCED_NGX_RUNTIME = $runtime; FC4_ENHANCED_NGX_DATA = $data; FC4_ENHANCED_NGX_PROJECT_GUID = $guid.ToString()

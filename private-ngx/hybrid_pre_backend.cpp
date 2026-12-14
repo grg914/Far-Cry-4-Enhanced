@@ -13,6 +13,7 @@
 #include <vector>
 #include <cstdio>
 #include <cwchar>
+#include <cstring>
 #include <new>
 
 namespace fc4direct {
@@ -240,7 +241,7 @@ public:
             auto hr=transport_->setup(&createNR,this);if(FAILED(hr))return stop(hr);
             hr=transport_->setup(&createSR,this);if(FAILED(hr))return stop(hr);
             if(!modules(true))return stop(E_FAIL);
-            first_=true;ready_=true;return S_OK;
+            first_=true;ready_=true;note(post_?"hybrid_backend_ready post\r\n":"hybrid_backend_ready pre\r\n");return S_OK;
         }catch(...){return stop(E_FAIL);}
     }
     HRESULT evaluate(ID3D11DeviceContext* c,const BackendInputs& in) noexcept override {
@@ -252,6 +253,7 @@ public:
             const auto hr=transport_->run(c,in,&recordFrame,this);
             current_=nullptr;
             if(FAILED(hr)||!modules(true))return stop(FAILED(hr)?hr:E_FAIL);
+            if(first_)note(post_?"hybrid_backend_first_evaluation_retired post\r\n":"hybrid_backend_first_evaluation_retired pre\r\n");
             first_=false;return S_OK;
         }catch(...){current_=nullptr;return stop(E_FAIL);}
     }
@@ -285,7 +287,18 @@ private:
         motion_.Reset();intermediate_.Reset();postDepth_.Reset();
         first_=true;return modules(true);
     }
-    HRESULT stop(HRESULT hr) noexcept {ready_=false;broken_=true;return hr;}
+    static void note(const char* line) noexcept {
+        wchar_t path[260]{};
+        const DWORD n=GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG",path,260);
+        if(!n||n>=260||path[1]!=L':')return;
+        HANDLE file=CreateFileW(path,FILE_APPEND_DATA,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(file==INVALID_HANDLE_VALUE)return;
+        DWORD written=0;WriteFile(file,line,static_cast<DWORD>(std::strlen(line)),&written,nullptr);CloseHandle(file);
+    }
+    HRESULT stop(HRESULT hr) noexcept {
+        if(!broken_) {char line[120]{};std::snprintf(line,sizeof(line),"hybrid_backend_terminal hr=0x%08lx\r\n",static_cast<unsigned long>(hr));note(line);}
+        ready_=false;broken_=true;return hr;
+    }
     static char requestedPreset() {
         const auto value=env(L"FC4_DIRECT_DLAA_PRESET");
         return value.empty()?qualityPreset(0):value.size()==1?qualityPreset(value[0]):0;

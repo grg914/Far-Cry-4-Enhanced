@@ -157,6 +157,10 @@ if(FC4_NGX_FRAME_BACKEND)
   # Direct DLAA route (docs/direct-dlaa-route.md): standalone d3d11.dll proxy
   # with the NGX backend. Exclusive with the historical private proxy.
   option(FC4_DIRECT_DLAA "Build the direct DLAA d3d11.dll proxy (private, not distributable)" OFF)
+  option(FC4_DIRECT_HYBRID_EXPERIMENT "Link experimental NR/SR backend into private direct proxy; runtime consent also required" OFF)
+  if(FC4_DIRECT_HYBRID_EXPERIMENT AND (NOT FC4_DIRECT_DLAA OR NOT FC4_NGX_HYBRID_PRE_CANDIDATE))
+    message(FATAL_ERROR "Hybrid experiment requires direct private proxy and candidate backend")
+  endif()
   if(FC4_DIRECT_DLAA)
     if(FC4_NGX_PRIVATE_PROXY)
       message(FATAL_ERROR "FC4_DIRECT_DLAA and FC4_NGX_PRIVATE_PROXY are exclusive")
@@ -168,6 +172,10 @@ if(FC4_NGX_FRAME_BACKEND)
     target_compile_definitions(FC4DirectDlaaProxy PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN FC4_NGX_PINNED_DLL_SHA256="${ngx_runtime_sha256}")
     target_include_directories(FC4DirectDlaaProxy PRIVATE "${FC4_NGX_SDK_ROOT}/include")
     target_link_libraries(FC4DirectDlaaProxy PRIVATE FC4DirectRuntime fc4_streamline_loader d3d11 dxgi bcrypt "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+    if(FC4_DIRECT_HYBRID_EXPERIMENT)
+      target_compile_definitions(FC4DirectDlaaProxy PRIVATE FC4_DIRECT_HYBRID_EXPERIMENT=1)
+      target_link_libraries(FC4DirectDlaaProxy PRIVATE fc4_ngx_hybrid_pre)
+    endif()
     set_target_properties(FC4DirectDlaaProxy PROPERTIES OUTPUT_NAME d3d11 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/direct-proxy" ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/direct-proxy")
     # Regressions run before any binary leaves the build tree.
     add_custom_target(FC4DirectDlaaChecks
@@ -179,6 +187,15 @@ if(FC4_NGX_FRAME_BACKEND)
       COMMAND "$<TARGET_FILE:warp_subres_color_test>"
       VERBATIM USES_TERMINAL)
     add_dependencies(FC4DirectDlaaChecks FC4DirectDlaaProxy warp_direct_dlaa_test direct_dlaa_core_test enhanced_menu_test neural_rendering_menu_test warp_dx12_present_test warp_subres_color_test)
+    if(FC4_DIRECT_HYBRID_EXPERIMENT)
+      add_custom_target(FC4HybridProxyChecks
+        COMMAND "$<TARGET_FILE:hybrid_launch_policy_test>"
+        COMMAND "$<TARGET_FILE:hybrid_guide_policy_test>"
+        COMMAND "$<TARGET_FILE:warp_hybrid_guides_test>"
+        COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}/fc4-native" -C Release --output-on-failure -R "^native_warp_hybrid_backend_inputs$"
+        DEPENDS FC4DirectDlaaChecks FC4HybridPrivateChecks hybrid_launch_policy_test hybrid_guide_policy_test warp_hybrid_guides_test warp_hybrid_transport_test
+        VERBATIM USES_TERMINAL)
+    endif()
   endif()
   option(FC4_NGX_PRIVATE_PROXY "Build explicit-host private NGX proxy (not a release kit)" OFF)
   option(FC4_NGX_PRIVATE_PERMISSIVE_DIAGNOSTIC "Private opt-in partial-raster camera-only experiment; never distribute" OFF)

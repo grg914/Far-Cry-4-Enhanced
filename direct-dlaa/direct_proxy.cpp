@@ -4,6 +4,10 @@
 // device. Never changes the original HRESULT or output pointers.
 // Rollback: delete this d3d11.dll from the game folder.
 #include "direct_dlaa_backend.hpp"
+#include "hybrid_launch_policy.hpp"
+#ifdef FC4_DIRECT_HYBRID_EXPERIMENT
+#include "hybrid_backend_factory.hpp"
+#endif
 #include "enhanced_menu.hpp"
 #include "../neural-rendering/nr_menu_selection.hpp"
 #ifndef FC4_DIRECT_TEST_PROXY
@@ -50,9 +54,9 @@ std::atomic<int> notes{0};
 
 // One-shot activation notes: every reason the route does not install is
 // written to the trial log, so an empty log can no longer hide the cause.
-// Called from device creation only (never DllMain), at most 16 lines.
+// Called from device creation only (never DllMain), at most 32 lines.
 void proxyNote(const char* fmt, ...) noexcept {
-    if (notes.fetch_add(1) >= 16) return;
+    if (notes.fetch_add(1) >= 32) return;
     wchar_t path[260]{};
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", path, 260);
     if (!n || n >= 260 || path[1] != L':') return;
@@ -91,7 +95,8 @@ void loadSidecarEnvironment() noexcept {
     CloseHandle(f);
     if (!read || !got) return;
     static const wchar_t* const allowed[] = {L"FC4_DIRECT_DLAA", L"FC4_DIRECT_DLAA_LOG", L"FC4_DIRECT_DLAA_STAGE", L"FC4_DIRECT_DLAA_PRESET", L"FC4_DIRECT_DLAA_FPS", L"FC4_ENHANCED_NGX_RUNTIME",
-        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16", L"FC4_DIRECT_DLSS_MIPBIAS"};
+        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16", L"FC4_DIRECT_DLSS_MIPBIAS",
+        L"FC4_DIRECT_HYBRID", L"FC4_DIRECT_HYBRID_CONSENT", L"FC4_ENHANCED_NGX_HYBRID_RUNTIME"};
     char* start = text;
     if (got >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) start += 3;
     for (char* line = start; line && *line;) {
@@ -246,7 +251,37 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", cfg.logPath, 260);
     if (!n || n >= 260 || cfg.logPath[1] != L':') cfg.logPath[0] = 0;
     static CopyBackend copy;
-    fc4direct::Backend* backend = copyStage() ? static_cast<fc4direct::Backend*>(&copy) : fc4direct::createBackend(cfg.subres);
+    using namespace fc4direct;
+    HybridRequest request=HybridRequest::off;
+    wchar_t hv[16]{};
+    const DWORD hn=GetEnvironmentVariableW(L"FC4_DIRECT_HYBRID",hv,16);
+    if(hn)request=hn<16&&!_wcsicmp(hv,L"off")?HybridRequest::off:
+        hn<16&&!_wcsicmp(hv,L"pre")?HybridRequest::pre:
+        hn<16&&!_wcsicmp(hv,L"post")?HybridRequest::post:HybridRequest::invalid;
+#ifdef FC4_DIRECT_HYBRID_EXPERIMENT
+    constexpr bool hybridCompiled=true;
+#else
+    constexpr bool hybridCompiled=false;
+#endif
+    const auto choice=admitHybrid(request,hybridCompiled,flag(L"FC4_DIRECT_HYBRID_CONSENT"),
+        menu.mode==1&&(cfg.quality||cfg.subres),cfg.jitter,copyStage()||cfg.diag||cfg.keepMask!=0);
+    Backend* backend=nullptr;
+#ifdef FC4_DIRECT_HYBRID_EXPERIMENT
+    if(choice==HybridAdmission::pre)backend=createHybridPreBackend(cfg.subres);
+    else if(choice==HybridAdmission::post)backend=createHybridPostBackend(cfg.subres);
+    if(choice==HybridAdmission::pre||choice==HybridAdmission::post) {
+        // Immutable backend for this process. Never instantiate native NGX
+        // after experimental selection, including on allocation/failure.
+        proxyNote("proxy_hybrid_candidate placement=%s scene=%s",
+            choice==HybridAdmission::pre?"pre":"post",cfg.subres?"ldr":"hdr");
+    } else
+#endif
+    {
+        if(choice==HybridAdmission::refused)
+            proxyNote("proxy_hybrid_refused compiled=%d quality=%d jitter=%d diagnostic=%d; native route retained",
+                int(hybridCompiled),int(menu.mode==1),int(cfg.jitter),int(copyStage()||cfg.diag||cfg.keepMask!=0));
+        backend=copyStage()?static_cast<Backend*>(&copy):createBackend(cfg.subres);
+    }
     if (!backend) { proxyNote("proxy_backend_alloc_failed"); return; }
     const HRESULT installed = fc4direct::install(device.Get(), chain ? *chain : nullptr, backend, cfg);
     proxyNote("proxy_install hr=0x%08lx", (unsigned long)installed);

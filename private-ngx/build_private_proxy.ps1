@@ -7,10 +7,12 @@ param(
     [switch]$ConfirmPrivateLicense,
     [switch]$EnablePermissiveDiagnostic,
     # Direct DLAA route (docs/direct-dlaa-route.md): one d3d11.dll, exclusive with the historical proxy.
-    [switch]$DirectDlaa
+    [switch]$DirectDlaa,
+    [switch]$HybridExperiment
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($HybridExperiment -and -not $DirectDlaa) { throw '-HybridExperiment requires -DirectDlaa.' }
 if ($DirectDlaa -and $EnablePermissiveDiagnostic) { throw '-DirectDlaa and -EnablePermissiveDiagnostic are exclusive.' }
 if (-not $ConfirmPrivateLicense) { throw 'Review the NVIDIA/DLSS license and confirm authorized private use with -ConfirmPrivateLicense.' }
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Native Windows x64 PowerShell required.' }
@@ -132,19 +134,23 @@ $build = Join-Path $builds ('build-' + $commit.Substring(0,12) + '-' + [Guid]::N
 if (Test-Path -LiteralPath $build) { throw 'Build directory already exists.' }
 $diagnosticOption = if ($EnablePermissiveDiagnostic) { 'ON' } else { 'OFF' }
 if ($DirectDlaa) {
+    $hybridOption = if ($HybridExperiment) { 'ON' } else { 'OFF' }
     Invoke-Checked $cmakeExe @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
         '-DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON','-DFC4_NGX_FRAME_BACKEND=ON','-DFC4_NGX_PRIVATE_PROXY=OFF','-DFC4_DIRECT_DLAA=ON',
+        "-DFC4_NGX_HYBRID_PRE_CANDIDATE=$hybridOption","-DFC4_DIRECT_HYBRID_EXPERIMENT=$hybridOption",
         "-DFC4_NGX_SDK_ROOT=$NgxSdkRoot","-DMINHOOK_SOURCE_DIR=$MinHookRoot",
         "-DSTREAMLINE_INCLUDE_DIR=$(Join-Path $StreamlineRoot 'include')")
     # Builds the proxy, then runs the portable and WARP regressions; a failure stops here.
-    Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4DirectDlaaChecks','--parallel','4')
+    $directTarget = if ($HybridExperiment) { 'FC4HybridProxyChecks' } else { 'FC4DirectDlaaChecks' }
+    Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target',$directTarget,'--parallel','4')
     if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }
     $direct = Get-Item -LiteralPath (Join-Path $build 'direct-proxy\Release\d3d11.dll')
     if ($direct.PSIsContainer -or ($direct.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $direct.Length -le 0) { throw 'Invalid output: d3d11.dll' }
-    $directReceipt = [ordered]@{ schema=1; scope='private compilation only'; route='direct-dlaa'; source_commit=$commit;
+    $directReceipt = [ordered]@{ schema=1; scope='private compilation only'; route='direct-dlaa'; source_commit=$commit; hybrid_experiment=[bool]$HybridExperiment;
         minhook_commit=$minPin; streamline_headers_commit=$slPin; configuration='Release x64';
         files=@([ordered]@{ name='d3d11.dll'; bytes=$direct.Length; sha256=(Get-FileHash -LiteralPath $direct.FullName -Algorithm SHA256).Hash.ToLowerInvariant() });
         compiled=$true; game_verified=$false; deployable=$false; checks=@('direct_dlaa_core_test','warp_direct_dlaa_test','enhanced_menu_test','neural_rendering_menu_test','warp_dx12_present_test','warp_subres_color_test') }
+    if ($HybridExperiment) { $directReceipt.checks += @('FC4HybridPrivateChecks','hybrid_launch_policy_test','hybrid_guide_policy_test','warp_hybrid_guides_test','native_warp_hybrid_backend_inputs (CTest; unsupported preflight may skip)') }
     $directReceipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $build 'private-build-receipt.json') -Encoding UTF8
     Remove-OldBuilds $builds $build
     Write-Host "PRIVATE DIRECT DLAA BUILD SUCCEEDED: $($direct.FullName)"
