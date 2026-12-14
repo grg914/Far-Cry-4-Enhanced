@@ -631,6 +631,15 @@ int main(){
         v[0]={0,0,8,8,0,1};v[1]={0,0,4,4,0,1};
         if(!historicalViewportCandidate(v,5,8,8)||historicalViewportCandidate(v,0,8,8)||
            historicalViewportCandidate(v,5,4,4))return 81;
+        if(!historicalFinalViewport(v,5,8,8,true,true,D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP)||
+           historicalFinalViewport(v,5,8,8,false,true,D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP)||
+           historicalFinalViewport(v,5,8,8,true,false,D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP)||
+           historicalFinalViewport(v,5,8,8,true,true,D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST))return 116;
+        const char vsCode[]="float4 main(uint i:SV_VertexID):SV_Position{return float4(float(i),0,0,1);}";
+        ComPtr<ID3DBlob> vsBytecode;
+        if(FAILED(D3DCompile(vsCode,sizeof(vsCode)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,vsBytecode.GetAddressOf(),nullptr))||
+           !historicalVertexUsesViewportZero(vsBytecode->GetBufferPointer(),vsBytecode->GetBufferSize())||
+           historicalVertexUsesViewportZero(nullptr,0)||historicalVertexUsesViewportZero(vsCode,sizeof(vsCode)))return 117;
         HistoricalComposeJoin join;
         auto* source=t[0].Get();auto* target=t[1].Get();
         if(historicalTailRole(kHistoricalTailHashes[1])!=HistoricalTailRole::finalBlit||

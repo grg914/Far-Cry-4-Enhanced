@@ -11,7 +11,7 @@ Sur grg914/gpt-test, base [T98](https://github.com/grg914/Far-Cry-4-Enhanced/com
 | Pose tardive | Les contrôles d’identité, de séquence et de consommation d’entrée restent obligatoires. | Les [deux consommateurs T93](t93-second-camera-consumer.md) reçoivent les mêmes données. Aucun producteur indépendant établi. |
 | Premier plan et HUD | Le témoin SDR compare scène, copie du premier plan, couches HUD dans l’ordre et résultat natif. Accord CPU, GPU et alpha requis, avec contribution des couches. Essai avec ou sans HUD, source réutilisée et premier plan transparent. | Les entrées synthétiques sont séparées au départ. Extraire le monde, ses guides et les couches natives reste à prouver. Le témoin SDR ne qualifie pas le HDR. |
 | Quatre traits | Piste FEU distincte et aperçu réversible décrit ci-dessous. | Noms et comportement des instances en jeu inconnus. Aucun changement de menu ou suppression du shader commun à la carte. |
-| Reflex 2 | La publication privée refuse une texture étrangère, même de même format, et les captures non vérifiées. Le test sans SR ni NR utilise un moteur de copie. | Frame Warp reste inactif en jeu. L’échec HDR en rotation de T83 reste ouvert. Reflex classique demeure indépendant. |
+| Reflex 2 | La publication privée refuse une texture étrangère, même de même format, et les captures non vérifiées. Le test sans SR ni NR utilise un moteur de copie. | Frame Warp reste inactif en jeu. La correction affine T84 a qualifié la conservation des hautes lumières sur RTX en synthétique; le raccordement HDR natif et la requalification après T99 restent ouverts. Reflex classique demeure indépendant. |
 
 ## Viseur et fichiers privés
 

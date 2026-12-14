@@ -461,7 +461,7 @@ struct Render {
     // particle draws after the motion pass and the 256-check budget ran out
     // before the anchor. A reader of another full-extent RGBA16 scene texture
     // (not the last anchor's) is a candidate too. Counted for frame_miss.
-    bool fsDraw{}; unsigned fsAfterMotion{}, readsScene{}, readsShaped{};
+    bool fsDraw{},hdrQuadDraw{}; unsigned fsAfterMotion{}, readsScene{}, readsShaped{};
     bool listedAfterAdopt{}; unsigned unadoptLogs{};
     // Pass 267 (6f62f59 trial, soft shadows): the first firing frame still
     // fell back once: its anchor (6aa862e8, another variant of the scene
@@ -997,10 +997,12 @@ void noteVtShader(const void* sh, const void* code, size_t size, bool vertex) no
 }
 // Exact archived camera VS from CameraCapture::matchesLiveCamera.
 const GUID kWarpCameraTag={0x31365b07,0x774c,0x475d,{0x83,0xcc,0x91,0x72,0x5a,0x0b,0x3d,0x11}};
-void tagWarpCamera(ID3D11VertexShader* shader,const void* code,SIZE_T bytes) noexcept {
-    if(!gCfg.latewarpCapture||!shader||!code||!bytes||bytes>ULONG_MAX||!gSha)return;
-    unsigned char hash[32]{};
-    if(BCryptHash(gSha,nullptr,0,static_cast<PUCHAR>(const_cast<void*>(code)),ULONG(bytes),hash,32)!=0)return;
+void tagWarpCamera(ID3D11VertexShader* shader,const void* code,SIZE_T bytes,const unsigned char* hash) noexcept {
+    if(!shader||!code||!bytes||!hash)return;
+    if(!std::memcmp(hash,kHistoricalFinalVertexHash,32)&&historicalVertexUsesViewportZero(code,bytes)){
+        const UINT tag=1;shader->SetPrivateData(kHistoricalFinalVertexTag,sizeof(tag),&tag);
+    }
+    if(!gCfg.latewarpCapture)return;
     const UINT hudRole=warpHudVertexRole(hash,bytes);
     if(hudRole)shader->SetPrivateData(kWarpHudVertexTag,sizeof(hudRole),&hudRole);
     const UINT mark=warpCameraConsumerRole(hash);
@@ -1015,11 +1017,12 @@ void tagWarpCamera(ID3D11VertexShader* shader,const void* code,SIZE_T bytes) noe
 HRESULT STDMETHODCALLTYPE hkCreateVertexShader(ID3D11Device* d, const void* code, SIZE_T size,
     ID3D11ClassLinkage* linkage, ID3D11VertexShader** out) {
     const HRESULT hr = oCreateVertexShader(d, code, size, linkage, out);
-    if (SUCCEEDED(hr) && out && *out && code && size && !tInside) {noteVtShader(*out, code, size, true);tagWarpCamera(*out,code,size);}
-    if (FAILED(hr) || !out || !*out || !code || !size || size > ULONG_MAX || gDead.load() || tInside || !gCfg.quality) return hr;
+    if (SUCCEEDED(hr) && out && *out && code && size && !tInside) noteVtShader(*out, code, size, true);
+    if (FAILED(hr) || !out || !*out || !code || !size || size > ULONG_MAX || gDead.load() || tInside || (!gCfg.quality&&!gCfg.latewarpCapture)||!gSha) return hr;
     unsigned char digest[32]{};
     if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
-    keepCode(*out, (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3], code, size);
+    tagWarpCamera(*out,code,size,digest);
+    if(gCfg.quality)keepCode(*out, (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3], code, size);
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code, SIZE_T size,
@@ -1029,7 +1032,8 @@ HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code,
     if (FAILED(hr) || !out || !*out || !code || !size || size > ULONG_MAX || gDead.load() || tInside) return hr;
     unsigned char digest[32]{};
     if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
-    if(gCfg.latewarpCapture)(*out)->SetPrivateData(kWarpTailShaderTag,sizeof(digest),digest);
+    if(gCfg.latewarpCapture||(gCfg.quality&&(historicalTailRole(digest)==HistoricalTailRole::compose||historicalTailRole(digest)==HistoricalTailRole::finalBlit)))
+        (*out)->SetPrivateData(kWarpTailShaderTag,sizeof(digest),digest);
     notePixelShader(*out, code, size, digest);
     try { std::lock_guard<std::mutex> lock(gPsIdMutex); if (gPsId.size() < 65536) gPsId[*out] = (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3]; } catch (...) {}
     if (gCfg.quality) { const uint32_t id = (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3]; if (captureId(id)) keepCode(*out, id, code, size); }
@@ -1555,10 +1559,15 @@ bool scaledCopy(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT dsub, UINT x, 
 }
 ID3D11Resource* twinResource(ID3D11DeviceContext* c, ID3D11Resource* r, bool write) noexcept;
 void warpTailWrite(ID3D11DeviceContext* c,ID3D11Resource* res) noexcept {
-    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(res);gR->warpHistoricalJoin.noteWrite(res);gR->warpCamera.noteOpaqueWrite(c,res);}
+    if(onRender(c)&&(gCfg.latewarpCapture||gHdrCapture)){
+        gR->warpHistoricalJoin.noteWrite(res);
+        if(gCfg.latewarpCapture){gR->warpCapture.noteWrite(res);gR->warpCamera.noteOpaqueWrite(c,res);}
+    }
 }
 void warpTailOpaque(ID3D11DeviceContext* c) noexcept {
-    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteOpaque();gR->warpHistoricalJoin.clear();}
+    if(onRender(c)&&(gCfg.latewarpCapture||gHdrCapture)){
+        gR->warpHistoricalJoin.clear();if(gCfg.latewarpCapture)gR->warpCapture.noteOpaque();
+    }
 }
 void STDMETHODCALLTYPE hkCopySubresourceRegion(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, UINT x, UINT y, UINT z, ID3D11Resource* src, UINT ss, const D3D11_BOX* box) {
     warpTailWrite(c,dst);
@@ -1598,7 +1607,7 @@ void clearedView(ID3D11View* v) noexcept {
     sourceDepthWritten(r.Get());
 }
 void STDMETHODCALLTYPE hkClearRenderTargetView(ID3D11DeviceContext* c, ID3D11RenderTargetView* v, const FLOAT color[4]) {
-    if(gCfg.latewarpCapture&&onRender(c)&&v){ComPtr<ID3D11Resource> res;v->GetResource(res.GetAddressOf());gR->warpCapture.noteWrite(res.Get());gR->warpHistoricalJoin.noteWrite(res.Get());}
+    if(onRender(c)&&(gCfg.latewarpCapture||gHdrCapture)&&v){ComPtr<ID3D11Resource> res;v->GetResource(res.GetAddressOf());gR->warpHistoricalJoin.noteWrite(res.Get());if(gCfg.latewarpCapture)gR->warpCapture.noteWrite(res.Get());}
     CpuHook cpu(cpuCopy);
     { CpuOrig o; oClearRenderTargetView(c, v, color); }
     if (gCfg.quality && onRender(c)) clearedView(v);
@@ -3365,7 +3374,7 @@ HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT 
     return hr;
 }
 void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub) {
-    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);gR->warpHistoricalJoin.noteWrite(r);}
+    if(onRender(c)&&(gCfg.latewarpCapture||gHdrCapture)){gR->warpHistoricalJoin.noteWrite(r);if(gCfg.latewarpCapture)gR->warpCapture.noteWrite(r);}
     CpuHook cpu(cpuConst);
     vtBeforeUnmap(r, sub);
     // Not onRender(): a shadow handed out at Map must reach the driver even
@@ -3390,6 +3399,7 @@ void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resourc
     CpuHook cpu(cpuConst);
     data = vtUpdateData(r, sub, box, data);
     { CpuOrig o; oUpdateSubresource(c, r, sub, box, data, pitch, depth); }
+    if(!gCfg.latewarpCapture&&onRender(c)&&gHdrCapture)gR->warpHistoricalJoin.noteWrite(r);
     if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);gR->warpHistoricalJoin.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r,FC4_CALLER(),data,gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);else gR->warpCamera.noteOpaqueWrite(c,r);}
     if (!box && data && gCfg.quality && onRender(c)) {
         UINT w = 0;
@@ -3850,8 +3860,12 @@ void observeWarpTail() noexcept {
 // resource identity on THIS build/frame, never use archived resource IDs.
 void observeHistoricalComposeJoin(bool issued) noexcept {
     auto& join=gR->warpHistoricalJoin;
-    if(!gCfg.latewarpCapture||!issued||!gR->published||!gR->lastChainOurs||!gR->lastChain||
-       (gR->warpHistoricalAttempts>=32&&gR->warpHistoricalFrame!=gR->frameNo)||!gR->fsDraw){join.clear();return;}
+    const bool diagnostic=gCfg.latewarpCapture&&
+        (gR->warpHistoricalAttempts<32||gR->warpHistoricalFrame==gR->frameNo);
+    // HDR reconstruction needs this join even when Frame Warp is disabled.
+    const bool hdrReference=gHdrCapture&&!gCfg.subres&&gHdrCap.fresh[0]&&
+        (gHdrCap.stamp.pending||gHdrCap.stamp.matches(gR->lastChain,gR->frameNo));
+    if((!diagnostic&&!hdrReference)||!issued||!gR->published||!gR->lastChainOurs||!gR->lastChain||!gR->fsDraw){join.clear();return;}
     auto* c=gR->ctx.Get();
     // Avoid expensive state queries on ordinary geometry.
     ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
@@ -3878,7 +3892,7 @@ void observeHistoricalComposeJoin(bool issued) noexcept {
        td.MipLevels!=1||td.ArraySize!=1||td.SampleDesc.Count!=1||td.SampleDesc.Quality||
        (td.Format!=DXGI_FORMAT_R8G8B8A8_UNORM&&td.Format!=DXGI_FORMAT_B8G8R8A8_UNORM)){join.clear();return;}
     if(role==HistoricalTailRole::compose){
-        if(gR->warpHistoricalFrame!=gR->frameNo){gR->warpHistoricalFrame=gR->frameNo;++gR->warpHistoricalAttempts;}
+        if(diagnostic&&gR->warpHistoricalFrame!=gR->frameNo){gR->warpHistoricalFrame=gR->frameNo;++gR->warpHistoricalAttempts;}
         if(gWarpQueries.clearSince(epoch))join.begin(target.Get(),gR->frameNo,gR->frameDraws,epoch);
         else rejectWarpBoundary();
         return;
@@ -3891,7 +3905,8 @@ void observeHistoricalComposeJoin(bool issued) noexcept {
     srv->GetResource(source.GetAddressOf());
     if(!join.consume(source.Get(),target.Get(),back.Get(),gR->frameNo,gR->frameDraws,epoch))return;
     if(!gWarpQueries.clearSince(epoch)){rejectWarpBoundary();return;}
-    if(gR->warpHistoricalLogs++<8){
+    if(diagnostic&&gR->warpHistoricalLogs<8){
+        ++gR->warpHistoricalLogs;
         char line[192];std::snprintf(line,sizeof(line),"latewarp_historical_join frame=%llu output=%ux%u format=%d source_view=%d viewports=%u candidate_only\r\n",
             static_cast<unsigned long long>(gR->frameNo),td.Width,td.Height,int(td.Format),int(sd.Format),n);logRaw(line);
     }
@@ -3911,18 +3926,24 @@ void observeHistoricalComposeJoin(bool issued) noexcept {
         ComPtr<ID3D11GeometryShader> gs;ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
         c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
         const auto& b=bd.RenderTarget[0];
-        const bool overwrite=n==1&&(sampleMask&1u)&&(!blend||(!bd.AlphaToCoverageEnable&&!b.BlendEnable&&(b.RenderTargetWriteMask&7u)==7u))&&
+        ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+        UINT marker=0,markerBytes=sizeof(marker);
+        const bool vertex=vs&&SUCCEEDED(vs->GetPrivateData(kHistoricalFinalVertexTag,&markerBytes,&marker))&&markerBytes==sizeof(marker)&&marker==1;
+        D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
+        const bool viewport=historicalFinalViewport(vp,n,td.Width,td.Height,vertex,!gs&&!hs&&!ds,topology);
+        const bool overwrite=viewport&&gR->hdrQuadDraw&&(sampleMask&1u)&&(!blend||(!bd.AlphaToCoverageEnable&&!b.BlendEnable&&(b.RenderTargetWriteMask&7u)==7u))&&
             (!raster||(!rs.ScissorEnable&&rs.FillMode==D3D11_FILL_SOLID))&&!gs&&!hs&&!ds;
         if(fc4native::hdrFinalReferenceCandidate(hdr.stamp,gR->lastChain,gR->frameNo,
             static_cast<ID3D11Resource*>(hdr.composeOutput.Get()),source.Get(),target.Get(),
             static_cast<ID3D11Resource*>(back.Get()),hdr.desc[2].Width,hdr.desc[2].Height,td.Width,td.Height,true,overwrite)){
-            if(hdrCopy(3,tex.Get(),rd.Format)&&!gWarpQueries.clearSince(epoch)){
-                hdr.fresh[3]=false;rejectWarpBoundary();return;
+            if(hdrCopy(3,tex.Get(),rd.Format)){
+                if(!gWarpQueries.clearSince(epoch)){hdr.fresh[3]=false;rejectWarpBoundary();return;}
+                if(hdr.logs<8){++hdr.logs;logRaw("hdr_final_blit_reference verified_viewport_zero=1 candidate_only\r\n");}
             }
         }
     }
     // Capture BGRA8 for diagnostic pixel witnesses only, never publication.
-    if(gR->warpCapture.state()==LatewarpCapture::State::empty&&warpSdrFormat(td.Format))
+    if(diagnostic&&gR->warpCapture.state()==LatewarpCapture::State::empty&&warpSdrFormat(td.Format))
         captureWarpCandidate(tex.Get(),LatewarpCapture::Seam::finalBlit,n!=1);
 }
 void afterDraw(bool issued) noexcept {
@@ -4164,6 +4185,7 @@ void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     if (!onRender(c)) { oDraw(c, a, b); return; }
     CpuHook cpu(cpuDraw);
     gR->fsDraw = a <= 6;
+    gR->hdrQuadDraw=a==4&&b==0;
     // Pass 251: fullscreen-like draws (a few vertices), distinct pixel shaders in order.
     if (a <= 6 && gR->currentPS && gR->framePsCount < 24) {
         bool known = false;
@@ -4182,6 +4204,7 @@ void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT
     if (!onRender(c)) { oDrawIndexed(c, a, b, v); return; }
     CpuHook cpu(cpuDraw);
     gR->fsDraw = a <= 6;
+    gR->hdrQuadDraw=false;
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed", a, 1, b);
@@ -4194,6 +4217,7 @@ void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, U
     if (!onRender(c)) { oDrawInstanced(c, a, b, d, e); return; }
     CpuHook cpu(cpuDraw);
     gR->fsDraw = a <= 6 && b <= 1;
+    gR->hdrQuadDraw=false;
     beforeDraw();
     probeBeforeDraw();
     captureDraw("instanced", a, b, d);
@@ -4206,6 +4230,7 @@ void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UI
     if (!onRender(c)) { oDrawIndexedInstanced(c, a, b, d, v, e); return; }
     CpuHook cpu(cpuDraw);
     gR->fsDraw = a <= 6 && b <= 1;
+    gR->hdrQuadDraw=false;
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed_instanced", a, b, d);
@@ -4418,6 +4443,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
           } }
         if (n > 0 && n < int(sizeof(line)) - 2) { line[n++] = '\r'; line[n++] = '\n'; line[n] = 0; logRaw(line); }
     }
+    gR->warpHistoricalJoin.clear();gR->warpBoundaryRefused=false;
     gR->framePsCount = gR->frameDraws = 0; gR->roleMotionBound = gR->roleAnchorBound = false;
     // Pass 252: learn the scene readers that come before the listed anchor; keep an adopted anchor that published.
     if (report.published && gR->anchorByHash)
@@ -5027,8 +5053,10 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
         {cv[27], reinterpret_cast<void*>(&hkWarpBegin), reinterpret_cast<void**>(&oWarpBegin)},
         {cv[28], reinterpret_cast<void*>(&hkWarpEnd), reinterpret_cast<void**>(&oWarpEnd)},
     };
-    const unsigned hookCount=unsigned(sizeof(hooks)/sizeof(hooks[0]))-(cfg.latewarpCapture?0u:2u);
-    if(cfg.latewarpCapture)gWarpQueryContext=ctx;
+    // Quality's HDR reference also requires a real query/predication witness.
+    const bool observeQueries=cfg.latewarpCapture||cfg.quality;
+    const unsigned hookCount=unsigned(sizeof(hooks)/sizeof(hooks[0]))-(observeQueries?0u:2u);
+    if(observeQueries)gWarpQueryContext=ctx;
     // DLSS Quality only: ID3D11Texture2D::GetDesc (vtable 10), located on a
     // throwaway texture of this device.
     void* texGetDesc = nullptr;

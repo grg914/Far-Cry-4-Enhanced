@@ -1,5 +1,7 @@
 #pragma once
 #include <d3d11.h>
+#include <d3d11shader.h>
+#include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <cstdint>
 #include <cstring>
@@ -24,6 +26,31 @@ inline bool historicalViewportCandidate(const D3D11_VIEWPORT* v,UINT n,UINT w,UI
     return v&&n&&n<=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE&&w&&h&&
         v[0].TopLeftX==0.f&&v[0].TopLeftY==0.f&&v[0].Width==float(w)&&v[0].Height==float(h)&&
         v[0].MinDepth==0.f&&v[0].MaxDepth==1.f;
+}
+// The archived Final Blit VS has no viewport array-index output. Recheck
+// the actual DXBC at creation, not only the historical hash. With no
+// later shader stage, rasterization uses viewport zero even with 5 bound.
+inline constexpr GUID kHistoricalFinalVertexTag={0xd6b673b8,0x657a,0x4579,{0xa6,0xf7,0xa9,0x57,0x62,0xf8,0xc8,0x5f}};
+inline constexpr unsigned char kHistoricalFinalVertexHash[32]={0x1d,0x73,0xa1,0xa9,0x86,0x82,0xad,0xcc,0x43,0x9f,0xcf,0xa6,0x22,0xf2,0xcb,0x4e,0xd5,0x9d,0xea,0xd7,0x51,0x98,0xb4,0xeb,0xca,0x43,0xe6,0x25,0x6b,0xbe,0x10,0x21};
+inline bool historicalVertexUsesViewportZero(const void* code,SIZE_T bytes) noexcept {
+    if(!code||!bytes)return false;
+    Microsoft::WRL::ComPtr<ID3D11ShaderReflection> reflection;
+    if(FAILED(D3DReflect(code,bytes,IID_PPV_ARGS(reflection.GetAddressOf())))||!reflection)return false;
+    D3D11_SHADER_DESC d{};
+    if(FAILED(reflection->GetDesc(&d))||!d.OutputParameters||d.OutputParameters>32)return false;
+    bool position=false;
+    for(UINT i=0;i<d.OutputParameters;++i){
+        D3D11_SIGNATURE_PARAMETER_DESC p{};
+        if(FAILED(reflection->GetOutputParameterDesc(i,&p))||!p.SemanticName)return false;
+        if(p.SystemValueType==D3D_NAME_VIEWPORT_ARRAY_INDEX||!_stricmp(p.SemanticName,"SV_ViewportArrayIndex"))return false;
+        position|=p.SystemValueType==D3D_NAME_POSITION;
+    }
+    return position;
+}
+inline bool historicalFinalViewport(const D3D11_VIEWPORT* v,UINT n,UINT w,UINT h,
+                                    bool exactVertex,bool laterStagesAbsent,D3D11_PRIMITIVE_TOPOLOGY topology) noexcept {
+    return historicalViewportCandidate(v,n,w,h)&&exactVertex&&laterStagesAbsent&&
+        topology==D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
 }
 class HistoricalComposeJoin final {
     using Resource=ID3D11Resource;
