@@ -184,5 +184,15 @@ int main(){
     if(cap.noteBoundConsumer(c.Get(),false)||!cap.seal(c.Get(),27,true)||
        poll(obs,discards)!=WarpCameraResult::same)return 45;
     c->ClearState();
+    // Camera-only observations cannot claim a color join, but preserve
+    // exact CPU/GPU producer evidence even when HUD capture is refused.
+    c->UpdateSubresource(buffer.Get(),0,nullptr,a.data(),0,0);
+    cap.noteFullUpdate(c.Get(),buffer.Get(),nullptr,a.data(),28);
+    if(!cap.begin(c.Get(),buffer.Get(),28,64,36))return 46;
+    c->UpdateSubresource(buffer.Get(),0,nullptr,b.data(),0,0);
+    cap.noteFullUpdate(c.Get(),buffer.Get(),nullptr,b.data(),28);
+    if(cap.currentCpuResult(c.Get(),28,false)!=WarpCameraResult::none||
+       !cap.sealDiagnostic(c.Get(),28,false)||poll(obs,discards)!=WarpCameraResult::viewChanged||
+       !producer.cpuPair||!producer.cpuMatchesGpu||producer.colorPaired)return 47;
     std::puts("Latewarp camera: pre-draw upload, current pair, GPU comparison and unclassified consumer refusal passed.");return 0;
 }

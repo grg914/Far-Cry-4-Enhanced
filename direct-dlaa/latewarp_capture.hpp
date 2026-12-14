@@ -54,7 +54,7 @@ public:
     struct TailBlendEvidence {unsigned draws{},straight{},premultiplied{},other{};};
     void invalidate() noexcept {
         identity_.Reset();owner_.Reset();state_=State::empty;tailDraws_=capturedLayers_=0;
-        opaque_=published_=noHudQualified_=false;clearHudProducers();sourceRoles_=directRoles_=0;tailBlend_={};
+        opaque_=published_=noHudQualified_=diagnosticOnly_=false;clearHudProducers();sourceRoles_=directRoles_=0;tailBlend_={};
         for(auto& l:layers_){l.hash.fill(0);l.premultiplied=false;}
     }
     void release() noexcept {invalidate();before_.Reset();after_.Reset();depth_.Reset();motion_.Reset();for(auto& l:layers_)l.texture.Reset();}
@@ -72,7 +72,7 @@ public:
     // No runtime caller currently establishes those qualifications.
     bool publishQualified(ID3D11DeviceContext* c,Texture* target,Texture* output,
                           std::uint64_t frame,DescReader describe) noexcept {
-        if(!exactTarget(c,target,frame)||!output||!describe||output==target||
+        if(!rgbaPublicationCandidate()||!exactTarget(c,target,frame)||!output||!describe||output==target||
            output==before_.Get()||output==after_.Get()||output==depth_.Get()||
            output==motion_.Get()||!hudReadyForWarp())return false;
         for(unsigned i=0;i<hudLayerCount();++i)if(output==layers_[i].texture.Get())return false;
@@ -109,7 +109,8 @@ public:
     WarpPresentationRoute presentationRoute()const noexcept{return presentationRoute_;}
     unsigned tailDraws()const noexcept{return tailDraws_;}
     const std::array<TailBlendEvidence,3>& tailBlendEvidence()const noexcept{return tailBlend_;}
-    bool rgbaPublicationCandidate()const noexcept{return state_==State::paired&&format_==DXGI_FORMAT_R8G8B8A8_UNORM;}
+    DXGI_FORMAT format()const noexcept{return format_;}
+    bool rgbaPublicationCandidate()const noexcept{return state_==State::paired&&!diagnosticOnly_&&format_==DXGI_FORMAT_R8G8B8A8_UNORM;}
     bool tailOpaque()const noexcept{return opaque_;}
     // All target-writing tail draws must qualify individually. Preserve
     // source snapshots in draw order; repeated use of the same original
@@ -240,7 +241,7 @@ public:
         if(!ps||FAILED(ps->GetPrivateData(kWarpTailShaderTag,&bytes,layer.hash.data()))||bytes!=layer.hash.size())layer.hash.fill(0);
     }
     bool capture(ID3D11DeviceContext* c,Texture* scene,Texture* backbuffer,Texture* depth,Texture* motion,
-                 std::uint64_t frame,Seam seam,DescReader describe,WarpPresentationRoute route={}) noexcept {
+                 std::uint64_t frame,Seam seam,DescReader describe,WarpPresentationRoute route={},bool diagnosticOnly=false) noexcept {
         if(state_!=State::empty){identity_.Reset();state_=State::ambiguous;return false;}
         if(!route.sdrCandidate()||!c||!scene||scene!=backbuffer||!depth||!motion||!describe||scene==depth||scene==motion||depth==motion)return false;
         Microsoft::WRL::ComPtr<ID3D11Device> d;
@@ -257,7 +258,7 @@ public:
         c->CopyResource(before_.Get(),scene);
         c->CopyResource(depth_.Get(),depth);c->CopyResource(motion_.Get(),motion);
         ++captureEpoch_;noHudQualified_=false;
-        identity_=scene;owner_=c;thread_=GetCurrentThreadId();frame_=frame;seam_=seam;format_=a.Format;presentationRoute_=route;state_=State::candidate;return true;
+        identity_=scene;owner_=c;thread_=GetCurrentThreadId();frame_=frame;seam_=seam;format_=a.Format;diagnosticOnly_=diagnosticOnly;presentationRoute_=route;state_=State::candidate;return true;
     }
     bool finish(ID3D11DeviceContext* c,Texture* backbuffer,std::uint64_t frame,DescReader describe,WarpPresentationRoute route={}) noexcept {
         if(!route.sdrCandidate()||!presentationRoute_.same(route)||state_!=State::candidate||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!describe||!backbuffer||backbuffer!=identity_.Get()||frame!=frame_||owner_.Get()!=c||thread_!=GetCurrentThreadId()){
@@ -300,6 +301,6 @@ private:
     struct HudLayer {Ptr texture;std::array<unsigned char,32> hash{};bool premultiplied{};};
     std::array<HudLayer,MaxHudLayers> layers_{};
     std::array<TailBlendEvidence,3> tailBlend_{};DXGI_FORMAT format_{DXGI_FORMAT_UNKNOWN};
-    Ptr identity_,before_,after_,depth_,motion_;unsigned tailDraws_{},capturedLayers_{};bool opaque_{},published_{};std::uint64_t frame_{};Seam seam_{};WarpPresentationRoute presentationRoute_{};State state_{};
+    Ptr identity_,before_,after_,depth_,motion_;unsigned tailDraws_{},capturedLayers_{};bool opaque_{},published_{},diagnosticOnly_{};std::uint64_t frame_{};Seam seam_{};WarpPresentationRoute presentationRoute_{};State state_{};
 };
 }

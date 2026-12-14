@@ -18,6 +18,13 @@ inline HistoricalTailRole historicalTailRole(const unsigned char* digest)noexcep
     if(digest)for(unsigned i=0;i<5;++i)if(!std::memcmp(digest,kHistoricalTailHashes[i],32))return HistoricalTailRole(i+1);
     return HistoricalTailRole::unknown;
 }
+// Historical traces bind five viewports. Viewport zero being full-size is
+// enough for diagnostic capture, NOT proof of which viewport a shader uses.
+inline bool historicalViewportCandidate(const D3D11_VIEWPORT* v,UINT n,UINT w,UINT h)noexcept {
+    return v&&n&&n<=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE&&w&&h&&
+        v[0].TopLeftX==0.f&&v[0].TopLeftY==0.f&&v[0].Width==float(w)&&v[0].Height==float(h)&&
+        v[0].MinDepth==0.f&&v[0].MaxDepth==1.f;
+}
 class HistoricalComposeJoin final {
     using Resource=ID3D11Resource;
     Microsoft::WRL::ComPtr<Resource> source_;

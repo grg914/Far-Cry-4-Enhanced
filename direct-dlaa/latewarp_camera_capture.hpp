@@ -18,7 +18,7 @@ public:
     struct ProducerWitness {
         fc4native::StartupCaller draw{},renderUpdate{},renderMap{},renderUnmap{},lateUpdate{},lateMap{},lateUnmap{};
         unsigned unknownSites{},budgetExceeded{},lateEvents{};
-        bool cpuPair{},cpuMatchesGpu{};
+        bool cpuPair{},cpuMatchesGpu{},colorPaired{};
         WarpCameraResult cpuResult{WarpCameraResult::none};
     };
     bool tracks(ID3D11DeviceContext* c,ID3D11Resource* r)const noexcept{return matches(c,r);}
@@ -190,8 +190,17 @@ public:
     }
     bool seal(ID3D11DeviceContext* c,std::uint64_t frame,bool colorPaired) noexcept {
         if(pending_)return false;
-        if(!colorPaired||ambiguous_||mapOpen_||!source_||owner_.Get()!=c||frame!=frame_){invalidate();return false;}
-        provenance_.cpuResult=currentCpuResult(c,frame,colorPaired);
+        if(!colorPaired){invalidate();return false;}
+        return sealDiagnostic(c,frame,true);
+    }
+    // A camera-only observation at an independently checked Present
+    // boundary must not be discarded just because the HUD capture failed.
+    // The resulting report records lack of a paired color frame.
+    bool sealDiagnostic(ID3D11DeviceContext* c,std::uint64_t frame,bool colorPaired) noexcept {
+        if(pending_)return false;
+        if(ambiguous_||mapOpen_||!source_||owner_.Get()!=c||frame!=frame_){invalidate();return false;}
+        provenance_.colorPaired=colorPaired;
+        provenance_.cpuResult=currentCpuResult(c,frame,true);
         provenance_.cpuPair=provenance_.cpuResult!=WarpCameraResult::none&&provenance_.cpuResult!=WarpCameraResult::invalid;
         c->CopyResource(staging_[1].Get(),source_.Get());
         source_.Reset();pending_=true;read_[0]=read_[1]=false;return true;

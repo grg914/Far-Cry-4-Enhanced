@@ -2578,7 +2578,7 @@ WarpPresentationRoute warpPresentationRoute() noexcept {
 }
 // The source must be the selected chain's actual backbuffer, not an
 // intermediate texture guessed by dimensions. Copies never modify Dunia.
-void captureWarpCandidate(ID3D11Texture2D* scene,LatewarpCapture::Seam seam) noexcept {
+void captureWarpCandidate(ID3D11Texture2D* scene,LatewarpCapture::Seam seam,bool diagnosticOnly=false) noexcept {
     if(!gCfg.latewarpCapture||!gR->published||!gR->motionSeen||!gR->lastChainOurs||!gR->lastChain||!scene)return;
     const auto route=warpPresentationRoute();
     if(!route.sdrCandidate())return;
@@ -2594,12 +2594,12 @@ void captureWarpCandidate(ID3D11Texture2D* scene,LatewarpCapture::Seam seam) noe
     Inside inside;
     std::uint64_t epoch=0;
     if(!warpQueryReady(epoch)){rejectWarpBoundary();return;}
-    gR->warpCapture.capture(gR->ctx.Get(),scene,back.Get(),gR->depth.Get(),gR->motion.Get(),gR->frameNo,seam,realDesc,route);
+    gR->warpCapture.capture(gR->ctx.Get(),scene,back.Get(),gR->depth.Get(),gR->motion.Get(),gR->frameNo,seam,realDesc,route,diagnosticOnly);
     if(!gWarpQueries.clearSince(epoch))rejectWarpBoundary();
 }
 void observeWarpCamera(const void* caller) noexcept {
     if(!gCfg.latewarpCapture||gR->warpCamera.pending()||
-       (!gR->warpCamera.observing()&&(gR->warpCameraAttempts>=24||gR->warpColorAttempts>=32))||!gR->mainBound||
+       (!gR->warpCamera.observing()&&gR->warpCameraAttempts>=24)||!gR->mainBound||
        !gR->mainDepth||gR->postAnchor||!gR->ctx1||!gR->width||!gR->height)return;
     auto* c=gR->ctx.Get();
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
@@ -2661,8 +2661,8 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     const auto witness=gR->warpCamera.poll(gR->ctx.Get(),witnessFrame,&lateUpdates,&cameraObservation,&lateDiscards,&producer);
     if(witness!=WarpCameraResult::none&&witness!=WarpCameraResult::pending&&gR->warpCameraLogs++<12){
         const bool decoded=witness!=WarpCameraResult::invalid&&gBackend&&gBackend->inspectLatewarpCamera(cameraObservation);
-        char line[280];std::snprintf(line,sizeof(line),"latewarp_camera_witness frame=%llu result=%d full_updates_after_last_draw=%u completed_discards_after_last_draw=%u canonical_dunia_pair=%d candidate_only no_late_input_proof\r\n",
-            static_cast<unsigned long long>(witnessFrame),int(witness),lateUpdates,lateDiscards,decoded?1:0);logRaw(line);
+        char line[280];std::snprintf(line,sizeof(line),"latewarp_camera_witness frame=%llu result=%d full_updates_after_last_draw=%u completed_discards_after_last_draw=%u canonical_dunia_pair=%d color_paired=%d candidate_only no_late_input_proof\r\n",
+            static_cast<unsigned long long>(witnessFrame),int(witness),lateUpdates,lateDiscards,decoded?1:0,producer.colorPaired?1:0);logRaw(line);
         // Bounded provenance linked to the exact same asynchronous camera
         // witness. StartupCaller emits only process_exe/fc64/unknown and
         // relative executable PC and runtime-function metadata.
@@ -2685,7 +2685,7 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
         gR->warpCapture.finish(gR->ctx.Get(),back.Get(),gR->frameNo,realDesc,warpPresentationRoute());
     // Actual loaded instruction comparison, once per process, only after
     // an accepted capture. No original bytes or pointers emitted.
-    if(paired){static bool sitesChecked=false;if(!sitesChecked){sitesChecked=true;observeHistoricalCameraSites(logRaw);}}
+    if(paired||gR->warpCamera.observing()){static bool sitesChecked=false;if(!sitesChecked){sitesChecked=true;observeHistoricalCameraSites(logRaw);}}
     if(paired&&gR->warpCaptureLogs++<8)
         logLine(gR->warpCapture.seam()==LatewarpCapture::Seam::compose?
             "latewarp_capture_pair compose candidate_only no_camera_or_ui_alpha":
@@ -2702,7 +2702,7 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
         const auto& e=gR->warpCapture.tailBlendEvidence();
         char line[320];std::snprintf(line,sizeof(line),
             "latewarp_tail_blend frame=%llu format=%s sha335bd390=%u/%u/%u/%u sha5983c82a=%u/%u/%u/%u other=%u/%u/%u/%u counts=draws/straight/premultiplied/other candidate_only\r\n",
-            static_cast<unsigned long long>(gR->frameNo),gR->warpCapture.rgbaPublicationCandidate()?"rgba8":"bgra8",
+            static_cast<unsigned long long>(gR->frameNo),gR->warpCapture.format()==DXGI_FORMAT_R8G8B8A8_UNORM?"rgba8":"bgra8",
             e[0].draws,e[0].straight,e[0].premultiplied,e[0].other,e[1].draws,e[1].straight,e[1].premultiplied,e[1].other,
             e[2].draws,e[2].straight,e[2].premultiplied,e[2].other);logRaw(line);
     }
@@ -2723,7 +2723,9 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     if(gR->warpCamera.currentCpuObservation(gR->ctx.Get(),gR->frameNo,cameraPaired,current)&&
        gBackend&&gBackend->inspectLatewarpCamera(current)&&gR->warpCameraLogs<12)
         logRaw("latewarp_current_camera_pair decoded_candidate_only no_independent_input_proof\r\n");
-    gR->warpCamera.seal(gR->ctx.Get(),gR->frameNo,cameraPaired);
+    if(gWarpQueries.clearSince(epoch)&&chain==gR->lastChain&&gR->lastChainOurs)
+        gR->warpCamera.sealDiagnostic(gR->ctx.Get(),gR->frameNo,cameraPaired);
+    else if(!gR->warpCamera.pending())gR->warpCamera.invalidate();
     if(!gWarpQueries.clearSince(epoch)){gR->warpCamera.invalidate();gR->warpHud.invalidate();}
     // No warp evaluation or publication until real late camera and HUD contract.
     if(gR->warpColorAttempts>=32)gR->warpCapture.release();else gR->warpCapture.invalidate();
@@ -3351,7 +3353,7 @@ HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT 
         }
     }
     vtAfterMap(r, sub, type, m, hr);
-    if(gCfg.latewarpCapture&&onRender(c)&&SUCCEEDED(hr))gR->warpCamera.noteMap(c,r,sub,type,FC4_CALLER(),gR->warpCameraAttempts<24&&gR->warpColorAttempts<32&&!gR->warpBoundaryRefused?gR->frameNo:0);
+    if(gCfg.latewarpCapture&&onRender(c)&&SUCCEEDED(hr))gR->warpCamera.noteMap(c,r,sub,type,FC4_CALLER(),gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);
     return hr;
 }
 void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub) {
@@ -3367,20 +3369,20 @@ void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s
                 std::memcpy(it->second.real, it->second.data, it->second.width); // the game's data reaches the driver first
                 if(gCfg.latewarpCapture&&onRender(c))
                     gR->warpCamera.noteShadowBeforeUnmap(c,r,sub,it->second.data,it->second.width,
-                        gR->warpCameraAttempts<24&&gR->warpColorAttempts<32&&!gR->warpBoundaryRefused?gR->frameNo:0);
+                        gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);
             }
             if (onRender(c)) noteConstants(static_cast<ID3D11Buffer*>(r), it->second.data, it->second.width);
             gCbMapped.erase(it);
         }
     }
     { CpuOrig o; oUnmap(c, r, sub); }
-    if(gCfg.latewarpCapture&&onRender(c))gR->warpCamera.noteUnmap(c,r,sub,FC4_CALLER(),gR->warpCameraAttempts<24&&gR->warpColorAttempts<32&&!gR->warpBoundaryRefused?gR->frameNo:0);
+    if(gCfg.latewarpCapture&&onRender(c))gR->warpCamera.noteUnmap(c,r,sub,FC4_CALLER(),gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);
 }
 void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub, const D3D11_BOX* box, const void* data, UINT pitch, UINT depth) {
     CpuHook cpu(cpuConst);
     data = vtUpdateData(r, sub, box, data);
     { CpuOrig o; oUpdateSubresource(c, r, sub, box, data, pitch, depth); }
-    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);gR->warpHistoricalJoin.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r,FC4_CALLER(),data,gR->warpCameraAttempts<24&&gR->warpColorAttempts<32&&!gR->warpBoundaryRefused?gR->frameNo:0);else gR->warpCamera.noteOpaqueWrite(c,r);}
+    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);gR->warpHistoricalJoin.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r,FC4_CALLER(),data,gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);else gR->warpCamera.noteOpaqueWrite(c,r);}
     if (!box && data && gCfg.quality && onRender(c)) {
         UINT w = 0;
         if (auto* b = constantBuffer(r, &w)) noteConstants(b, data, w);
@@ -3862,8 +3864,9 @@ void observeHistoricalComposeJoin(bool issued) noexcept {
     rtv->GetResource(target.GetAddressOf());
     if(rd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||rd.Texture2D.MipSlice||!target||FAILED(target.As(&tex))){join.clear();return;}
     D3D11_TEXTURE2D_DESC td{};realDesc(tex.Get(),&td);
-    D3D11_VIEWPORT vp{};UINT n=1;c->RSGetViewports(&n,&vp);
-    if(n!=1||vp.TopLeftX!=0.f||vp.TopLeftY!=0.f||vp.Width!=float(td.Width)||vp.Height!=float(td.Height)||
+    D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+    UINT n=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;c->RSGetViewports(&n,vp);
+    if(!historicalViewportCandidate(vp,n,td.Width,td.Height)||
        td.MipLevels!=1||td.ArraySize!=1||td.SampleDesc.Count!=1||td.SampleDesc.Quality||
        (td.Format!=DXGI_FORMAT_R8G8B8A8_UNORM&&td.Format!=DXGI_FORMAT_B8G8R8A8_UNORM)){join.clear();return;}
     if(role==HistoricalTailRole::compose){
@@ -3881,8 +3884,8 @@ void observeHistoricalComposeJoin(bool issued) noexcept {
     if(!join.consume(source.Get(),target.Get(),back.Get(),gR->frameNo,gR->frameDraws,epoch))return;
     if(!gWarpQueries.clearSince(epoch)){rejectWarpBoundary();return;}
     if(gR->warpHistoricalLogs++<8){
-        char line[192];std::snprintf(line,sizeof(line),"latewarp_historical_join frame=%llu output=%ux%u format=%d source_view=%d candidate_only\r\n",
-            static_cast<unsigned long long>(gR->frameNo),td.Width,td.Height,int(td.Format),int(sd.Format));logRaw(line);
+        char line[192];std::snprintf(line,sizeof(line),"latewarp_historical_join frame=%llu output=%ux%u format=%d source_view=%d viewports=%u candidate_only\r\n",
+            static_cast<unsigned long long>(gR->frameNo),td.Width,td.Height,int(td.Format),int(sd.Format),n);logRaw(line);
     }
     // Optional exact output-resolution SDR reference for the existing HDR
     // presenter. Keep the small compose copy in its own allocation (no
@@ -3900,7 +3903,7 @@ void observeHistoricalComposeJoin(bool issued) noexcept {
         ComPtr<ID3D11GeometryShader> gs;ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
         c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
         const auto& b=bd.RenderTarget[0];
-        const bool overwrite=(sampleMask&1u)&&(!blend||(!bd.AlphaToCoverageEnable&&!b.BlendEnable&&(b.RenderTargetWriteMask&7u)==7u))&&
+        const bool overwrite=n==1&&(sampleMask&1u)&&(!blend||(!bd.AlphaToCoverageEnable&&!b.BlendEnable&&(b.RenderTargetWriteMask&7u)==7u))&&
             (!raster||(!rs.ScissorEnable&&rs.FillMode==D3D11_FILL_SOLID))&&!gs&&!hs&&!ds;
         if(fc4native::hdrFinalReferenceCandidate(hdr.stamp,gR->lastChain,gR->frameNo,
             static_cast<ID3D11Resource*>(hdr.composeOutput.Get()),source.Get(),target.Get(),
@@ -3912,7 +3915,7 @@ void observeHistoricalComposeJoin(bool issued) noexcept {
     }
     // Capture BGRA8 for diagnostic pixel witnesses only, never publication.
     if(gR->warpCapture.state()==LatewarpCapture::State::empty&&warpSdrFormat(td.Format))
-        captureWarpCandidate(tex.Get(),LatewarpCapture::Seam::finalBlit);
+        captureWarpCandidate(tex.Get(),LatewarpCapture::Seam::finalBlit,n!=1);
 }
 void afterDraw(bool issued) noexcept {
     observeHistoricalComposeJoin(issued);

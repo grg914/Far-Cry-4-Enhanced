@@ -518,6 +518,10 @@ int main(){
     if(!hdrRangeTest(d.Get(),c.Get()))return 68;
     {
         using namespace fc4direct;
+        D3D11_VIEWPORT v[5]{};
+        v[0]={0,0,8,8,0,1};v[1]={0,0,4,4,0,1};
+        if(!historicalViewportCandidate(v,5,8,8)||historicalViewportCandidate(v,0,8,8)||
+           historicalViewportCandidate(v,5,4,4))return 81;
         HistoricalComposeJoin join;
         auto* source=t[0].Get();auto* target=t[1].Get();
         if(historicalTailRole(kHistoricalTailHashes[1])!=HistoricalTailRole::finalBlit||
@@ -530,6 +534,12 @@ int main(){
         join.begin(source,1,10,3);if(join.consume(source,target,target,1,11,4))return 74;
         join.begin(source,1,10,3);if(join.consume(source,target,source,1,11,3))return 75;
     }
+    // Multi-viewport RGBA captures may be inspected, never published.
+    c->ClearState();cap.invalidate();
+    if(!cap.capture(c.Get(),t[0].Get(),t[0].Get(),t[2].Get(),t[3].Get(),81,Seam::finalBlit,desc,{},true)||
+       !cap.finish(c.Get(),t[0].Get(),81,desc)||cap.rgbaPublicationCandidate()||
+       cap.publishQualified(c.Get(),t[0].Get(),t[1].Get(),81,desc))return 82;
+    cap.release();
     if(!queryBoundaryTest(d.Get(),c.Get()))return 18;
     // The exact live-backend event helper: no SDK, real WARP event and
     // owned copies of all four matrices. Flush/wait only in this fixture.
