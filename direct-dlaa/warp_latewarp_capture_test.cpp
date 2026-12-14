@@ -74,6 +74,10 @@ int main(){
     const DXGI_FORMAT formats[]{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT};
     for(unsigned i=0;i<4;++i){td.Format=formats[i];td.BindFlags=D3D11_BIND_SHADER_RESOURCE|(i==0?D3D11_BIND_RENDER_TARGET:0);if(i==2)td.Width=td.Height=4;
         if(FAILED(d->CreateTexture2D(&td,nullptr,t[i].GetAddressOf())))return 1;}
+    std::array<float,16> initialDepth{};initialDepth.fill(.5f);
+    std::array<unsigned,16> initialMotion{};
+    c->UpdateSubresource(t[2].Get(),0,nullptr,initialDepth.data(),16,0);
+    c->UpdateSubresource(t[3].Get(),0,nullptr,initialMotion.data(),16,0);
     LatewarpCapture cap;using Seam=LatewarpCapture::Seam;
     auto capture=[&](unsigned frame){return cap.capture(c.Get(),t[0].Get(),t[0].Get(),t[2].Get(),t[3].Get(),frame,Seam::engineEnlarge,desc);};
     if(cap.capture(c.Get(),t[0].Get(),t[1].Get(),t[2].Get(),t[3].Get(),1,Seam::compose,desc))return 1;
@@ -85,6 +89,12 @@ int main(){
     if(!capture(4))return 1;
     c->UpdateSubresource(t[0].Get(),0,nullptr,after.data(),32,0);
     if(!cap.finish(c.Get(),t[0].Get(),4,desc)||!cap.before()||!cap.after()||!cap.depth()||!cap.motion())return 1;
+    // The actual paired capture must join only its own frame to display guides.
+    fc4direct::LatewarpDisplayGuides guides;fc4direct::LatewarpDisplayGuidePair pair{};
+    if(cap.prepareDisplayGuides(c.Get(),3,guides,pair)||pair.frame||
+       !cap.prepareDisplayGuides(c.Get(),4,guides,pair)||pair.frame!=4)return 16;
+    D3D11_TEXTURE2D_DESC gd{},gm{};pair.depth->GetDesc(&gd);pair.motion->GetDesc(&gm);
+    if(gd.Width!=8||gd.Height!=8||gm.Width!=8||gm.Height!=8||gd.Format!=formats[2]||gm.Format!=formats[3])return 17;
     td.Width=td.Height=8;td.Format=formats[0];td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> stage;if(FAILED(d->CreateTexture2D(&td,nullptr,stage.GetAddressOf())))return 1;
     for(unsigned i=0;i<2;++i){c->CopyResource(stage.Get(),i?cap.after():cap.before());D3D11_MAPPED_SUBRESOURCE m{};

@@ -1,6 +1,7 @@
 #pragma once
 // Same-frame, read-only capture for future Frame Warp. No inferred UI alpha,
 // no generated camera or NGX call. A candidate is not a HUD-less proof.
+#include "latewarp_display_guides.hpp"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cstdint>
@@ -21,6 +22,14 @@ public:
     Texture* after()const noexcept{return state_==State::paired?after_.Get():nullptr;}
     Texture* depth()const noexcept{return state_==State::paired?depth_.Get():nullptr;}
     Texture* motion()const noexcept{return state_==State::paired?motion_.Get():nullptr;}
+    // This join is usable only while the original paired capture is current.
+    // Caller must retire any submitted work before the capture is reused.
+    bool prepareDisplayGuides(ID3D11DeviceContext* c,std::uint64_t frame,LatewarpDisplayGuides& pass,
+                              LatewarpDisplayGuidePair& out)const noexcept {
+        if(state_!=State::paired||frame!=frame_||!before_)return false;
+        D3D11_TEXTURE2D_DESC d{};before_->GetDesc(&d);
+        return pass.submit(c,depth_.Get(),motion_.Get(),d.Width,d.Height,frame,out);
+    }
     Seam seam()const noexcept{return seam_;}
     unsigned tailDraws()const noexcept{return tailDraws_;}
     bool tailOpaque()const noexcept{return opaque_;}

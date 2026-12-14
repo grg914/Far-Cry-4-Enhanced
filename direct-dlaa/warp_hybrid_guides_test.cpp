@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "hybrid_guide_policy.hpp"
+#include "latewarp_display_guides.hpp"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -60,6 +61,65 @@ bool run(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11ComputeShader* shader,UINT
     }
     return true;
 }
+bool displayRun(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11ComputeShader* savedShader,UINT w,UINT h,UINT ow,UINT oh) {
+    c->ClearState();
+    std::vector<float> depth(size_t(w)*h);
+    std::vector<unsigned short> motion(size_t(w)*h*2);
+    const unsigned short halves[]{0,0x3400,0xb800,0x3c00};
+    for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x){
+        auto i=size_t(y)*w+x;depth[i]=float((x+3*y)%17)/16.f;
+        motion[2*i]=halves[(x+y)%4];motion[2*i+1]=halves[(2*x+y+1)%4];
+    }
+    D3D11_TEXTURE2D_DESC td{};td.Width=w;td.Height=h;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+    td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
+    ComPtr<ID3D11Texture2D> src[2],saved[2];
+    ComPtr<ID3D11ShaderResourceView> sr[2];ComPtr<ID3D11UnorderedAccessView> ur[2];
+    for(unsigned i=0;i<2;++i){
+        td.Format=i?DXGI_FORMAT_R16G16_FLOAT:DXGI_FORMAT_R32_FLOAT;
+        D3D11_SUBRESOURCE_DATA init{};init.pSysMem=i?static_cast<const void*>(motion.data()):static_cast<const void*>(depth.data());init.SysMemPitch=w*4;
+        if(FAILED(d->CreateTexture2D(&td,&init,src[i].GetAddressOf()))||
+           FAILED(d->CreateTexture2D(&td,&init,saved[i].GetAddressOf()))||
+           FAILED(d->CreateShaderResourceView(src[i].Get(),nullptr,sr[i].GetAddressOf()))||
+           FAILED(d->CreateUnorderedAccessView(saved[i].Get(),nullptr,ur[i].GetAddressOf())))return false;
+    }
+    ID3D11ShaderResourceView* reads[]{sr[0].Get(),sr[1].Get()};
+    ID3D11UnorderedAccessView* writes[]{ur[0].Get(),ur[1].Get()};
+    c->CSSetShader(savedShader,nullptr,0);c->CSSetShaderResources(0,2,reads);c->CSSetUnorderedAccessViews(0,2,writes,nullptr);
+    LatewarpDisplayGuides pass;LatewarpDisplayGuidePair out;
+    if(pass.submit(c,src[0].Get(),src[0].Get(),ow,oh,1,out)||out.frame||
+       pass.submit(c,src[0].Get(),src[1].Get(),ow,oh,0,out)||out.frame||
+       pass.submit(c,src[0].Get(),src[1].Get(),ow,oh*2,1,out)||out.frame)return false;
+    if(!pass.submit(c,src[0].Get(),src[1].Get(),ow,oh,5,out)||out.frame!=5||!out.depth||!out.motion)return false;
+    bool native=w==ow&&h==oh;
+    if((out.depth.Get()==src[0].Get())!=native||(out.motion.Get()==src[1].Get())!=native)return false;
+    ComPtr<ID3D11ComputeShader> actualShader;c->CSGetShader(actualShader.GetAddressOf(),nullptr,nullptr);
+    if(actualShader.Get()!=savedShader)return false;
+    for(unsigned i=0;i<2;++i){
+        ComPtr<ID3D11ShaderResourceView> read;ComPtr<ID3D11UnorderedAccessView> write;
+        c->CSGetShaderResources(i,1,read.GetAddressOf());c->CSGetUnorderedAccessViews(i,1,write.GetAddressOf());
+        if(read.Get()!=reads[i]||write.Get()!=writes[i])return false;
+    }
+    c->ClearState();
+    // Compare every output, both untouched input textures and both prior UAVs.
+    for(unsigned role=0;role<3;++role)for(unsigned i=0;i<2;++i){
+        auto* tex=role==0?(i?out.motion.Get():out.depth.Get()):role==1?src[i].Get():saved[i].Get();
+        tex->GetDesc(&td);const UINT dw=role==0?ow:w,dh=role==0?oh:h;
+        if(td.Width!=dw||td.Height!=dh||td.Format!=(i?DXGI_FORMAT_R16G16_FLOAT:DXGI_FORMAT_R32_FLOAT))return false;
+        td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> stage;if(FAILED(d->CreateTexture2D(&td,nullptr,stage.GetAddressOf())))return false;
+        c->CopyResource(stage.Get(),tex);D3D11_MAPPED_SUBRESOURCE m{};
+        if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return false;
+        bool good=m.pData&&m.RowPitch>=dw*4;
+        for(UINT y=0;good&&y<dh;++y)for(UINT x=0;x<dw;++x){
+            const auto j=size_t(guideSource(y,h,dh))*w+guideSource(x,w,dw);
+            const auto* actual=static_cast<const unsigned char*>(m.pData)+size_t(y)*m.RowPitch+x*4;
+            const void* expected=i?static_cast<const void*>(motion.data()+2*j):static_cast<const void*>(depth.data()+j);
+            good&=std::memcmp(actual,expected,4)==0;
+        }
+        c->Unmap(stage.Get(),0);if(!good)return false;
+    }
+    return true;
+}
 }
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;ComPtr<ID3DBlob> code;ComPtr<ID3D11ComputeShader> shader;
@@ -70,5 +130,9 @@ int main(){
     constexpr UINT sizes[][4]={{17,11,29,19},{32,24,48,36},{1,1,9,7}};
     for(const auto& size:sizes)
         if(!run(d.Get(),c.Get(),shader.Get(),size[0],size[1],size[2],size[3]))return 1;
+    // Exact same aspect; DLAA, Quality, Balanced, Performance, Ultra Performance.
+    constexpr UINT displays[][4]={{64,36,64,36},{64,36,96,54},{58,29,100,50},{32,18,64,36},{32,18,96,54}};
+    for(const auto& size:displays)
+        if(!displayRun(d.Get(),c.Get(),shader.Get(),size[0],size[1],size[2],size[3]))return 2;
     std::puts("Post-SR guide HLSL: all depth and signed-motion pixels match CPU mapping (WARP D3D11).");return 0;
 }

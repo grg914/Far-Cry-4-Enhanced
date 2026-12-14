@@ -1,4 +1,5 @@
 #pragma once
+#include "latewarp_compute_scope.hpp"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -53,12 +54,8 @@ public:
         // Only CS shader/class instances, SRV0/1 and UAV0 are touched.
         // New output cannot alias existing views. Reject if D3D11 drops
         // either input because it was bound for writing, without dispatch.
-        Scope scope(c);
-        if(scope.n>256)return false;
-        if(scope.uav){
-            Microsoft::WRL::ComPtr<ID3D11Resource> resource;scope.uav->GetResource(resource.GetAddressOf());
-            if(resource.Get()==scene||resource.Get()==ui)return false;
-        }
+        LatewarpComputeScope<1> scope(c);
+        if(scope.n>256||scope.conflicts(scene,ui))return false;
         ID3D11ShaderResourceView* reads[]{s[0].Get(),s[1].Get()};
         ID3D11UnorderedAccessView* write=u.Get();
         scope.changed=true;c->CSSetShaderResources(0,2,reads);c->CSSetUnorderedAccessViews(0,1,&write,nullptr);
@@ -73,28 +70,6 @@ public:
         out=output;return true;
     }
 private:
-    struct Scope {
-        explicit Scope(ID3D11DeviceContext* c) noexcept:c(c) {
-            n=256;c->CSGetShader(shader.GetAddressOf(),classes,&n);
-            c->CSGetShaderResources(0,2,srv);c->CSGetUnorderedAccessViews(0,1,&uav);
-        }
-        ~Scope() {
-            if(changed){
-            ID3D11ShaderResourceView* noSrv[2]{};ID3D11UnorderedAccessView* noUav=nullptr;
-            c->CSSetShaderResources(0,2,noSrv);c->CSSetUnorderedAccessViews(0,1,&noUav,nullptr);
-            c->CSSetShader(shader.Get(),classes,n);
-            c->CSSetShaderResources(0,2,srv);
-            const UINT keep=UINT(-1);c->CSSetUnorderedAccessViews(0,1,&uav,&keep);
-            }
-            for(UINT i=0;i<n&&i<256;++i)if(classes[i])classes[i]->Release();
-            for(auto* p:srv)if(p)p->Release();
-            if(uav)uav->Release();
-        }
-        Scope(const Scope&)=delete;Scope& operator=(const Scope&)=delete;
-        ID3D11DeviceContext* c;Microsoft::WRL::ComPtr<ID3D11ComputeShader> shader;
-        ID3D11ClassInstance* classes[256]{};UINT n{};bool changed{};
-        ID3D11ShaderResourceView* srv[2]{};ID3D11UnorderedAccessView* uav{};
-    };
     static bool valid(const D3D11_TEXTURE2D_DESC& a) noexcept {
         return a.Width&&a.Height&&a.Width<=16384&&a.Height<=16384&&a.MipLevels==1&&a.ArraySize==1&&
             a.SampleDesc.Count==1&&!a.SampleDesc.Quality&&a.Format==DXGI_FORMAT_R8G8B8A8_UNORM&&
