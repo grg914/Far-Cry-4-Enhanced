@@ -338,8 +338,9 @@ int main(){
     if(!cap.finish(c.Get(),t[0].Get(),20,desc))return 26;
     fc4direct::WarpLiveBoundary proof{20,true,true,true,true,true,true,true,false};
     fc4direct::QualifiedWarpMatrices matrices{};
-    for(unsigned i=0;i<4;++i){matrices.targetView[i*5]=matrices.targetProjection[i*5]=
-        matrices.renderedView[i*5]=matrices.renderedProjection[i*5]=1.f;}
+    for(unsigned i=0;i<4;++i)matrices.targetView[i*5]=matrices.renderedView[i*5]=1.f;
+    matrices.targetProjection={1,0,0,0,0,1,0,0,0,0,.001f,-1,0,0,.1f,0};
+    matrices.renderedProjection=matrices.targetProjection;
     TestWarpBackend mock;fc4direct::LatewarpPresentPass pass;ComPtr<ID3D11Texture2D> composed;
     fc4direct::WarpSceneProof scene{};
     auto qualifyScene=[&](){
@@ -371,7 +372,9 @@ int main(){
     matrices.targetProjection[0]=2.f;
     if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls||composed)return 45;
     // Identical non-default focal scales are allowed; do not reset FOV.
-    matrices.renderedProjection[0]=2.f;mock.fail=true;
+    matrices.renderedProjection[0]=2.f;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||mock.calls)return 106;
+    matrices.renderedProjection[5]=matrices.targetProjection[5]=2.f;mock.fail=true;
     if(pass.submit(c.Get(),mock,cap,proof,matrices,scene,composed)||composed||mock.calls!=1)return 28;
     mock.fail=false;
     fc4native::NativeActiveQueries publicationQueries;

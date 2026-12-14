@@ -140,3 +140,36 @@ if (-not $checked.all_required -or -not $checked.extended -or $checked.frames[10
 foreach ($bad in @($extended.Replace('motion_x=-10','motion_x=10'),$extended.Replace('quarters=-1,1','quarters=0,0'),$extended.Replace('frame=9 jitter','frame=8 jitter'))) {
     if ((Get-FC4NrTemporalEvidence $bad post reset).all_required) {throw 'Invalid NR stimulus accepted'}
 }
+
+if ($checked.output_measured) { throw 'Historical evidence confused with output readback.' }
+$sample=$extended
+foreach ($i in 0..11) {
+    $eligible=if ($i%3 -eq 0) {0} elseif ($i -ge 10) {2057400} else {2073600}
+    $sample+="`nhybrid_nr_output frame=$i eligible=$eligible bright=100 changed=0 mean_micro=0 max_micro=0 rgb=abcde12345678900"
+}
+$trials=@()
+foreach ($route in @('pre','post')) {
+    foreach ($policy in @('reset','continuous')) {
+        $data=$sample.Replace('route=post policy=reset',"route=$route policy=$policy")
+        if ($route -eq 'pre') {
+            $data=$data.Replace('reset=1 pixels=2073600 invalid=0 nonzero=2073600','reset=1 pixels=921600 invalid=0 nonzero=921600')
+        }
+        if ($policy -eq 'continuous') {
+            foreach ($i in 1,2,4,5,7,8,10,11) { $data=$data.Replace("frame=$i reset=1","frame=$i reset=0") }
+            $data=$data.Replace('frame=10 eligible=2057400 bright=100 changed=0 mean_micro=0 max_micro=0 rgb=abcde','frame=10 eligible=2057400 bright=99 changed=1000 mean_micro=1 max_micro=4000 rgb=bbcde')
+        }
+        $e=Get-FC4NrTemporalEvidence $data $route $policy
+        if (-not $e.all_required -or -not $e.output_measured) { throw 'New NR readback rejected.' }
+        $trials+=[ordered]@{positive=$true;name="hybrid-nr-temporal-$route-$policy";grouped_evidence=$e}
+    }
+}
+$pair=Compare-FC4NrTemporal $trials
+if (-not $pair.complete -or $pair.quality_approved -or $pair.differences.Count -ne 24 -or
+    $pair.differences[10].bright_delta -ne -1 -or $pair.differences[22].mean_delta_micro -ne 1 -or
+    $pair.differences[22].same_rgb -or $pair.differences[10].group -ne 'motion') { throw 'NR pair comparison broken.' }
+if ((Compare-FC4NrTemporal @($trials[0],$trials[1],$trials[2],$trials[2])).complete -or
+    (Compare-FC4NrTemporal @()).complete) { throw 'Partial or duplicate temporal comparison accepted.' }
+foreach ($bad in @($sample.Replace('eligible=2057400','eligible=2073600'),$sample.Replace('frame=0 eligible=0 bright=100 changed=0','frame=0 eligible=0 bright=100 changed=1'),$sample.Replace('rgb=abc','rgb=xyz'))) {
+    if ((Get-FC4NrTemporalEvidence $bad post reset).all_required) {throw 'Bad NR output readback accepted'}
+}
+Write-Host 'NR comparison of four paths passed, including cut, motion and invalid readback cases.'

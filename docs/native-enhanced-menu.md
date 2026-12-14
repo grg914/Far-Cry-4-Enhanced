@@ -1,5 +1,7 @@
 ## Pass 248: Apply key on the Enhanced page, restart outside Ubisoft's job
 
+Sur gpt-test, [T96](evidence/t96-coherence.md) conserve les sélecteurs Reflex classique et compteur quand DLSS est désactivé. Aucun appel NGX en mode natif. Les descriptions historiques de la passe 262 sont antérieures à ce changement.
+
 4678e8c trial: tile, page, saves and `menu_restart now` all worked, but the Apply key did
 nothing (page mode 3) and the game was not started again. The Enhanced page now uses page mode
 4 (Graphics: entries reach slot 0x100, hkApply). The restart helper is started through WMI

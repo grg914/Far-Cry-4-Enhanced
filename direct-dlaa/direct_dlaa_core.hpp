@@ -17,6 +17,10 @@ constexpr bool historyGap(float ms) noexcept {return !(ms>0.f && ms<250.f);}
 
 // Keep the last successful driver level, including when disabling fails.
 // Rate-limit retries while the same rejected choice remains selected.
+constexpr bool needNativeMarkers(int requested,int applied,int counter) noexcept {
+    // Continue until an Off request is accepted. FPS alone needs no NVAPI.
+    return requested>0 || applied>0 || counter==2 || counter==3;
+}
 struct ReflexApplication {
     int applied{-1}, rejected{-1};
     uint64_t retryFrame{}, since{}, lastReport{};
@@ -28,7 +32,7 @@ struct ReflexApplication {
         applied=level;rejected=-1;since=frame;lastReport=0;
     }
     bool current(uint64_t id,uint64_t frame) const noexcept {
-        return id && id>=since && id<frame && frame-id<=64;
+        return applied>=0 && id && id>=since && id<frame && frame-id<=64;
     }
 };
 

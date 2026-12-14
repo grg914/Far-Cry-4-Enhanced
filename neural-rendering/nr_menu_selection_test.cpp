@@ -30,11 +30,13 @@ int main() {
             CHECK(!latewarpRequested(mode,route,true,{a,b}));
             for (int classic=0;classic<=2;++classic) {
                 const bool warp=mode<5 && (mode!=0&&route==1?b:a)==1;
-                CHECK(reflexLevel(mode,route,false,classic,{a,b}) == (mode==5?0:classic==0&&warp?1:classic));
-                CHECK(reflexLevel(mode,route,true,classic,{a,b}) == (mode==5?0:classic));
+                CHECK(reflexLevel(mode,route,false,classic,{a,b}) == (classic==0&&warp?1:classic));
+                CHECK(reflexLevel(mode,route,true,classic,{a,b}) == classic);
             }
         }
     }
+    CHECK(reflexLevel(-1,0,false,2,{})==0 && reflexLevel(6,0,false,1,{})==0);
+    CHECK(reflexLevel(5,1,false,0,{1,1,1})==0 && reflexLevel(5,2,false,2,{1,1,1})==2);
     CHECK(!latewarpRequested(1,3,false,{1,1}));
     CHECK(!latewarpRequested(1,1,false,{1,2}));
     CHECK(reflexLevel(0,1,false,0,{1,0})==1);
@@ -59,7 +61,7 @@ int main() {
         const bool wanted=mode!=5&&!diag&&(flags&(1<<active));
         CHECK(methodPreference(mode,route,settings)==placement);
         CHECK(latewarpRequested(mode,route,diag,warp)==wanted);
-        CHECK(reflexLevel(mode,route,diag,classic,warp)==(mode==5?0:classic?classic:int(wanted)));
+        CHECK(reflexLevel(mode,route,diag,classic,warp)==(classic?classic:int(wanted)));
         const auto actual=menuHybridRequest(mode,route,methodPreference(mode,route,settings));
         const auto expected=mode!=1?HybridRequest::off:placement==1?HybridRequest::pre:
             placement==2?HybridRequest::post:route==2?HybridRequest::srOnly:HybridRequest::off;

@@ -68,6 +68,64 @@ bool run(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11ComputeShader* shader,UINT
     }
     return true;
 }
+// Execute the same shader as the D3D12 guard. Use FP32 targets to
+// isolate the filter from vendor inference and half-float rounding.
+bool guardPixels(ID3D11Device* d,ID3D11DeviceContext* c,ID3DBlob* code) {
+    using Pixel=std::array<float,4>;
+    constexpr UINT w=19,h=13;
+    std::array<Pixel,w*h> ref{},raw{};
+    for(unsigned i=0;i<w*h;++i){
+        ref[i]={.125f,-.25f,float(i%13)/16.f,.375f};
+        raw[i]={9.f,3.f,-1.f,0.f};
+        if(i%23==0)ref[i][0]=8.f;
+        if(i%17==0)raw[i][2]=-65504.f;
+        if(i%29==0)ref[i]={0.f,0.f,0.f,1.f};
+    }
+    ComPtr<ID3D11ComputeShader> shader;
+    if(!code||FAILED(d->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,shader.GetAddressOf())))return false;
+    D3D11_TEXTURE2D_DESC td{};td.Width=w;td.Height=h;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+    td.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;td.Usage=D3D11_USAGE_DEFAULT;
+    ComPtr<ID3D11Texture2D> tex[4];ComPtr<ID3D11ShaderResourceView> srv[2];
+    ComPtr<ID3D11UnorderedAccessView> uav;
+    for(unsigned i=0;i<4;++i){
+        td.BindFlags=i<2?D3D11_BIND_SHADER_RESOURCE:i==2?D3D11_BIND_UNORDERED_ACCESS:0;
+        if(i==3){td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;}
+        D3D11_SUBRESOURCE_DATA init{};init.pSysMem=i?raw.data():ref.data();init.SysMemPitch=w*sizeof(Pixel);
+        if(FAILED(d->CreateTexture2D(&td,i<2?&init:nullptr,tex[i].GetAddressOf())))return false;
+        if(i<2&&FAILED(d->CreateShaderResourceView(tex[i].Get(),nullptr,srv[i].GetAddressOf())))return false;
+    }
+    D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(NrGuardParameters);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    ComPtr<ID3D11Buffer> cb;
+    if(FAILED(d->CreateBuffer(&bd,nullptr,cb.GetAddressOf()))||
+       FAILED(d->CreateUnorderedAccessView(tex[2].Get(),nullptr,uav.GetAddressOf())))return false;
+    ID3D11ShaderResourceView* in[]{srv[0].Get(),srv[1].Get()};
+    for(int strength=0;strength<=4;++strength)for(int limit=0;limit<4;++limit)for(int lights=0;lights<3;++lights){
+        const auto params=nrGuardParameters(nrGuardPack(strength,limit,lights));
+        c->UpdateSubresource(cb.Get(),0,nullptr,&params,0,0);
+        c->CSSetConstantBuffers(0,1,cb.GetAddressOf());c->CSSetShader(shader.Get(),nullptr,0);
+        c->CSSetShaderResources(0,2,in);c->CSSetUnorderedAccessViews(0,1,uav.GetAddressOf(),nullptr);
+        c->Dispatch((w+7)/8,(h+7)/8,1);c->ClearState();
+        c->CopyResource(tex[3].Get(),tex[2].Get());D3D11_MAPPED_SUBRESOURCE map{};
+        if(FAILED(c->Map(tex[3].Get(),0,D3D11_MAP_READ,0,&map)))return false;
+        bool ok=map.pData&&map.RowPitch>=w*sizeof(Pixel);
+        for(UINT y=0;ok&&y<h;++y)for(UINT x=0;x<w;++x){
+            const auto i=y*w+x;
+            float peak=0.f;
+            auto include=[&](unsigned j){for(unsigned k=0;k<3;++k)peak=(std::max)(peak,std::abs(ref[j][k]));};
+            if(x)include(i-1);
+            if(x+1<w)include(i+1);
+            if(y)include(i-w);
+            if(y+1<h)include(i+w);
+            const auto expected=guardedNrPixel(ref[i],raw[i],params,peak);
+            Pixel actual{};
+            std::memcpy(actual.data(),static_cast<const unsigned char*>(map.pData)+y*map.RowPitch+x*sizeof(Pixel),sizeof(Pixel));
+            for(unsigned k=0;k<4;++k)ok&=std::abs(expected[k]-actual[k])<=2e-6f;
+        }
+        c->Unmap(tex[3].Get(),0);if(!ok)return false;
+    }
+    std::puts("NR guard: 60 settings x 247 pixels, bright edges, signed RGB, black, poison and alpha passed.");
+    return true;
+}
 bool displayRun(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11ComputeShader* savedShader,UINT w,UINT h,UINT ow,UINT oh) {
     c->ClearState();
     std::vector<float> depth(size_t(w)*h);
@@ -139,6 +197,7 @@ int main(){
     if(FAILED(D3DCompile(guardedNrShader,sizeof(guardedNrShader)-1,nullptr,nullptr,nullptr,"main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,guardCode.GetAddressOf(),nullptr))||
        FAILED(D3DCompile(postGuideShader,sizeof(postGuideShader)-1,nullptr,defines,nullptr,"main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,rasterCode.GetAddressOf(),nullptr))||
        FAILED(d->CreateComputeShader(rasterCode->GetBufferPointer(),rasterCode->GetBufferSize(),nullptr,raster.GetAddressOf())))return 3;
+    if(!guardPixels(d.Get(),c.Get(),guardCode.Get()))return 5;
     for(float dx:{-.5f,-.25f,0.f,.25f,.5f})
         if(!run(d.Get(),c.Get(),raster.Get(),17,11,34,22,dx,-dx))return 4;
     // Keep the actual compiled shader explicit for every geometry case.

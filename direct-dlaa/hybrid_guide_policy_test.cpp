@@ -1,9 +1,24 @@
+#include "nr_temporal_metrics.hpp"
 #include "hybrid_guide_policy.hpp"
 #include "nr_hdr_guard_policy.hpp"
 #include <limits>
 #include <cstdio>
 using namespace fc4direct;
 int main(){
+    std::vector<std::uint16_t> a(4*3*2,0);
+    a[0]=0x3c00;a[4]=0x4000;a[12]=0xb800;
+    auto b=a;b[4]=a[0];b[8]=a[4];b[16]=a[12];
+    NrMetrics stats{};
+    if(!nrMetrics(a,{},3,2,0,false,true,stats)||stats.eligible||stats.bright!=1||stats.lit!=3)return 20;
+    const auto hash=stats.fingerprint;
+    if(!nrMetrics(b,a,3,2,1,true,true,stats)||stats.eligible!=4||stats.changed||stats.fingerprint==hash)return 21;
+    b[8]=0x3c00;
+    if(!nrMetrics(b,a,3,2,1,true,true,stats)||stats.changed!=1||stats.maxMicro!=1000000||stats.meanMicro!=83333)return 22;
+    b[3]=0x7e00;
+    if(nrMetrics(b,a,3,2,1,true,true,stats)||!nrMetrics(b,a,3,2,1,true,false,stats))return 23;
+    b[8]=0xfbff;
+    if(nrMetrics(b,a,3,2,1,true,false,stats)||nrMetrics(a,{},3,2,0,true,true,stats)||
+       nrMetrics(a,a,3,2,3,true,true,stats))return 24;
     for(unsigned s=1;s<=129;++s)for(unsigned d=s;d<=257;++d){
         unsigned prev=0;
         for(unsigned x=0;x<d;++x){

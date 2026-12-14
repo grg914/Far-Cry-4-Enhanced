@@ -411,7 +411,7 @@ const wchar_t* const kPostTarget[] = {L"Image du jeu (apr\u00e8s DLSS)", L"Image
 
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
-        L"Far Cry Enhanced. DLAA, DLSS Super Resolution ou D\u00e9sactiv\u00e9 (rendu d'origine, sans compteur ni Reflex). Pris en compte au prochain lancement du jeu.", kModes, 6, gShown.mode);
+        L"Far Cry Enhanced. DLAA, DLSS Super Resolution ou D\u00e9sactiv\u00e9 (rendu d'origine, Reflex classique et compteur ind\u00e9pendants). Pris en compte au prochain lancement du jeu.", kModes, 6, gShown.mode);
     // Pass 271: second DLSS method, the engine's own lower resolution (idea from FarCry4-DLSS, MIT).
     addSelector(kFirstIndex + 29, L"Enhanced : m\u00e9thode DLSS",
         L"Far Cry Enhanced. Enhanced : effets du jeu en pleine r\u00e9solution, qualit\u00e9 maximale. Moteur : le jeu dessine lui-m\u00eame en plus petit, effets compris ; plus rapide, interface nette. Hybride : backend D3D12 sur le rendu Enhanced, Qualit\u00e9 seulement, lancement priv\u00e9 autoris\u00e9. Sans effet en DLAA. Pris en compte au prochain lancement du jeu.", kRoute, 3, gShown.route);

@@ -5,6 +5,7 @@
 #include "../direct-dlaa/hybrid_backend_factory.hpp"
 #include "../direct-dlaa/hybrid_guide_policy.hpp"
 #include "../direct-dlaa/nr_hdr_guard_policy.hpp"
+#include "../direct-dlaa/nr_temporal_metrics.hpp"
 #include "../src/streamline_loader.hpp"
 #include "../src/dunia_latewarp.hpp"
 #include "latewarp_parameter_contract.hpp"
@@ -683,11 +684,6 @@ private:
         transition(l,raw,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         return true;
     }
-    static double halfValue(std::uint16_t v)noexcept {
-        const unsigned e=(v>>10)&31u,m=v&1023u;
-        const double value=e?std::ldexp(double(1024+m),int(e)-25):std::ldexp(double(m),-24);
-        return v&0x8000u?-value:value;
-    }
     bool auditRawNr(bool reset) {
         if(!nrReadback_||!nrRaw_||nrAuditFrame_>=12)return false;
         const auto desc=nrRaw_->GetDesc();const size_t count=size_t(desc.Width)*desc.Height;
@@ -698,32 +694,12 @@ private:
         for(UINT y=0;y<desc.Height;++y)std::memcpy(current.data()+size_t(y)*size_t(desc.Width)*4,
             static_cast<const unsigned char*>(mapped)+nrLayout_.Offset+size_t(y)*nrLayout_.Footprint.RowPitch,size_t(desc.Width)*8);
         nrReadback_->Unmap(0,&written);
-        const bool compare=nrAuditFrame_%3!=0&&nrPrior_.size()==current.size();
-        // Motion is a periodic translation of exactly ten input pixels.
-        // Compare only pixels with a valid previous in-frame correspondence.
-        const size_t shift=nrAuditFrame_>=10?(post_?15u:10u):0u;
-        const size_t eligible=count-shift*desc.Height;
-        size_t invalid=0,nonzero=0,bright=0,changed=0;
-        double sum=0,maximum=0;
-        for(size_t i=0;i<count;++i){
-            bool good=true,lit=false,highlight=false,diff=false;
-            for(unsigned k=0;k<4;++k){
-                const auto v=current[4*i+k];good&=(v&0x7c00u)!=0x7c00u&&v!=0xfbffu;
-                if(k<3){lit|=(v&0x7fffu)!=0;highlight|=v>0x3c00u&&v<0x7c00u;}
-            }
-            if(!good){++invalid;continue;}
-            nonzero+=lit;bright+=highlight;
-            if(compare&&i%desc.Width>=shift)for(unsigned k=0;k<3;++k){
-                const double delta=std::abs(halfValue(current[4*i+k])-halfValue(nrPrior_[4*(i-shift)+k]));
-                diff|=delta!=0;sum+=delta;if(delta>maximum)maximum=delta;
-            }
-            changed+=diff;
-        }
-        std::printf("hybrid_nr_temporal_raw frame=%u reset=%u pixels=%zu invalid=%zu nonzero=%zu bright=%zu compare=%u changed=%zu mean_micro=%llu max_micro=%llu\n",
-            nrAuditFrame_,(!continuousNr_||reset)?1u:0u,count,invalid,nonzero,bright,compare?1u:0u,changed,
-            static_cast<unsigned long long>(std::llround(sum*1000000.0/double(eligible*3))),
-            static_cast<unsigned long long>(std::llround(maximum*1000000.0)));
-        if(invalid||!nonzero)return false;
+        const bool compare=nrAuditFrame_%3!=0;
+        const unsigned shift=nrAuditFrame_>=10?(post_?15u:10u):0u;
+        NrMetrics m{};
+        if(!nrMetrics(current,nrPrior_,unsigned(desc.Width),desc.Height,shift,compare,true,m)||!m.lit)return false;
+        std::printf("hybrid_nr_temporal_raw frame=%u reset=%u pixels=%zu invalid=0 nonzero=%zu bright=%zu compare=%u changed=%zu mean_micro=%llu max_micro=%llu\n",
+            nrAuditFrame_,(!continuousNr_||reset)?1u:0u,count,m.lit,m.bright,compare?1u:0u,m.changed,m.meanMicro,m.maxMicro);
         nrPrior_.swap(current);++nrAuditFrame_;return true;
     }
     bool recordNR(ID3D12GraphicsCommandList* list,ID3D12Resource* color,ID3D12Resource* depth,

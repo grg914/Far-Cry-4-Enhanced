@@ -25,6 +25,30 @@ inline unsigned warpCameraConsumerRole(const unsigned char* digest)noexcept {
 struct QualifiedWarpMatrices {
     alignas(16) std::array<float,16> targetView{},targetProjection{},renderedView{},renderedProjection{};
 };
+// Check the actual matrices again at dispatch. A finite buffer and a
+// fresh pose stamp alone cannot rule out transpose, stale jitter or scale.
+inline bool validWarpMatrices(const QualifiedWarpMatrices& m,unsigned w,unsigned h) noexcept {
+    const auto& p=m.targetProjection;
+    if(!w||!h||w>16384||h>16384||p!=m.renderedProjection)return false;
+    for(float x:p)if(!std::isfinite(x))return false;
+    if(!(p[0]>0&&p[5]>0&&p[10]>0&&p[11]==-1.f&&p[14]>0)||
+       std::abs(double(p[5])/p[0]-double(w)/h)>1e-4)return false;
+    for(unsigned i=0;i<16;++i)if(i!=0&&i!=5&&i!=10&&i!=11&&i!=14&&p[i]!=0)return false;
+    for(auto* view:{&m.renderedView,&m.targetView}){
+        const auto& v=*view;
+        for(float x:v)if(!std::isfinite(x))return false;
+        if(v[3]!=0||v[7]!=0||v[11]!=0||v[15]!=1)return false;
+        for(unsigned i=0;i<3;++i)for(unsigned j=i;j<3;++j){
+            double dot=0;
+            for(unsigned k=0;k<3;++k)dot+=double(v[4*i+k])*v[4*j+k];
+            if(std::abs(dot-(i==j?1.:0.))>2e-4)return false;
+        }
+        const double det=v[0]*(v[5]*v[10]-v[6]*v[9])-v[1]*(v[4]*v[10]-v[6]*v[8])+
+                         v[2]*(v[4]*v[9]-v[5]*v[8]);
+        if(det<=0.)return false;
+    }
+    return true;
+}
 // Completed asynchronous readback; never consumed as a current-frame pose.
 struct WarpCameraObservation {
     WarpCameraWords rendered{},target{};

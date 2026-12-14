@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "as_of": "2026-12-14",
-  "source_commit": "dcf36a5b835b0cebfaa15dec29b901e1a795aee0",
+  "source_commit": "05d7c7300d0a5e703f8e6d302f631b03ae24fb54",
   "verified_ci": {
-    "number": 1215,
-    "run": 49224930568,
+    "number": 1216,
+    "run": 49226556516,
     "jobs": "5/5",
-    "commit": "dcf36a5b835b0cebfaa15dec29b901e1a795aee0"
+    "commit": "05d7c7300d0a5e703f8e6d302f631b03ae24fb54"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
   "closed_campaigns": [
@@ -537,19 +537,20 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprendre exclusivement grg914/Far-Cry-4-Enhanced, branche gpt-test, connexion grg914. Lire AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/private-ngx-validation-gates.md et docs/evidence/t95-audit-gpt-test.md. Vérifier la CI du HEAD. T94 dcf36a5 CI 1215 réussie. Conserver 45 lignes et les trois méthodes. Ne pas confondre préférence, admission, calcul et effet en jeu. T24 transport, T51–53 Latewarp isolé et HUD externe, T82–84 SDR positif et échec HDR en rotation, T86 retour visuel NR, T90 DComp, T91–93 caméra et protocole NR. T94–95 corrigent présentation, synchronisations, guides, menu et installation. Le test T92 étendu couvre 4 × 12 images avec coupes, jitter et mouvement. Pas de résultat RTX archivé pour cet essai. NR live reset-only. Qualifier la stabilité lumineuse et la réponse temporelle, le HDR en rotation et DirectComposition. Ne pas utiliser une lecture différée, le mouvement brut de souris ou une projection d’arme comme preuve de pose tardive. Producteur indépendant, monde et guides sans premier plan, couches natives HUD et mains, attribution des quatre traits et publication en jeu restent ouverts. Garder le repli natif. Mode sans SR et premier plan expérimentés avec backend de copie uniquement. Aucune activation implicite, aucun FG, SDK ou binaire privé dans Git, aucun autre compte ou branche. Une seule validation privée groupée après prérequis, sans répéter les campagnes closes. Conserver les trois prompts identiques.",
+  "resume_prompt": "Reprendre exclusivement grg914/Far-Cry-4-Enhanced, branche gpt-test, connexion grg914. Lire AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/private-ngx-validation-gates.md et docs/evidence/t96-coherence.md. Vérifier la CI du HEAD. T95 05d7c73 CI 1216 réussie. T96 ajoute Reflex classique et compteur sans SR, qualification WARP DirectComposition, enchaînement GPU des deux passes et comparaison du retour D3D11. Conserver 45 lignes et les trois méthodes. Ne pas confondre préférence, admission, calcul et effet en jeu. T24 transport, T51–53 Latewarp isolé et HUD externe, T82–84 SDR positif et échec HDR en rotation, T86 retour visuel NR, T90 DComp, T91–93 caméra et protocole NR. T94–95 corrigent présentation, synchronisations, guides, menu et installation. Le test T92 étendu couvre 4 × 12 images avec coupes, jitter et mouvement. Pas de résultat RTX archivé pour cet essai. NR live reset-only. Qualifier la stabilité lumineuse et la réponse temporelle, le HDR en rotation et DirectComposition. Ne pas utiliser une lecture différée, le mouvement brut de souris ou une projection d’arme comme preuve de pose tardive. Producteur indépendant, monde et guides sans premier plan, couches natives HUD et mains, attribution des quatre traits et publication en jeu restent ouverts. Garder le repli natif. Frame Warp sans SR et premier plan expérimentés avec backend de copie uniquement. Aucune activation implicite, aucun FG, SDK ou binaire privé dans Git, aucun autre compte ou branche. Une seule validation privée groupée après prérequis, sans répéter les campagnes closes. Conserver les trois prompts identiques.",
   "last_work": {
-    "scope": "GPT T94–T95 · 14 décembre 2026 · grg914/gpt-test. Base T93 a059457 (CI 49222878551 réussie). T94 dcf36a5, CI 1215 / 49224930568 vérifiée 5/5. Détails et 45 réglages dans docs/evidence/t95-audit-gpt-test.md. T94 synchronise les réglages, réduit les attentes hybrides, protège les bords lumineux, corrige le jitter Post-SR et les erreurs de présentation. T95 raccorde les matrices, la provenance de caméra et le premier plan fixe au chemin privé SDR. Ajoute le cas natif 1:1 avec backend de copie et protège le rollback des DLL. Validation locale des politiques et du format INI, tests PowerShell synthétiques et adaptateur. CI T95 à vérifier sur le commit de cette entrée. Aucune compilation NGX privée, mesure de latence réelle ni validation jeu ici. T92 étendu à douze images par cas, historique continu uniquement dans le test privé. Aucune preuve du producteur tardif indépendant, des couches de premier plan et HUD natives ou de l’isolement des quatre traits. Ne pas activer Frame Warp.",
-    "validation": "Linux CTest 26 native + 10 adapter. Python 405 audit (2 skipped), 49 settings. PowerShell 7, Node and Lua. T94 public CI 5/5.",
+    "scope": "GPT T96 · 14 décembre 2026 · grg914/gpt-test. Base T95 05d7c73, CI 1216 / 49226556516 vérifiée 5/5. Mode natif avec Reflex classique et compteur indépendants du DLSS. Deux listes D3D12 ordonnées suppriment l’attente CPU intermédiaire. T92 compare aussi les sorties et souligne les écarts de luminosité. Tests WARP de présentation native, DirectComposition et pixels du filtre NR. Matrices invalides refusées. Voir docs/evidence/t96-coherence.md. Vérifier la CI du HEAD. Aucun essai RTX, jeu ni compilation NGX privée. Les couches natives HUD et premier plan et la pose indépendante manquent toujours. Frame Warp reste inactif.",
+    "validation": "Linux 26 native Debug ASan/UBSan + 10 adapter. PowerShell temporal comparison. T95 public CI 5/5.",
     "actual_game_activation": false,
     "next_blockers": [
       "Native pose and independent world, viewmodel and HUD",
       "Private RTX temporal, HDR and display latency"
     ],
     "evidence": [
+      "docs/evidence/t96-coherence.md",
       "docs/evidence/t95-audit-gpt-test.md"
     ],
-    "discriminating_evidence": "T93 second consumer and T94/T95 regression coverage"
+    "discriminating_evidence": "Native Present without SR, paired D3D11 RGB metrics and ordered NR/SR lists"
   },
   "startup_build_gate": {
     "status": "implemented_ci_verified_diagnostic_only",
@@ -605,10 +606,10 @@
     "audit_history": "docs/pre-dlaa-project-audit-2026-12-08.md",
     "legacy_snapshot_commit": "0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8",
     "legacy_register_checkpoint": "90511205cc711b5e4172d2e579e8f880006527ab",
-    "runtime_code_checkpoint": "dcf36a5b835b0cebfaa15dec29b901e1a795aee0",
-    "latest_verified_ci": 1215,
+    "runtime_code_checkpoint": "05d7c7300d0a5e703f8e6d302f631b03ae24fb54",
+    "latest_verified_ci": 1216,
     "owner_corpus_received": true,
-    "next_action": "Vérifier la CI T95 et les critères matériels de docs/evidence/t95-audit-gpt-test.md",
+    "next_action": "Vérifier la CI T96, distinguer les essais WARP exécutés et ignorés et conserver les limites du rapport T96.",
     "update_policy": "Update at each substantive development checkpoint and before conversation handoff. Record failures as well as successes, scope, evidence, commit, exact CI, pending user action and next blocker. Reopen only for regression, changed contract or discriminating new evidence.",
     "status_audit": "docs/repository-status-audit-2026-12-09.md",
     "owner_corpus_generated": true,
@@ -699,7 +700,7 @@
       "jobs": "5/5",
       "verified": true
     },
-    "source_checkpoint": "dcf36a5b835b0cebfaa15dec29b901e1a795aee0",
+    "source_checkpoint": "05d7c7300d0a5e703f8e6d302f631b03ae24fb54",
     "claude_branches_checked": 16,
     "t01": "a0c5e28783b9e99b7b19c4a2f7741b85db4d2053",
     "t02": "eebc57bab37d4efd0f54f5f406742a1c4e0b8985",
@@ -722,11 +723,11 @@
     "band_fix_verified": false,
     "menu_persistence_game_verified": false,
     "ci": {
-      "run": 49224930568,
+      "run": 49226556516,
       "jobs": "5/5",
       "verified": true,
-      "source_commit": "dcf36a5b835b0cebfaa15dec29b901e1a795aee0",
-      "new_ci": "T95 pending at commit creation"
+      "source_commit": "05d7c7300d0a5e703f8e6d302f631b03ae24fb54",
+      "new_ci": "T96 pending at commit creation"
     },
     "next": "Full CI then one grouped private RTX SR-only/NR-pre/NR-post plus optional FP16. Independent native pose, HUD/weapon pixel ownership and HDR composition still require evidence; no live activation or duplicated diagnostics.",
     "owner_trial": {
@@ -1743,7 +1744,19 @@
       "independent_camera": false,
       "viewmodel_ownership": false,
       "rtx_temporal_verified": false,
-      "latency_measured": false
+      "latency_measured": false,
+      "commit": "05d7c7300d0a5e703f8e6d302f631b03ae24fb54",
+      "ci_run": 49226556516,
+      "ci": "5/5"
+    },
+    "t96": {
+      "native_classic_reflex_wired": true,
+      "native_overlay_wired": true,
+      "live_warp": false,
+      "continuous_nr_live": false,
+      "rtx_tested": false,
+      "game_verified": false,
+      "report": "docs/evidence/t96-coherence.md"
     }
   }
 }

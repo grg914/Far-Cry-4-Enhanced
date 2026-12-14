@@ -12,6 +12,23 @@ WarpCameraWords fixture() {
     w[208]=64;w[209]=36;return w;
 }
 int main(){
+    QualifiedWarpMatrices m{};
+    for(unsigned i=0;i<4;++i)m.renderedView[i*5]=m.targetView[i*5]=1.f;
+    m.targetView[12]=-7.f;
+    m.renderedProjection={1,0,0,0,0,16.f/9,0,0,0,0,.001f,-1,0,0,.1f,0};
+    m.targetProjection=m.renderedProjection;
+    if(!validWarpMatrices(m,64,36)||validWarpMatrices(m,36,64))return 10;
+    for(unsigned i=0;i<16;++i){
+        auto bad=m;bad.targetView[i]=std::numeric_limits<float>::infinity();
+        if(validWarpMatrices(bad,64,36))return 11;
+        bad=m;bad.renderedProjection[i]+=1.f;
+        if(validWarpMatrices(bad,64,36))return 12;
+    }
+    auto invalid=m;
+    invalid.renderedView[0]=-1;if(validWarpMatrices(invalid,64,36))return 13;
+    invalid=m;invalid.targetView[3]=1;if(validWarpMatrices(invalid,64,36))return 14;
+    invalid=m;invalid.targetProjection[8]=invalid.renderedProjection[8]=.001f;
+    if(validWarpMatrices(invalid,64,36))return 15;
     auto a=fixture(),b=a;
     if(compareWarpCamera(a,b,64,36)!=WarpCameraResult::same)return 1;
     // Column-major inverse pair, independently translated.

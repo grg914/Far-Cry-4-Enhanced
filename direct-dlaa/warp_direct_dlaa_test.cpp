@@ -227,7 +227,7 @@ static FrameResult frame(bool motion = true, bool anchor = true, ID3D11PixelShad
 
 static bool sameVp(const D3D11_VIEWPORT& a, float x, float y) { return a.TopLeftX == x && a.TopLeftY == y && a.Width == float(W) && a.Height == float(H); }
 
-int main() {
+int main(int argc,char** argv) {
     SetUnhandledExceptionFilter(crashReport);
     // ---------------------------------------------------------------- device
     WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"fc4_direct_dlaa_test";
@@ -236,10 +236,30 @@ int main() {
     REQUIRE(hwnd);
     DXGI_SWAP_CHAIN_DESC sd{}; sd.BufferCount = 2; sd.BufferDesc.Width = W; sd.BufferDesc.Height = H;
     sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    const bool native=argc==2&&!std::strcmp(argv[1],"native");
+    if(native)sd.BufferDesc.Width=320;
     sd.OutputWindow = hwnd; sd.SampleDesc.Count = 1; sd.Windowed = TRUE; sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
     const D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
     REQUIRE(SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &sd,
         e.chain.GetAddressOf(), e.device.GetAddressOf(), nullptr, e.ctx.GetAddressOf())));
+
+    if(native){
+        setCounterMode(1);setReflexLevel(0);
+        REQUIRE(installFinalOnly(e.device.Get(),e.chain.Get())==S_OK);
+        REQUIRE(FAILED(install(e.device.Get(),e.chain.Get(),&mock,RuntimeConfig{})));
+        REQUIRE(SUCCEEDED(e.chain->Present(0,DXGI_PRESENT_TEST))&&!stats().meterDraws);
+        e.ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+        REQUIRE(SUCCEEDED(e.chain->Present(0,0))&&stats().meterDraws==1);
+        D3D11_PRIMITIVE_TOPOLOGY topology{};e.ctx->IAGetPrimitiveTopology(&topology);
+        REQUIRE(topology==D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+        setCounterMode(0);
+        REQUIRE(SUCCEEDED(e.chain->Present(0,0))&&stats().meterDraws==1);
+        REQUIRE(SUCCEEDED(e.chain->ResizeBuffers(2,384,96,DXGI_FORMAT_UNKNOWN,0)));
+        setCounterMode(1);
+        REQUIRE(SUCCEEDED(e.chain->Present(0,0))&&stats().meterDraws==2);
+        REQUIRE(!stats().bound&&!mock.evaluations);
+        DestroyWindow(hwnd);return 0;
+    }
 
     // ---------------------------------------------------------------- shaders (identities from bytecode)
     auto vsb = compile("float4 main(uint id:SV_VertexID):SV_Position{float2 uv=float2((id<<1)&2,id&2);return float4(uv*float2(2,-2)+float2(-1,1),0.5,1);}", "vs_5_0");

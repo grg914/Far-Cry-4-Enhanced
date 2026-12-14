@@ -77,18 +77,30 @@ int run(ID3D11Device* d, ID3D11DeviceContext* c, HWND window) {
     c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST); auto* rt = target.Get(); c->OMSetRenderTargets(1, &rt, nullptr);
     fc4native::Dx12Presenter presenter;
     fc4native::DisplayOptions sdr{};
+    if(presenter.present(game.Get(),d,c,0,DXGI_PRESENT_TEST,sdr,nullptr)!=S_FALSE||
+       presenter.present(game.Get(),d,c,0,DXGI_PRESENT_DO_NOT_WAIT,sdr,nullptr)!=S_FALSE||presenter.running())return 44;
     HRESULT hr = presenter.present(game.Get(), d, c, 0, 0, sdr, nullptr);
     if (hr == S_FALSE) {
         const char* why = presenter.reason();
         std::printf("warp_dx12_present_test skipped: %s\n", why);
         // Only reasons a WARP machine can give; a refused game chain would be a bug.
         static const char* const allowed[]{"no_d3d11_4", "no_factory5", "no_d3d12", "queue", "shared_fence", "shared_texture", "swap_chain", "composition_chain", "buffers"};
-        for (const char* r : allowed) if (!std::strcmp(why, r)) return 0;
+        for (const char* r : allowed) if (!std::strcmp(why, r)) return 77;
         return 5;
     }
     if (FAILED(hr) || !presenter.running()) return 6;
+#ifdef FC4_TEST_HWND_DENIED
+    if(presenter.initialSwapChainResult()!=E_ACCESSDENIED)return 45;
+    presenter.suspend();
+    if(!SetWindowPos(window,nullptr,0,0,63,32,SWP_NOMOVE|SWP_NOZORDER)||
+       presenter.present(game.Get(),d,c,0,0,sdr,nullptr)!=S_FALSE||
+       !SetWindowPos(window,nullptr,0,0,64,32,SWP_NOMOVE|SWP_NOZORDER))return 46;
+#endif
     for (int i = 0; i < 3; ++i) if (FAILED(presenter.present(game.Get(), d, c, 1, 0, sdr, nullptr))) return 7;
     auto st = presenter.stats();
+#ifdef FC4_TEST_HWND_DENIED
+    if(!st.composition||st.tearing)return 47;
+#endif
     if(st.samples && (st.maxMs+1e-6<st.copyMs || st.waitMs+st.swapMs>st.copyMs+1e-6))return 41;
     if(presenter.stats().samples)return 42;
     if (presenter.hdrActive() || st.frames != 4 || st.width != 64 || st.height != 32 || st.format != DXGI_FORMAT_B8G8R8A8_UNORM || st.hdrFrames) return 8;
@@ -116,6 +128,7 @@ int run(ID3D11Device* d, ID3D11DeviceContext* c, HWND window) {
     if (st.hdrFrames != 3 || st.expandedFrames != 1) return 28;
     // Game resize: our chain follows; back to SDR.
     c->ClearState(); rt = nullptr; target.Reset(); back.Reset(); restored.Reset();
+    if(!SetWindowPos(window,nullptr,0,0,96,48,SWP_NOMOVE|SWP_NOZORDER))return 48;
     if (FAILED(game->ResizeBuffers(1, 96, 48, DXGI_FORMAT_UNKNOWN, 0))) return 14;
     if (FAILED(presenter.present(game.Get(), d, c, 0, 0, sdr, nullptr))) return 15;
     st = presenter.stats();
@@ -125,8 +138,8 @@ int run(ID3D11Device* d, ID3D11DeviceContext* c, HWND window) {
 }
 int main() {
     ComPtr<ID3D11Device> d; ComPtr<ID3D11DeviceContext> c;
-    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, d.GetAddressOf(), nullptr, c.GetAddressOf()))) return 1;
-    HWND window = CreateWindowExW(0, L"STATIC", L"DX12 present test", WS_OVERLAPPEDWINDOW, 0, 0, 320, 180, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, d.GetAddressOf(), nullptr, c.GetAddressOf()))) return 1;
+    HWND window = CreateWindowExW(0, L"STATIC", L"DX12 present test", WS_POPUP, 0, 0, 64, 32, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!window) return 17;
     const int rc = run(d.Get(), c.Get(), window); DestroyWindow(window);
     if (rc) std::printf("warp_dx12_present_test failed: %d\n", rc);

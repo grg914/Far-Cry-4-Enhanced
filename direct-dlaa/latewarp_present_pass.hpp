@@ -63,14 +63,11 @@ public:
                fixed.texture==cap.depth()||cap.exactTarget(c,fixed.texture,boundary.frame))return false;
             for(unsigned i=0;i<cap.hudLayerCount();++i)if(fixed.texture==cap.hudLayer(i))return false;
         }else if(scene.foreground!=Foreground::absent||fixed.texture)return false;
-        for(auto* a:{&m.targetView,&m.targetProjection,&m.renderedView,&m.renderedProjection})
-            for(float x:*a)if(!std::isfinite(x))return false;
-        // Preserve the actual custom FOV, not a default projection.
-        // ADS/zoom or projection transitions are not yet qualified for warp.
-        if(m.targetProjection!=m.renderedProjection||!cap.presentationRoute().sdrCandidate())return false;
+        if(!cap.presentationRoute().sdrCandidate())return false;
         Microsoft::WRL::ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d||d->GetDeviceRemovedReason()!=S_OK)return false;
         D3D11_TEXTURE2D_DESC a{};cap.before()->GetDesc(&a);
+        if(!validWarpMatrices(m,a.Width,a.Height))return false;
         if(boundary.nativeWithoutSr){
             // Native mode cannot reuse an upscaled capture or a hybrid session.
             D3D11_TEXTURE2D_DESC depth{};cap.depth()->GetDesc(&depth);

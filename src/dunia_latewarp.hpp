@@ -21,7 +21,7 @@ inline bool packDuniaLatewarp(const fc4direct::WarpCameraWords& rendered,
     pack(pair.viewToClip,next.targetProjection);
     pack(pair.previousWorldToView,next.renderedView);
     pack(pair.previousViewToClip,next.renderedProjection);
-    if(next.targetProjection!=next.renderedProjection)return false;
+    if(!fc4direct::validWarpMatrices(next,width,height))return false;
     out=next;return true;
 }
 }

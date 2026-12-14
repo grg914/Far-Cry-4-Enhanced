@@ -260,8 +260,10 @@ public:
         if(!bounded(controlFence_.Get(),target)||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
         controlTick_=target;inFlight_=false;return S_OK;
     }
-    // With a second recorder, retire the first dispatch before recording
-    // the second. Both submissions return shared textures to COMMON.
+    // Record both passes before submitting either. The two lists share one
+    // allocator, reset once after the preceding frame has retired. Separate
+    // ExecuteCommandLists calls and the intermediate UAV -> SRV transition
+    // order the producer before the consumer without a CPU fence in between.
     // Audit is qualification-only CPU inspection, never the image transport.
     HRESULT run(ID3D11DeviceContext* context,const BackendInputs& in,Recorder record,void* owner,
                 Recorder second=nullptr,bool audit=false) noexcept {
@@ -271,8 +273,19 @@ public:
         if(!record||!srRetired()||!fc4nr::sameObject(context,context_.Get())||!admit(in))return E_INVALIDARG;
         if(serial_>=(UINT64_MAX-2)/2||controlTick_>=UINT64_MAX-1)return fail(E_FAIL);
         if(audit&&!prepareAudit())return fail(E_FAIL);
-        HRESULT hr=recordPass(record,owner,audit&&!second);
+        HRESULT hr=allocator_->Reset();
         if(FAILED(hr))return fail(hr);
+        if(second&&!secondList_){
+            hr=device12_->CreateCommandList(1,D3D12_COMMAND_LIST_TYPE_DIRECT,allocator_.Get(),nullptr,
+                                             IID_PPV_ARGS(secondList_.GetAddressOf()));
+            if(FAILED(hr)||FAILED(hr=secondList_->Close()))return fail(hr);
+        }
+        hr=recordPass(list_.Get(),record,owner,audit&&!second);
+        if(FAILED(hr))return fail(hr);
+        if(second){
+            hr=recordPass(secondList_.Get(),second,owner,audit);
+            if(FAILED(hr))return fail(hr);
+        }
         T11* textures[]{in.color,in.depth,in.motion,in.output};
         for(unsigned i=0;i<4;++i)held_[i]=textures[i];
         inFlight_=true;
@@ -286,14 +299,7 @@ public:
         if(FAILED(hr=queue_->Wait(from11_.twelve.Get(),input)))return fail(hr);
         ID3D12CommandList* lists[]{list_.Get()};queue_->ExecuteCommandLists(1,lists);
         if(second) {
-            const UINT64 middle=controlTick_+1;
-            if(FAILED(hr=queue_->Signal(controlFence_.Get(),middle)))return fail(hr);
-            if(!bounded(controlFence_.Get(),middle)||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
-            controlTick_=middle;
-            // No output copied to D3D11 if the second recorder refuses.
-            // The entire frame remains quarantined on any uncertainty.
-            hr=recordPass(second,owner,audit);
-            if(FAILED(hr))return fail(hr);
+            lists[0]=secondList_.Get();
             queue_->ExecuteCommandLists(1,lists);
         }
         if(FAILED(hr=queue_->Signal(from12_.twelve.Get(),result)))return fail(hr);
@@ -319,32 +325,31 @@ private:
     HybridTransport(const HybridTransport&)=delete;
     HybridTransport& operator=(const HybridTransport&)=delete;
     HRESULT fail(HRESULT hr) noexcept {terminal_=true;return hr;}
-    HRESULT recordPass(Recorder record,void* owner,bool audit) noexcept {
-        HRESULT hr=allocator_->Reset();if(FAILED(hr))return hr;
-        hr=list_->Reset(allocator_.Get(),nullptr);if(FAILED(hr))return hr;
-        for(unsigned i=0;i<4;++i)barrier(surfaces_[i].twelve.Get(),D3D12_RESOURCE_STATE_COMMON,
+    HRESULT recordPass(ID3D12GraphicsCommandList* pass,Recorder record,void* owner,bool audit) noexcept {
+        HRESULT hr=pass->Reset(allocator_.Get(),nullptr);if(FAILED(hr))return hr;
+        for(unsigned i=0;i<4;++i)passBarrier(pass,surfaces_[i].twelve.Get(),D3D12_RESOURCE_STATE_COMMON,
             i==3?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         const Resources resources{surfaces_[0].twelve.Get(),surfaces_[1].twelve.Get(),surfaces_[2].twelve.Get(),surfaces_[3].twelve.Get()};
         if(audit) {
-            ID3D12DescriptorHeap* heaps[]{auditGpu_.Get()};list_->SetDescriptorHeaps(1,heaps);
+            ID3D12DescriptorHeap* heaps[]{auditGpu_.Get()};pass->SetDescriptorHeaps(1,heaps);
             const float poison[]{-65504.f,-65504.f,-65504.f,-65504.f};
-            list_->ClearUnorderedAccessViewFloat(auditGpu_->GetGPUDescriptorHandleForHeapStart(),
+            pass->ClearUnorderedAccessViewFloat(auditGpu_->GetGPUDescriptorHandleForHeapStart(),
                 auditCpu_->GetCPUDescriptorHandleForHeapStart(),resources.output,poison,0,nullptr);
-            D3D12_RESOURCE_BARRIER u{};u.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;u.UAV.pResource=resources.output;list_->ResourceBarrier(1,&u);
+            D3D12_RESOURCE_BARRIER u{};u.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;u.UAV.pResource=resources.output;pass->ResourceBarrier(1,&u);
         }
-        hr=record(owner,list_.Get(),resources);
-        if(hr!=S_OK){list_->Close();return FAILED(hr)?hr:E_FAIL;}
+        hr=record(owner,pass,resources);
+        if(hr!=S_OK){pass->Close();return FAILED(hr)?hr:E_FAIL;}
         if(audit) {
-            barrier(resources.output,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
+            passBarrier(pass,resources.output,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
             D3D12_TEXTURE_COPY_LOCATION src{},dst{};
             src.pResource=resources.output;src.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
             dst.pResource=auditReadback_.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;dst.PlacedFootprint=auditLayout_;
-            list_->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
-            barrier(resources.output,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            pass->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+            passBarrier(pass,resources.output,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         }
-        for(unsigned i=0;i<4;++i)barrier(surfaces_[i].twelve.Get(),
+        for(unsigned i=0;i<4;++i)passBarrier(pass,surfaces_[i].twelve.Get(),
             i==3?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);
-        return list_->Close();
+        return pass->Close();
     }
     bool prepareAudit() noexcept {
         auditedPixels_=0;
@@ -456,13 +461,16 @@ private:
             WaitForSingleObject(event_,500)==WAIT_OBJECT_0&&f->GetCompletedValue()==v;
     }
     void barrier(R12* texture,D3D12_RESOURCE_STATES from,D3D12_RESOURCE_STATES to) noexcept {
+        passBarrier(list_.Get(),texture,from,to);
+    }
+    static void passBarrier(ID3D12GraphicsCommandList* pass,R12* texture,D3D12_RESOURCE_STATES from,D3D12_RESOURCE_STATES to) noexcept {
         D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         b.Transition.pResource=texture;b.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-        b.Transition.StateBefore=from;b.Transition.StateAfter=to;list_->ResourceBarrier(1,&b);
+        b.Transition.StateBefore=from;b.Transition.StateAfter=to;pass->ResourceBarrier(1,&b);
     }
     Ptr<ID3D11Device> device11_;Ptr<ID3D11DeviceContext> context_;Ptr<ID3D11DeviceContext4> context4_;
     Ptr<ID3D12Device> device12_;Ptr<ID3D12CommandQueue> queue_;Ptr<ID3D12CommandAllocator> allocator_;
-    Ptr<ID3D12GraphicsCommandList> list_;
+    Ptr<ID3D12GraphicsCommandList> list_,secondList_;
     std::array<Shared,4> surfaces_{};std::array<Ptr<T11>,4> held_{};
     static constexpr DXGI_FORMAT warpFormat(unsigned i,DXGI_FORMAT color)noexcept {
         return i==2?DXGI_FORMAT_R32_FLOAT:i==3?DXGI_FORMAT_R16G16_FLOAT:color;

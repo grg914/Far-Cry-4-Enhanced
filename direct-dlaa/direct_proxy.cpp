@@ -224,8 +224,9 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
         static const float scales[] = {1.f, 2.f / 3.f, 0.58f, 0.52f, 1.f / 3.f};
         static const unsigned phases[] = {8, 18, 24, 32, 72};
         if (menu.mode == 5 && !cfg.diag && !cfg.keepMask) {
-            // "Desactive": the game renders as shipped (no DLAA/DLSS, counter or Reflex);
-            // only the menu stays, so the player can turn the mod back on.
+            // Native pixels without NGX. Classic Reflex and the meter only need Present.
+            fc4direct::setReflexLevel(fc4nr::reflexLevel(menu.mode, menu.route, copyStage(), menu.reflex, {}));
+            fc4direct::setCounterMode(menu.counter);
             proxyNote("proxy_menu_off preset=%d reflex=%d counter=%d sharpen=%d vibrance=%d", menu.preset, menu.reflex, menu.counter, menu.sharpen, menu.vibrance);
             // Pass 262: our sharpening / vibrance stay available, on the final image (Present only).
             proxyNote("proxy_final_only hr=0x%08lx", (unsigned long)fc4direct::installFinalOnly(device.Get(), chain ? *chain : nullptr));

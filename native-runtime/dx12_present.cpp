@@ -267,14 +267,16 @@ struct Dx12Presenter::Impl {
         for (auto& p : pics) { p.tex.Reset(); p.usedBy = frame; }
         if (FAILED(chain->ResizeBuffers(kBuffers, nw, nh, nf, tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0))) return false;
         w = nw; h = nh; format = nf;
-        if(!setColorSpace()&&nf==DXGI_FORMAT_R16G16B16A16_FLOAT)return false;
+        // After an HDR -> SDR transition the prior color space cannot be
+        // assumed to have changed with the buffer format.
+        if(!setColorSpace())return false;
         return takeBuffers();
     }
 
     bool start(IDXGISwapChain* game, ID3D11Device* device, ID3D11DeviceContext* context) noexcept {
         DXGI_SWAP_CHAIN_DESC gd{};
         if (FAILED(game->GetDesc(&gd))) return fail("desc");
-        BOOL full = FALSE; game->GetFullscreenState(&full, nullptr);
+        BOOL full = FALSE; if(FAILED(game->GetFullscreenState(&full,nullptr)))return fail("fullscreen_unknown");
         if (full) return fail("exclusive_fullscreen");
         if (gd.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || gd.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD) return fail("game_chain_flip");
         if (gd.SampleDesc.Count != 1) return fail("game_chain_msaa");
@@ -307,7 +309,12 @@ struct Dx12Presenter::Impl {
         cd.Flags = tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
         // From here on the window shows Direct3D 12 pictures.
         ComPtr<IDXGISwapChain1> c1;
+#if defined(FC4_TEST_HWND_DENIED)
+        // Only the dedicated WARP test injects the historical HWND refusal.
+        HRESULT hr = E_ACCESSDENIED;
+#else
         HRESULT hr = factory->CreateSwapChainForHwnd(queue.Get(), window, &cd, nullptr, nullptr, c1.GetAddressOf());
+#endif
         initialSwapHr = hr;
         // The tearing flag is optional. The upstream engine-method presenter
         // creates its flip chain without it. Retry only an unsupported/invalid
@@ -326,7 +333,7 @@ struct Dx12Presenter::Impl {
         hr = c1.As(&chain);
         if (FAILED(hr)) return fail("swap_chain", hr);
         if(!composition)factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
-        setColorSpace();
+        if(!setColorSpace())return fail("color_space");
         if (!takeBuffers()) return fail("buffers");
         QueryPerformanceFrequency(&qpf);
         state = State::running; why = "";
@@ -405,12 +412,10 @@ struct Dx12Presenter::Impl {
         DXGI_SWAP_CHAIN_DESC gd{};
         if (FAILED(game->GetDesc(&gd)) || gd.OutputWindow != window) {detachComposition();return S_FALSE;}
         if(gd.SampleDesc.Count!=1 || !convertibleSdr(gd.BufferDesc.Format))return S_FALSE;
-        if(composition){
-            BOOL full=FALSE;
-            if(FAILED(game->GetFullscreenState(&full,nullptr))||full||!compositionGrid(gd.BufferDesc.Width,gd.BufferDesc.Height)){
-                detachComposition();return S_FALSE;
-            }
-        }
+        // Fullscreen can change after startup. No alternate swapchain
+        // owns the game's exclusive surface.
+        if(!gd.Windowed)return S_FALSE;
+        if(composition&&!compositionGrid(gd.BufferDesc.Width,gd.BufferDesc.Height))return S_FALSE;
         checkDisplay(game);
         const bool hdr = o.hdr && (displayHdr || o.assumeHdrDisplay);
         const DXGI_FORMAT want = hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : chainFormatFor(gd.BufferDesc.Format);
@@ -518,6 +523,9 @@ PresenterStats Dx12Presenter::stats() noexcept {
 HRESULT Dx12Presenter::present(IDXGISwapChain* game, ID3D11Device* device, ID3D11DeviceContext* context, UINT sync, UINT flags,
                                const DisplayOptions& options, const HdrSources* sources) noexcept {
     if (!game || !device || !context || (flags & DXGI_PRESENT_TEST)) return S_FALSE;
+    // Non-blocking or sequencing requests cannot be emulated by the
+    // alternate chain. Do not enter a fence wait or swallow those flags.
+    if(flags & ~UINT(DXGI_PRESENT_ALLOW_TEARING)){suspend();return S_FALSE;}
     if (!impl_) { impl_ = new (std::nothrow) Impl(); if (!impl_) return S_FALSE; }
     Impl& m = *impl_;
     if (m.state == Impl::State::off) return S_FALSE;

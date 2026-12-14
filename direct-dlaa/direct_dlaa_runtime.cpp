@@ -4334,6 +4334,22 @@ void gpuOnPresent() noexcept {
     }
 }
 void finalPost(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c) noexcept;
+uint64_t meterDraws{};
+void drawMeter(IDXGISwapChain* chain,ID3D11Device* d,ID3D11DeviceContext* c,int tag) noexcept {
+    static fc4native::FpsOverlay overlay;
+    static int previous{};
+    const int counter=gCounterMode.load(std::memory_order_relaxed);
+    if(counter!=previous){overlay.resetTiming();previous=counter;}
+    if(!counter)return;
+    Inside inside;
+    overlay.showFrameTime(counter==3);
+    overlay.showLatencyOnly(counter==2);
+    overlay.presented();
+    overlay.setTag(tag);
+    overlay.setLatency(gLatencyMs);
+    if(overlay.draw(d,c,chain)==S_OK)++meterDraws;
+}
+
 void onPresent(IDXGISwapChain* chain) noexcept {
     if (!gR) {
         if (!bind(chain)) return;
@@ -4490,18 +4506,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (gDiagKeys) bisectKeys();
     // Pass 269: not with HDR, whose pass finds the interface where the final image differs from the composed scene.
     if (gPostFinal.load(std::memory_order_relaxed) && !gHdrCapture) finalPost(chain, gR->device.Get(), gR->ctx.Get());
-    if (const int counter = gCounterMode.load(std::memory_order_relaxed)) {
-        // At the Present boundary, on the game's back buffer, state restored.
-        // Counter: 1 FPS only, 2 latency only, 3 FPS + latency (frame time while no latency is measured).
-        static fc4native::FpsOverlay overlay;
-        Inside inside;
-        overlay.showFrameTime(counter == 3);
-        overlay.showLatencyOnly(counter == 2);
-        overlay.presented();
-        overlay.setTag(gDiagKeys ? bisectStepsLeft() : -1);
-        overlay.setLatency(gLatencyMs);
-        overlay.draw(gR->device.Get(), gR->ctx.Get(), chain);
-    }
+    drawMeter(chain,gR->device.Get(),gR->ctx.Get(),gDiagKeys ? bisectStepsLeft() : -1);
     if (gR->controller.mode() != before) logLine(modeName(gR->controller.mode()));
     else if (gCfg.logInterval && gR->controller.stats().presents % gCfg.logInterval == 0) logLine("tick");
     if (gCfg.logInterval && gR->controller.stats().presents % (gCfg.logInterval * 20) == 0) { // Pass 255 summary, every ~20 s
@@ -4595,10 +4600,10 @@ void start(IDXGISwapChain* chain) noexcept {
     const int r = setSleep(device.Get(), &p);
     gDriverLevel.result(level,frame,r==0);
     if(r==0)gLatencyMs=0.;
-    active = r == 0;
-    char line[96]; std::snprintf(line, sizeof(line), "reflex_%s low_latency=%d boost=%d status=%d\r\n", active ? (p.lowLatency ? "on" : "off_measuring") : "refused", int(p.lowLatency), int(p.boost), r);
+    active = true; // entry points available. follow() retries a rejected initial choice.
+    char line[96]; std::snprintf(line, sizeof(line), "reflex_%s low_latency=%d boost=%d status=%d\r\n", r==0 ? (p.lowLatency ? "on" : "off_measuring") : "refused", int(p.lowLatency), int(p.boost), r);
     logRaw(line);
-    if (!active) device.Reset();
+
 }
 // Every 30 frames: average latency of the frames the driver reports with
 // both a simulation start marker and the end of their GPU work.
@@ -4644,6 +4649,29 @@ void sampleLatency() noexcept {
     char line[200]; std::snprintf(line, sizeof(line), "frame_split cpu_ms=%.2f present_ms=%.2f gpu_active_ms=%.2f gpu_frame_ms=%.2f latency_ms=%.1f frames=%u\r\n",
         cpu / m / 1000.0, present / m / 1000.0, active / m / 1000.0, gframe / m / 1000.0, gLatencyMs, m);
     logRaw(line);
+}
+bool begin(IDXGISwapChain* chain) noexcept {
+    if(!tried)start(chain);
+    if(!active)return false;
+    if(gDriverLevel.applied>=0){mark(submitEnd);mark(presentStart);}
+    return true;
+}
+void finish(HRESULT hr) noexcept {
+    if(gDriverLevel.applied>=0)mark(presentEnd);
+    ++frame;
+    if(hr!=S_OK){
+        // Occlusion, device loss or rejected presentation. Drop the window
+        // of latency samples, including the first frame after recovery.
+        gDriverLevel.since=frame+1;gLatencyMs=0.;return;
+    }
+    if(gDriverLevel.applied>=0)sampleLatency();
+    follow();
+    if(gDriverLevel.applied<0)return;
+    if(gDriverLevel.applied>0 && sleep(device.Get())!=0){
+        gDriverLevel.since=frame+1;gLatencyMs=0.;return;
+    }
+    // FC4 has no native simulation markers. This is a PC latency estimate.
+    mark(simulationStart);mark(simulationEnd);mark(submitStart);
 }
 } // namespace reflex
 
@@ -4775,28 +4803,44 @@ bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c,
     hr = r;
     return true;
 }
-bool litePresentOurs(IDXGISwapChain* chain, UINT sync, UINT flags, HRESULT& hr) noexcept {
-    if (!gDx12.load(std::memory_order_relaxed)) {if(gPresenter)gPresenter->suspend();return false;}
-    ComPtr<ID3D11Device> d;
-    if (!gLiteDevice || FAILED(chain->GetDevice(IID_PPV_ARGS(d.GetAddressOf()))) || d.Get() != gLiteDevice.Get()) return false;
-    ComPtr<ID3D11DeviceContext> c; d->GetImmediateContext(c.GetAddressOf());
-    return c && presentOurs(chain, d.Get(), c.Get(), sync, flags, hr);
-}
-void litePresent(IDXGISwapChain* chain) noexcept {
-    ComPtr<ID3D11Device> d;
-    if (!gLiteDevice || FAILED(chain->GetDevice(IID_PPV_ARGS(d.GetAddressOf()))) || d.Get() != gLiteDevice.Get()) return;
-    ComPtr<ID3D11DeviceContext> c; d->GetImmediateContext(c.GetAddressOf());
-    if (c) finalPost(chain, d.Get(), c.Get());
+// Tag one native swapchain without retaining a COM reference or accepting
+// a different chain at a recycled address. Do not bind the full gR owner.
+std::atomic<DWORD> liteThread{};
+constexpr GUID liteTag{0xabe7dd32,0xa177,0x46fe,{0x95,0xdb,0xb3,0xa1,0xf1,0x69,0xd1,0x20}};
+bool nativeChain(IDXGISwapChain* chain,bool bindFirst) noexcept {
+    if(!chain||!gLiteDevice||gDead.load())return false;
+    const DWORD tid=GetCurrentThreadId();
+    DWORD thread=liteThread.load();
+    if(!thread&&bindFirst){
+        ComPtr<ID3D11Device> d;
+        DXGI_SWAP_CHAIN_DESC desc{};
+        if(!chainDevice(chain,d)||d.Get()!=gLiteDevice.Get()||FAILED(chain->GetDesc(&desc))||
+           !desc.OutputWindow||!desc.BufferDesc.Width||!desc.BufferDesc.Height||
+           !liteThread.compare_exchange_strong(thread,tid))return false;
+        if(SUCCEEDED(chain->SetPrivateData(liteTag,sizeof(tid),&tid)))return true;
+        liteThread.store(0);return false;
+    }
+    DWORD tag{};UINT bytes=sizeof(tag);
+    return thread==tid&&chain->GetPrivateData(liteTag,&bytes,&tag)==S_OK&&bytes==sizeof(tag)&&tag==tid;
 }
 HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags) {
     const bool outer = !tInside;
     if(flags&DXGI_PRESENT_TEST){Inside inside;return oPresent(chain,sync,flags);}
     if (gLite.load(std::memory_order_relaxed)) {
-        if (outer && !(flags & DXGI_PRESENT_TEST)) litePresent(chain);
         Inside inside;
-        HRESULT ours;
-        if (outer && litePresentOurs(chain, sync, flags, ours)) return ours;
-        return oPresent(chain, sync, flags);
+        if(!outer||!nativeChain(chain,true))return oPresent(chain,sync,flags);
+        ComPtr<ID3D11DeviceContext> c;
+        gLiteDevice->GetImmediateContext(c.GetAddressOf());
+        if(!c)return oPresent(chain,sync,flags);
+        finalPost(chain,gLiteDevice.Get(),c.Get());
+        const bool tracking=needNativeMarkers(gReflexLevel.load(),gDriverLevel.applied,gCounterMode.load());
+        if(!tracking){gLatencyMs=0.;gDriverLevel.since=reflex::frame+1;}
+        drawMeter(chain,gLiteDevice.Get(),c.Get(),-1);
+        const bool marks=tracking&&reflex::begin(chain);
+        HRESULT hr;
+        if(!presentOurs(chain,gLiteDevice.Get(),c.Get(),sync,flags,hr))hr=oPresent(chain,sync,flags);
+        if(marks)reflex::finish(hr);
+        return hr;
     }
     // onPresent advances frameNo before the alternate presenter. Preserve
     // the identity of the frame that is actually being presented.
@@ -4807,9 +4851,7 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
     // Reflex markers are also sent with Reflex off, to measure PC latency for comparison.
     const bool lowLatency = outer && owner() && gR && gR->lastChain==chain && gR->lastChainOurs && !gDead.load(std::memory_order_relaxed);
     Inside inside; // DXGI composition, overlays and Auto HDR run inside: never observed
-    if (lowLatency && !reflex::tried) reflex::start(chain);
-    const bool marks = lowLatency && reflex::active;
-    if (marks) { reflex::mark(reflex::submitEnd); reflex::mark(reflex::presentStart); }
+    const bool marks = lowLatency && reflex::begin(chain);
     // Pass 269: our Direct3D 12 chain (menu "affichage DX12") for the bound device's chain.
     HRESULT hr;
     const bool ours = lowLatency &&
@@ -4820,29 +4862,22 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
     if(outer&&!(flags&DXGI_PRESENT_TEST)&&owner()){
         gHdrCap.invalidate();if(!ours)gHdrCapture=false;
     }
-    if (marks) {
-        reflex::mark(reflex::presentEnd);
-        ++reflex::frame;
-        reflex::sampleLatency();
-        reflex::follow();
-        if (gDriverLevel.applied>0) reflex::sleep(reflex::device.Get()); // waits so the next frame starts as late as the GPU allows
-        // The driver reports a frame only with every marker; the game has
-        // none, so simulation end and render submit start follow at once.
-        reflex::mark(reflex::simulationStart); reflex::mark(reflex::simulationEnd); reflex::mark(reflex::submitStart);
-    }
+    if(marks)reflex::finish(hr);
     return hr;
 }
 
 void noteDisplay(IDXGISwapChain* chain) noexcept;
 HRESULT STDMETHODCALLTYPE hkResizeBuffers(IDXGISwapChain* chain, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT flags) {
-    if (gFinalPost) gFinalPost->release();
     if (gLite.load()) {
+        const bool own=!tInside&&nativeChain(chain,false);
+        if(own&&gFinalPost)gFinalPost->release();
         Inside inside;
         const HRESULT hr = oResizeBuffers(chain, n, w, h, f, flags);
-        if (SUCCEEDED(hr)) noteDisplay(chain);
+        if (own&&SUCCEEDED(hr)) noteDisplay(chain);
         return hr;
     }
     if (!tInside && !gDead.load() && owner() && chain == gR->lastChain && gR->lastChainOurs) {
+        if(gFinalPost)gFinalPost->release();
         gHdrCap.invalidate();
         gR->decision = {};
         refreshViewports();
@@ -5022,8 +5057,9 @@ void setTerrainMipBias(float levels) noexcept { gVtBias = levels < -4.f ? -4.f :
 
 RuntimeStats stats() noexcept {
     RuntimeStats s{};
-    if (!gR) return s;
+    if (!gR) {s.meterDraws=meterDraws;return s;}
     s = gR->st;
+    s.meterDraws=meterDraws;
     s.controller = gR->controller.stats();
     s.mode = gDead.load() ? Mode::dead : gR->controller.mode();
     s.width = gR->width; s.height = gR->height; s.bound = true;

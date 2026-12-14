@@ -22,6 +22,27 @@ HRESULT copy(void*,ID3D12GraphicsCommandList* l,const HybridTransport::Resources
     barrier(l,r.color,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     return S_OK;
 }
+// Simulate the actual intermediate dependency. Poisoning the shared
+// output before pass two must not destroy the source of that pass.
+struct Pair {
+    ComPtr<ID3D12Resource> intermediate;
+    ID3D12GraphicsCommandList* first{};
+};
+HRESULT produce(void* owner,ID3D12GraphicsCommandList* l,const HybridTransport::Resources& r) noexcept {
+    auto& pair=*static_cast<Pair*>(owner);
+    pair.first=l;
+    auto* mid=pair.intermediate.Get();
+    barrier(l,mid,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    const auto hr=copy(nullptr,l,{r.color,r.depth,r.motion,mid});
+    barrier(l,mid,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    return hr;
+}
+HRESULT consume(void* owner,ID3D12GraphicsCommandList* l,const HybridTransport::Resources& r) noexcept {
+    auto& pair=*static_cast<Pair*>(owner);
+    if(!pair.first||pair.first==l)return E_FAIL;
+    pair.first=nullptr;
+    return copy(nullptr,l,{pair.intermediate.Get(),r.depth,r.motion,r.output});
+}
 HRESULT warpCopy(void* owner,ID3D12GraphicsCommandList* l,const HybridTransport::WarpResources& r) noexcept {
     const auto format=owner?*static_cast<const DXGI_FORMAT*>(owner):DXGI_FORMAT_R8G8B8A8_UNORM;
     if(!r.scene||!r.ui||!r.depth||!r.motion||!r.output||
@@ -60,14 +81,21 @@ int main() {
     bad=in;bad.width=63;if(p->run(c.Get(),bad,copy,nullptr)!=E_INVALIDARG||p->terminal())return 1;
     bad=in;bad.physicalDesc=nullptr;if(p->run(c.Get(),bad,copy,nullptr)!=E_INVALIDARG||p->terminal())return 1;
     std::vector<unsigned short> pixels(64*64*4),guide(64*64*2);
-    for(unsigned frame=0;frame<12;++frame){
+    Pair pair;
+    D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;heap.CreationNodeMask=heap.VisibleNodeMask=1;
+    D3D12_RESOURCE_DESC mid{};mid.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    mid.Width=mid.Height=64;mid.DepthOrArraySize=mid.MipLevels=mid.SampleDesc.Count=1;
+    mid.Format=formats[0];mid.Flags=D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if(FAILED(p->device12()->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&mid,
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(pair.intermediate.GetAddressOf()))))return 1;
+    for(unsigned frame=0;frame<48;++frame){
         for(size_t i=0;i<pixels.size();++i)pixels[i]=static_cast<unsigned short>(0x3000+((i+frame*17)%1024));
         c->UpdateSubresource(in.color,0,nullptr,pixels.data(),64*8,0);
         c->UpdateSubresource(in.depth,0,nullptr,guide.data(),64*4,0);
         c->UpdateSubresource(in.motion,0,nullptr,guide.data(),64*4,0);
         const bool audit=frame%3==0;
         const bool split=frame%2==0;
-        if(FAILED(p->run(c.Get(),in,split?noWrite:copy,nullptr,split?copy:nullptr,audit)) ||
+        if(FAILED(p->run(c.Get(),in,split?produce:copy,&pair,split?consume:nullptr,audit)) ||
            !p->retired() || (audit && p->auditedPixels()!=64*64))return 1;
         c->CopyResource(stage.Get(),in.output);
         D3D11_MAPPED_SUBRESOURCE m{};if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return 1;
@@ -168,6 +196,6 @@ int main() {
     // A claimed successful second stage that leaves poison must never publish.
     if(SUCCEEDED(p->run(c.Get(),in,noWrite,nullptr,noWrite,true))||p->auditedPixels()!=0||!p->terminal()||
        SUCCEEDED(p->resize(c.Get(),65,67,65,67))||SUCCEEDED(p->run(c.Get(),in,copy,nullptr)))return 1;
-    std::puts("Hybrid BackendInputs: three pixel-exact roundtrips, resize/recreate, admission and terminal refusal passed; no NGX.");
+    std::puts("Hybrid BackendInputs: 48 single/split pixel-exact roundtrips, resize/recreate, admission and terminal refusal passed; no NGX.");
     return 0;
 }

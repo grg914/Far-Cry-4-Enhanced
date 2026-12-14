@@ -2,6 +2,13 @@
 
 Owner requirement, 2026-12-05: prevent repeatable software regressions before game trials. Do not use the owner's play session as a compiler or basic code-review substitute.
 
+## Régressions gpt-test T96
+
+- En mode natif le menu enregistrait le compteur et Reflex sans appliquer ces choix. Exercer le changement à chaud et le redimensionnement avec native_warp_without_sr. Ne pas confondre le compteur avec la disponibilité du pilote.
+- Le refus initial du pilote empêchait toute reprise. Exercer la temporisation et invalider la mesure lors des échecs de présentation ou de sommeil.
+- Tester le passage de la texture intermédiaire entre deux listes avec native_warp_hybrid_backend_inputs. Les erreurs et données de contrôle invalides interdisent la publication.
+- Tester la projection et la rigidité à chaque remise des matrices. Comparer les pixels du filtre aux 60 réglages et les deux sorties T92. [Protocole et limites](evidence/t96-coherence.md).
+
 ## Régressions gpt-test T94–T95
 
 - Décalage entre sélecteurs, INI et paquets locaux. Contrôler les 45 liaisons, les 10 104 couples, les espaces, la casse et les doublons avec les tests de menu et de fusion.

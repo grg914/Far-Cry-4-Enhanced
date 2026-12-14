@@ -180,7 +180,12 @@ static void rdef_variable() {
 }
 
 int main() {
+    for(int desired=0;desired<=2;++desired)for(int applied=-1;applied<=2;++applied)
+        for(int mode=0;mode<4;++mode)
+            CHECK(needNativeMarkers(desired,applied,mode)==(desired!=0||applied>=1||mode>=2));
     ReflexApplication level;
+    level.result(2,1,false);
+    CHECK(!level.current(1,2)&&!level.needed(2,120)&&level.needed(1,2));
     level.result(1,1,true);level.result(2,4,false);
     CHECK(level.applied==1 && !level.needed(2,123) && level.needed(2,124) && level.needed(0,5));
     level.result(2,124,true);

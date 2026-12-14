@@ -127,6 +127,7 @@ struct RuntimeConfig {
 };
 
 struct RuntimeStats {
+    uint64_t meterDraws{}; // successful overlay submissions, including native mode
     Stats controller{};
     Mode mode{Mode::learning};
     uint64_t evaluations{}, copies{}, motionCaptures{}, anchors{}, jitteredViewports{}, prepares{};
@@ -145,7 +146,7 @@ struct RuntimeStats {
 HRESULT install(ID3D11Device* anyDevice, IDXGISwapChain* initialChain, Backend*, const RuntimeConfig&) noexcept;
 bool installed() noexcept;
 // Pass 262: mode "Desactive": hooks only Present, for the final-image
-// sharpening / vibrance (setPostEffects). Instead of install(), never both.
+// grade, optional classic Reflex and overlay. No NGX, jitter or Frame Warp.
 HRESULT installFinalOnly(ID3D11Device* device, IDXGISwapChain* initialChain) noexcept;
 // Far Cry Enhanced menu, any thread; applied at the next Present.
 void setReflexLevel(int level) noexcept;     // 0 off, 1 on, 2 on + boost

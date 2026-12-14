@@ -6,6 +6,7 @@
 #include "../direct-dlaa/latewarp_fixed_layers.hpp"
 #include "../direct-dlaa/latewarp_hdr_range.hpp"
 #include "../direct-dlaa/nr_hdr_guard_policy.hpp"
+#include "../direct-dlaa/nr_temporal_metrics.hpp"
 #include <DirectXMath.h>
 #include <wrl/client.h>
 #include <dxgi.h>
@@ -55,7 +56,8 @@ bool bytes(ID3D11Device* d,ID3D11DeviceContext* c,Texture* t,UINT bpp,std::vecto
 bool auditSrReturn(ID3D11Device* d,ID3D11DeviceContext* c,Texture* output,
                    const std::array<ComPtr<Texture>,4>& inputs,
                    const std::vector<uint16_t>& color,const std::vector<float>& depth,
-                   const std::vector<uint32_t>& motion,const char* phase) {
+                   const std::vector<uint32_t>& motion,const char* phase,
+                   std::vector<uint16_t>* prior=nullptr,unsigned frame=0) {
     std::vector<unsigned char> raw;
     const size_t count=size_t(ow)*oh;
     if(!bytes(d,c,output,8,raw)||raw.size()!=count*8)return false;
@@ -70,6 +72,15 @@ bool auditSrReturn(ID3D11Device* d,ID3D11DeviceContext* c,Texture* output,
         if(!finite)++invalid;
         if(lit&&finite)++nonzero;
         if(std::memcmp(rgb,first,sizeof(rgb)))++varied;
+    }
+    if(prior){
+        std::vector<uint16_t> pixels(count*4);
+        std::memcpy(pixels.data(),raw.data(),raw.size());
+        fc4direct::NrMetrics m{};
+        if(invalid||frame>=12||!fc4direct::nrMetrics(pixels,*prior,ow,oh,frame>=10?15u:0u,frame%3!=0,false,m))return false;
+        std::printf("hybrid_nr_output frame=%u eligible=%zu bright=%zu changed=%zu mean_micro=%llu max_micro=%llu rgb=%016llx\n",
+                    frame,m.eligible,m.bright,m.changed,m.meanMicro,m.maxMicro,m.fingerprint);
+        prior->swap(pixels);
     }
     const void* original[]{color.data(),depth.data(),motion.data()};
     const size_t lengths[]{color.size()*sizeof(uint16_t),depth.size()*sizeof(float),motion.size()*sizeof(uint32_t)};
@@ -166,6 +177,7 @@ int wmain(int argc,wchar_t** argv) {
     const std::vector<uint16_t> srPoison(size_t(ow)*oh*4,0x7e00u);
     if(temporal){
         std::printf("hybrid_nr_temporal_mode route=%s policy=%s\n",pre?"pre":"post",continuous?"continuous":"reset");
+        std::vector<uint16_t> priorOutput;
         for(unsigned frame=0;frame<12;++frame){
             // Preserve T92's two static triples, then isolate raster offsets
             // and motion in separate triples, each starting with a hard reset.
@@ -199,7 +211,7 @@ int wmain(int argc,wchar_t** argv) {
             c->UpdateSubresource(t[3].Get(),0,nullptr,srPoison.data(),ow*8,0);
             if(backend->evaluate(c.Get(),si)!=S_OK)fail("nr_temporal_evaluate");
             char phase[20];std::snprintf(phase,sizeof(phase),"temporal_%u",frame);
-            if(!auditSrReturn(d.Get(),c.Get(),t[3].Get(),t,sc,sd,sm,phase))fail("nr_temporal_return");
+            if(!auditSrReturn(d.Get(),c.Get(),t[3].Get(),t,sc,sd,sm,phase,&priorOutput,frame))fail("nr_temporal_return");
             std::printf("hybrid_nr_temporal_frame frame=%u returned=1 inputs_preserved=1\n",frame);
         }
         if(!finishHybridQualification(backend,c.Get()))fail("nr_temporal_shutdown");

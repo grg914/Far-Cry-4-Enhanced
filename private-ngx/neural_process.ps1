@@ -125,7 +125,10 @@ function Get-FC4NrTemporalEvidence([string]$Text,[string]$Route,[string]$Policy)
     $returns=@($lines | Where-Object { $_ -clike 'hybrid_nr_temporal_frame*' })
     $sr=@($lines | Where-Object { $_ -clike 'hybrid_latewarp_sr_pixels*' })
     $stimuli=@($lines | Where-Object { $_ -clike 'hybrid_nr_stimulus*' })
+    $outputs=@($lines | Where-Object { $_ -clike 'hybrid_nr_output*' })
     $extended=$stimuli.Count -gt 0
+    $measured=$extended -and $outputs.Count -eq 12
+    if ($outputs.Count -and -not $measured) { $valid=$false }
     $frames=if ($extended) {12} else {6}
     $valid=$valid -and (-not $extended -or $stimuli.Count -eq $frames) -and $raw.Count -eq $frames -and $returns.Count -eq $frames -and $sr.Count -eq $frames
     $pixels=if ($Route -ceq 'pre') { 921600 } else { 2073600 }
@@ -149,8 +152,48 @@ function Get-FC4NrTemporalEvidence([string]$Text,[string]$Route,[string]$Policy)
             if ($lit -lt 1 -or $lit -gt $pixels -or $bright -gt $lit -or $changed -gt $eligible -or
                 $mean -gt $max -or $max -gt 131008000000 -or ($changed -eq 0 -and ($mean -ne 0 -or $max -ne 0)) -or
                 ($compare -eq 0 -and $changed -ne 0) -or $varied -le 20736 -or $varied -gt 2073600) { $valid=$false }
-            $metrics+= [ordered]@{frame=$i;reset=$reset;pixels=$pixels;eligible=$eligible;bright=$bright;changed=$changed;mean_micro=$mean;max_micro=$max}
+            $final=$null
+            if ($measured) {
+                $usable=if (-not $compare) {0} elseif ($i -ge 10) {2057400} else {2073600}
+                $om=[regex]::Match($outputs[$i],('\Ahybrid_nr_output frame='+$i+' eligible='+$usable+' bright=([0-9]{1,7}) changed=([0-9]{1,7}) mean_micro=([0-9]{1,12}) max_micro=([0-9]{1,12}) rgb=([0-9a-f]{16})\z'))
+                if (-not $om.Success) { $valid=$false; continue }
+                $final=[ordered]@{eligible=$usable;bright=[long]$om.Groups[1].Value;changed=[long]$om.Groups[2].Value;mean_micro=[long]$om.Groups[3].Value;max_micro=[long]$om.Groups[4].Value;rgb=$om.Groups[5].Value}
+                if ($final.bright -gt 2073600 -or $final.changed -gt $usable -or $final.mean_micro -gt $final.max_micro -or
+                    $final.max_micro -gt 131008000000 -or ($final.changed -eq 0 -and $final.max_micro -ne 0)) { $valid=$false }
+            }
+            $metrics+= [ordered]@{output=$final;frame=$i;reset=$reset;pixels=$pixels;eligible=$eligible;bright=$bright;changed=$changed;mean_micro=$mean;max_micro=$max}
         }
     }
-    return [ordered]@{marker=$marker;route=$Route;policy=$Policy;frames=$metrics;extended=$extended;quality_approved=$false;all_required=($marker -and $valid -and $metrics.Count -eq $frames)}
+    return [ordered]@{marker=$marker;route=$Route;policy=$Policy;frames=$metrics;extended=$extended;output_measured=$measured;quality_approved=$false;all_required=($marker -and $valid -and $metrics.Count -eq $frames)}
+}
+
+# Compare the final D3D11 return at equal motion, resolution and phase.
+# Positive errors mean more temporal change with continuous history.
+# Different RGB fingerprints on reset frames flag non-identical baselines.
+function Compare-FC4NrTemporal([object[]]$Tests) {
+    $report=[ordered]@{complete=$false;quality_approved=$false;differences=@()}
+    if ($Tests.Count -ne 4) { return $report }
+    $pairs=@{}
+    foreach ($test in $Tests) {
+        if (-not $test.positive) { return $report }
+        $e=$test.grouped_evidence
+        if (-not $e -or -not $e.all_required -or -not $e.output_measured -or $e.frames.Count -ne 12) { return $report }
+        $key=$e.route+'-'+$e.policy
+        if ($pairs.ContainsKey($key) -or $test.name -cne ('hybrid-nr-temporal-'+$key)) { return $report }
+        $pairs[$key]=$e
+    }
+    foreach ($route in @('pre','post')) {
+        if (-not $pairs.ContainsKey($route+'-reset') -or -not $pairs.ContainsKey($route+'-continuous')) { return $report }
+        foreach ($i in 0..11) {
+            $a=$pairs[$route+'-reset'].frames[$i].output
+            $b=$pairs[$route+'-continuous'].frames[$i].output
+            if ($a.eligible -ne $b.eligible) { return $report }
+            $group=@('static','after_cut','jitter','motion')[[int][Math]::Floor($i/3)]
+            $report.differences+=[ordered]@{route=$route;frame=$i;group=$group;baseline=($i%3 -eq 0);
+                same_rgb=($a.rgb -ceq $b.rgb);bright_delta=($b.bright-$a.bright);changed_delta=($b.changed-$a.changed);
+                mean_delta_micro=($b.mean_micro-$a.mean_micro);max_delta_micro=($b.max_micro-$a.max_micro)}
+        }
+    }
+    $report.complete=$true
+    return $report
 }
