@@ -1,6 +1,7 @@
 #include "latewarp_capture.hpp"
 #include "latewarp_hud_witness.hpp"
 #include "latewarp_hud_composite.hpp"
+#include "latewarp_query_boundary.hpp"
 #include <vector>
 #include <array>
 #include <cstdio>
@@ -64,6 +65,29 @@ bool compositeTest(ID3D11Device* d,ID3D11DeviceContext* c) {
         if(!read(result.Get(),expected,1)||!read(s.Get(),scene,0)||!read(u.Get(),ui,0)||!read(oldOut.Get(),scene,0))return false;
     }
     return true;
+}
+bool queryBoundaryTest(ID3D11Device* d,ID3D11DeviceContext* c) {
+    fc4native::NativeActiveQueries q;
+    std::uint64_t epoch=99;
+    if(!fc4direct::latewarpQueryBoundary(c,c,q,epoch)||epoch!=0||
+       fc4direct::latewarpQueryBoundary(c,nullptr,q,epoch))return false;
+    D3D11_QUERY_DESC desc{};desc.Query=D3D11_QUERY_OCCLUSION;
+    ComPtr<ID3D11Query> query;if(FAILED(d->CreateQuery(&desc,query.GetAddressOf())))return false;
+    q.begin(query.Get());c->Begin(query.Get());
+    if(fc4direct::latewarpQueryBoundary(c,c,q,epoch)||!q.knownActive())return false;
+    c->End(query.Get());q.end(query.Get());
+    if(q.clearSince(0)||!fc4direct::latewarpQueryBoundary(c,c,q,epoch)||epoch!=1)return false;
+    desc.Query=D3D11_QUERY_OCCLUSION_PREDICATE;
+    ComPtr<ID3D11Predicate> pred;if(FAILED(d->CreatePredicate(&desc,pred.GetAddressOf())))return false;
+    q.begin(pred.Get());c->Begin(pred.Get());c->End(pred.Get());q.end(pred.Get());
+    c->SetPredication(pred.Get(),TRUE);
+    if(fc4direct::latewarpQueryBoundary(c,c,q,epoch))return false;
+    ComPtr<ID3D11Predicate> actual;BOOL value=FALSE;c->GetPredication(actual.GetAddressOf(),&value);
+    if(actual.Get()!=pred.Get()||!value)return false;
+    c->SetPredication(nullptr,FALSE);
+    if(!fc4direct::latewarpQueryBoundary(c,c,q,epoch)||epoch!=2)return false;
+    q.opaqueExecution();
+    return !fc4direct::latewarpQueryBoundary(c,c,q,epoch)&&q.lossMask()==fc4native::NativeActiveQueries::opaqueList;
 }
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
@@ -152,5 +176,6 @@ int main(){
     }
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     if(!compositeTest(d.Get(),c.Get()))return 15;
+    if(!queryBoundaryTest(d.Get(),c.Get()))return 18;
     std::puts("Latewarp same-frame private capture: identity, stale, ambiguous and pixel checks passed.");return 0;
 }

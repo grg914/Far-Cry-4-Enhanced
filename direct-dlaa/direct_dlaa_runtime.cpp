@@ -7,6 +7,7 @@
 #include "latewarp_capture.hpp"
 #include "latewarp_hud_witness.hpp"
 #include "latewarp_camera_capture.hpp"
+#include "latewarp_query_boundary.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include "../native-runtime/final_post.hpp"
 #include "../native-runtime/dx12_present.hpp"
@@ -355,6 +356,12 @@ void STDMETHODCALLTYPE hkTexGetDesc(ID3D11Texture2D* t, D3D11_TEXTURE2D_DESC* d)
         d->Width = logical & 0xffff; d->Height = logical >> 16;
     }
 }
+// Only installed for explicit Latewarp capture. Retain the exact context
+// before hooks become visible, including before the first Present binds gR.
+ComPtr<ID3D11DeviceContext> gWarpQueryContext;
+fc4native::NativeActiveQueries gWarpQueries;
+using WarpQueryFn=void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Asynchronous*);
+WarpQueryFn oWarpBegin{},oWarpEnd{};
 std::atomic<DWORD> gOwner{0};
 thread_local int tInside = 0; // >0: mod work or original Present in progress on this thread
 BCRYPT_ALG_HANDLE gSha{};
@@ -394,7 +401,8 @@ struct Render {
     LatewarpCameraCapture warpCamera;
     unsigned warpCameraLogs{};
     unsigned warpCaptureLogs{};
-    bool warpComposePending{};
+    bool warpComposePending{},warpBoundaryRefused{};
+    unsigned warpBoundaryLogs{};
     // Pass 251: what an armed frame without publication drew (owner: the
     // "filter" vanishes for seconds when firing = misses -> fallback).
     ID3D11PixelShader* framePs[24]{}; UINT framePsCount{}, frameDraws{};
@@ -671,6 +679,31 @@ bool onRender(ID3D11DeviceContext* c) noexcept {
 }
 
 struct Inside { Inside() noexcept { ++tInside; } ~Inside() { --tInside; } };
+// Track even internal timing queries, and even before the first Present.
+// Never claim independent simulation or ignore a foreign-thread boundary.
+void STDMETHODCALLTYPE hkWarpBegin(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noexcept {
+    if(c==gWarpQueryContext.Get()&&!gDead.load(std::memory_order_relaxed)){
+        if(gOwner.load(std::memory_order_acquire)&&!owner())gWarpQueries.opaqueExecution();
+        gWarpQueries.begin(a);
+    }
+    oWarpBegin(c,a);
+}
+void STDMETHODCALLTYPE hkWarpEnd(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noexcept {
+    oWarpEnd(c,a);
+    if(c==gWarpQueryContext.Get()&&!gDead.load(std::memory_order_relaxed)){
+        if(gOwner.load(std::memory_order_acquire)&&!owner())gWarpQueries.opaqueExecution();
+        gWarpQueries.end(a);
+    }
+}
+bool warpQueryReady(std::uint64_t& epoch) noexcept {
+    return gR&&owner()&&!gR->warpBoundaryRefused&&
+        latewarpQueryBoundary(gR->ctx.Get(),gWarpQueryContext.Get(),gWarpQueries,epoch);
+}
+void rejectWarpBoundary() noexcept {
+    gR->warpBoundaryRefused=true;gR->warpCapture.invalidate();
+    if(!gR->warpCamera.pending())gR->warpCamera.invalidate();
+    gR->warpComposePending=false;
+}
 
 // Bindings touched by the runtime's own compute pass, saved and restored by
 // hand. No SwapDeviceContextState in the middle of the game's frame: in game,
@@ -2295,6 +2328,7 @@ void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
 // is left in its default state (D3D11 spec), as after ClearState.
 PFN_ExecuteCommandList oExecuteCommandList{};
 void STDMETHODCALLTYPE hkExecuteCommandList(ID3D11DeviceContext* c, ID3D11CommandList* list, BOOL restore) {
+    if(list&&c==gWarpQueryContext.Get()&&!gDead.load(std::memory_order_relaxed))gWarpQueries.opaqueExecution();
     warpTailOpaque(c);
     if(gCfg.latewarpCapture&&onRender(c)&&list)gR->warpCamera.noteCommandList(c);
     oExecuteCommandList(c, list, restore);
@@ -2522,9 +2556,12 @@ void captureWarpCandidate(ID3D11Texture2D* scene,LatewarpCapture::Seam seam) noe
     if(!gCfg.latewarpCapture||!gR->published||!gR->motionSeen||!gR->lastChainOurs||!gR->lastChain||
        !scene||gDx12.load(std::memory_order_relaxed)||gPostFinal.load(std::memory_order_relaxed))return;
     Inside inside;
+    std::uint64_t epoch=0;
+    if(!warpQueryReady(epoch)){rejectWarpBoundary();return;}
     ComPtr<ID3D11Texture2D> back;
     if(FAILED(gR->lastChain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()))))return;
     gR->warpCapture.capture(gR->ctx.Get(),scene,back.Get(),gR->depth.Get(),gR->motion.Get(),gR->frameNo,seam,realDesc);
+    if(!gWarpQueries.clearSince(epoch))rejectWarpBoundary();
 }
 void observeWarpCamera() noexcept {
     if(!gCfg.latewarpCapture||gR->warpCamera.pending()||!gR->mainBound||
@@ -2543,11 +2580,25 @@ void observeWarpCamera() noexcept {
     gR->ctx1->VSGetConstantBuffers1(0,1,cb.GetAddressOf(),&first,&count);
     if(!cb||first||count<58)return;
     Inside inside;
+    std::uint64_t epoch=0;
+    if(!warpQueryReady(epoch)){rejectWarpBoundary();return;}
     gR->warpCamera.begin(c,cb.Get(),gR->frameNo,gR->width,gR->height);
+    if(!gWarpQueries.clearSince(epoch))rejectWarpBoundary();
 }
 void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     if(!gCfg.latewarpCapture)return;
     Inside inside;
+    std::uint64_t epoch=0;
+    if(!warpQueryReady(epoch)){
+        rejectWarpBoundary();
+        if(gR->warpBoundaryLogs++<8){
+            char line[128];std::snprintf(line,sizeof(line),"latewarp_boundary_refused query_loss=%u query_clear=%d candidate_only\r\n",
+                gWarpQueries.lossMask(),gWarpQueries.clear()?1:0);logRaw(line);
+        }
+        // Per-frame refusal may recover on a new frame. Sticky observer loss
+        // is never reset at Present, resize or option change.
+        gR->warpBoundaryRefused=false;return;
+    }
     LatewarpHudWitness::Report hud{};
     const auto hudResult=gR->warpHud.poll(gR->ctx.Get(),hud);
     if(hudResult!=LatewarpHudWitness::Status::none&&hudResult!=LatewarpHudWitness::Status::pending){
@@ -2568,7 +2619,7 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
             static_cast<unsigned long long>(witnessFrame),int(witness),lateUpdates,lateDiscards,decoded?1:0);logRaw(line);
     }
     ComPtr<ID3D11Texture2D> back;
-    const bool paired=gR->published&&!gR->backendFailed&&
+    const bool paired=gWarpQueries.clearSince(epoch)&&gR->published&&!gR->backendFailed&&
         !gDx12.load(std::memory_order_relaxed)&&!gPostFinal.load(std::memory_order_relaxed)&&
         SUCCEEDED(chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf())))&&
         gR->warpCapture.finish(gR->ctx.Get(),back.Get(),gR->frameNo,realDesc);
@@ -2581,13 +2632,14 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
             gR->warpCapture.tailDraws(),gR->warpCapture.tailOpaque()?1:0,gR->warpCapture.hudSourceCandidate()?1:0);logRaw(line);
     }
     // At most two readback attempts per process, no waits or game writes.
-    if(paired&&gR->warpCapture.hudSourceCandidate()&&!gR->warpHud.pending()&&gR->warpHudAttempts<2){
+    if(paired&&gWarpQueries.clearSince(epoch)&&gR->warpCapture.hudSourceCandidate()&&!gR->warpHud.pending()&&gR->warpHudAttempts<2){
         ++gR->warpHudAttempts;gR->warpHud.begin(gR->ctx.Get(),gR->warpCapture,gR->frameNo);
     }
     // Sample the same source at the final boundary, never fabricate input.
-    gR->warpCamera.seal(gR->ctx.Get(),gR->frameNo,paired);
+    gR->warpCamera.seal(gR->ctx.Get(),gR->frameNo,paired&&gWarpQueries.clearSince(epoch));
+    if(!gWarpQueries.clearSince(epoch)){gR->warpCamera.invalidate();gR->warpHud.invalidate();}
     // No warp evaluation or publication until real late camera and HUD contract.
-    gR->warpCapture.invalidate();gR->warpComposePending=false;
+    gR->warpCapture.invalidate();gR->warpComposePending=false;gR->warpBoundaryRefused=false;
 }
 void subresPrepare() noexcept; // Pass 271
 // Engine motion pass: capture depth SRV + reprojection constants (GPU copy).
@@ -3662,7 +3714,10 @@ void swapPublishedScene() noexcept {
 void restoreConstants() noexcept;
 void observeWarpTail() noexcept {
     if(!gCfg.latewarpCapture||gR->warpCapture.state()!=LatewarpCapture::State::candidate)return;
-    Inside inside;gR->warpCapture.noteDraw(gR->ctx.Get(),gR->fsDraw,realDesc);
+    Inside inside;std::uint64_t epoch=0;
+    if(!warpQueryReady(epoch)){rejectWarpBoundary();return;}
+    gR->warpCapture.noteDraw(gR->ctx.Get(),gR->fsDraw,realDesc);
+    if(!gWarpQueries.clearSince(epoch))rejectWarpBoundary();
 }
 void afterDraw() noexcept {
     if (gR->warpComposePending) {
@@ -4623,7 +4678,12 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
         {dv[23], reinterpret_cast<void*>(&hkCreateSamplerState), reinterpret_cast<void**>(&oCreateSamplerState)},
         {dv[27], reinterpret_cast<void*>(&hkCreateDeferredContext), reinterpret_cast<void**>(&oCreateDeferredContext)},
         {fv[10], reinterpret_cast<void*>(&hkCreateSwapChain), reinterpret_cast<void**>(&oCreateSwapChain)},
+        // Optional trailing hooks: keep ordinary DLSS's original hook set.
+        {cv[27], reinterpret_cast<void*>(&hkWarpBegin), reinterpret_cast<void**>(&oWarpBegin)},
+        {cv[28], reinterpret_cast<void*>(&hkWarpEnd), reinterpret_cast<void**>(&oWarpEnd)},
     };
+    const unsigned hookCount=unsigned(sizeof(hooks)/sizeof(hooks[0]))-(cfg.latewarpCapture?0u:2u);
+    if(cfg.latewarpCapture)gWarpQueryContext=ctx;
     // DLSS Quality only: ID3D11Texture2D::GetDesc (vtable 10), located on a
     // throwaway texture of this device.
     void* texGetDesc = nullptr;
@@ -4638,8 +4698,8 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
     }
     unsigned created = 0;
     auto rollback = [&]() noexcept { for (unsigned i = 0; i < created; ++i) MH_RemoveHook(hooks[i].target); gDead = true; return E_FAIL; };
-    for (const auto& h : hooks) { if (MH_CreateHook(h.target, h.detour, h.original) != MH_OK) return rollback(); ++created; }
-    for (const auto& h : hooks) if (MH_QueueEnableHook(h.target) != MH_OK) return rollback();
+    for (unsigned i=0;i<hookCount;++i) { const auto& h=hooks[i];if (MH_CreateHook(h.target, h.detour, h.original) != MH_OK) return rollback(); ++created; }
+    for (unsigned i=0;i<hookCount;++i) if (MH_QueueEnableHook(hooks[i].target) != MH_OK) return rollback();
     if (MH_ApplyQueued() != MH_OK) return rollback();
     if (cfg.quality) (void)fromAoLibrary(nullptr); // Pass 233: hook HBAO+ RenderAO now if its DLL is loaded
     if (chain && !hookChainOnce(chain)) return E_FAIL;
