@@ -564,10 +564,12 @@ bool guardedAddRows() noexcept {
 #endif
 }
 
+void ensureTileRegistered(void* self);
 uint64_t __fastcall hkBuild(void* self, uint64_t flag) {
     const auto* count = reinterpret_cast<const volatile uint32_t*>(gBase + kRvaRowCount);
     const uint32_t before = *count;
     const uint64_t r = oBuild(self, flag);
+    ensureTileRegistered(self); // dispatcher now initialized, before first update
     const uint32_t after = *count;
     if (!gBroken.load() && after > before) {
         if (guardedAddRows()) logLine("menu_rows_added game_rows=%u total=%u", after - before, *count);
@@ -774,6 +776,7 @@ void __fastcall hkTile(void* page, void* a, void* b, void* c) {
     logLine("menu_tile_opened");
     gTileRequestPage=page;
     gUserHandler(page, a, b, c);
+    if(gTileRequestPage==page)logLine("menu_tile_unconsumed native_handler_did_not_build");
     gTileRequestPage=nullptr;
 }
 uint64_t __fastcall hkUser(void* self, uint64_t flag) {
@@ -798,11 +801,13 @@ void ensureTileRegistered(void* self) {
     if (!self || *static_cast<void**>(self)!=&gTable[0] || gBroken.load())return;
     void* dispatcher = *reinterpret_cast<void**>(static_cast<char*>(self) + 8);
     if (!dispatcher) return;
-    Registered* free = nullptr;
+    Registered* free = nullptr;Registered* old=nullptr;
     for (auto& r : gRegistered) {
         if (r.page == self && r.dispatcher == dispatcher) return;
-        if (!free && (!r.page || r.page == self)) free = &r;
+        if (r.page==self&&!old)old=&r;
+        if (!r.page&&!free)free=&r;
     }
+    if(old)free=old; // replace stale dispatcher record, never call a destroyed dispatcher
     if (!free) {
         static unsigned refused=0;
         if(refused<4){++refused;logLine("menu_tile_registration_refused capacity");}
@@ -1439,6 +1444,38 @@ unsigned scanOnce(bool smallOnly) noexcept {
     gLastScanned = scanned;
     return hits;
 }
+// The former full pass blocked discovery of new small page objects
+// for 10-20 seconds in the owner's T106 log. Keep that discovery fast,
+// and scan larger allocations in bounded slices with a forward overlap
+// for signatures/objects crossing the chunk boundary.
+constexpr size_t kLargeChunk=16ull*1024*1024,kLargeBudget=64ull*1024*1024,kLargeOverlap=64ull*1024;
+static_assert(kCfgEnd<kLargeOverlap&&kWeaponSize<kLargeOverlap&&kEngEnd<kLargeOverlap&&kDecalEnd<kLargeOverlap);
+unsigned scanLargeSlice(bool& wrapped) noexcept {
+    static uintptr_t cursor=0x10000;
+    constexpr uintptr_t end=0x7FFFFFFF0000ull;
+    const uintptr_t vtable=uintptr_t(gBase+kRvaVtable),vtable2=uintptr_t(gBase+kRvaVtable2),mine=uintptr_t(&gTable[0]);
+    size_t budget=kLargeBudget;unsigned hits=0;
+    wrapped=false;
+    for(unsigned queries=0;queries<4096&&budget;){
+        if(cursor>=end){cursor=0x10000;wrapped=true;break;}
+        MEMORY_BASIC_INFORMATION m{};
+        ++queries;
+        if(VirtualQuery(reinterpret_cast<void*>(cursor),&m,sizeof(m))!=sizeof(m)){cursor=0x10000;wrapped=true;break;}
+        const uintptr_t base=uintptr_t(m.BaseAddress),limit=base+m.RegionSize;
+        if(limit<=cursor||base>cursor){cursor=0x10000;wrapped=true;break;}
+        if(m.State!=MEM_COMMIT||m.Type!=MEM_PRIVATE||!readable(m.Protect)||m.RegionSize<=kSmallRegion){
+            cursor=limit;continue;
+        }
+        const size_t remain=size_t(limit-cursor);
+        size_t core=remain<kLargeChunk?remain:kLargeChunk;
+        if(core>budget)core=budget;
+        const size_t tail=remain-core<kLargeOverlap?remain-core:kLargeOverlap;
+        hits+=guardedScan(reinterpret_cast<uintptr_t*>(cursor),(core+tail)/sizeof(uintptr_t),vtable,vtable2,mine);
+        gLastScanned+=core+tail;
+        cursor+=core;budget-=core;
+    }
+    return hits;
+}
 DWORD WINAPI scanThread(void*) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE);
     Sleep(5000);
@@ -1448,9 +1485,10 @@ DWORD WINAPI scanThread(void*) {
     static const char* const kTileNames[3] = {"profile", "pause", "pause_dlc"};
     for (unsigned round = 0;; ++round) {
         for (int i = 0; i < 3; ++i) if (!tiles[i]) tiles[i] = guardedInsertTile(kTilePages[i], kTileNames[i]);
-        const bool full = round % 60 == 0;
+        bool full=false;
         LARGE_INTEGER a{}, b{}, f{}; QueryPerformanceCounter(&a);
-        const unsigned hits = scanOnce(!full);
+        unsigned hits = scanOnce(true);
+        hits+=scanLargeSlice(full);
         QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f);
         if (hits) gPages += hits;
         {

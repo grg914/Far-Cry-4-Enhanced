@@ -541,7 +541,7 @@ private:
         expansion_=NrMotionExpand12{};
         postGuides_=PostGuides12{};
         motion_.Reset();intermediate_.Reset();postDepth_.Reset();nrRaw_.Reset();nrProxy_.Reset();nrWhite_.Reset();nrSmallBase_.Reset();nrSmallAnswer_.Reset();nrRaw2_.Reset();nrPassInput_.Reset();nrSecond_=NrHdrGuard12{};nrPassClamp_=NrHdrGuard12{};nrGuard_=NrHdrGuard12{};nrEncoder_=NrHdrGuard12{};nrMeter_=NrHdrGuard12{};nrDown_=NrHdrGuard12{};nrResidual_=NrHdrGuard12{};
-        nrReadback_.Reset();nrPrior_.clear();nrAuditFrame_=0;nrLayout_={};nrReadbackBytes_=0;
+        nrReadback_.Reset();nrFirstReadback_.Reset();nrPrior_.clear();nrAuditFrame_=0;nrLayout_={};nrReadbackBytes_=0;
         first_=true;return modules(true);
     }
     static void note(const char* line) noexcept {
@@ -757,13 +757,16 @@ private:
         D3D12_RESOURCE_DESC b{};b.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;b.Width=nrReadbackBytes_;
         b.Height=b.DepthOrArraySize=b.MipLevels=b.SampleDesc.Count=1;b.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         return SUCCEEDED(d->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&b,D3D12_RESOURCE_STATE_COPY_DEST,
-            nullptr,IID_PPV_ARGS(nrReadback_.GetAddressOf())));
+            nullptr,IID_PPV_ARGS(nrReadback_.GetAddressOf())))&&
+            (passes_!=2||SUCCEEDED(d->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&b,D3D12_RESOURCE_STATE_COPY_DEST,
+                nullptr,IID_PPV_ARGS(nrFirstReadback_.GetAddressOf()))));
     }
-    bool copyRawNr(ID3D12GraphicsCommandList* l,ID3D12Resource* raw) noexcept {
+    bool copyRawNr(ID3D12GraphicsCommandList* l,ID3D12Resource* raw,bool firstPass=false) noexcept {
         if(!qualifyNr_)return true;
-        if(!l||!raw||!nrReadback_)return false;
+        auto* readback=firstPass?nrFirstReadback_.Get():nrReadback_.Get();
+        if(!l||!raw||!readback)return false;
         D3D12_TEXTURE_COPY_LOCATION src{},dst{};src.pResource=raw;src.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        dst.pResource=nrReadback_.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;dst.PlacedFootprint=nrLayout_;
+        dst.pResource=readback;dst.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;dst.PlacedFootprint=nrLayout_;
         transition(l,raw,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_SOURCE);
         l->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
         transition(l,raw,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -773,12 +776,20 @@ private:
         if(!nrReadback_||!nrRaw_||nrAuditFrame_>=12)return false;
         const auto desc=nrRaw_->GetDesc();const size_t count=size_t(desc.Width)*desc.Height;
         std::vector<std::uint16_t> current(count*4);
-        void* mapped=nullptr;D3D12_RANGE read{0,SIZE_T(nrReadbackBytes_)},written{0,0};
-        if(FAILED(nrReadback_->Map(0,&read,&mapped)))return false;
-        if(!mapped){nrReadback_->Unmap(0,&written);return false;}
-        for(UINT y=0;y<desc.Height;++y)std::memcpy(current.data()+size_t(y)*size_t(desc.Width)*4,
-            static_cast<const unsigned char*>(mapped)+nrLayout_.Offset+size_t(y)*nrLayout_.Footprint.RowPitch,size_t(desc.Width)*8);
-        nrReadback_->Unmap(0,&written);
+        auto readPixels=[&](ID3D12Resource* buffer){
+            if(!buffer)return false;
+            void* mapped=nullptr;D3D12_RANGE read{0,SIZE_T(nrReadbackBytes_)},written{0,0};
+            if(FAILED(buffer->Map(0,&read,&mapped)))return false;
+            if(!mapped){buffer->Unmap(0,&written);return false;}
+            for(UINT y=0;y<desc.Height;++y)std::memcpy(current.data()+size_t(y)*size_t(desc.Width)*4,
+                static_cast<const unsigned char*>(mapped)+nrLayout_.Offset+size_t(y)*nrLayout_.Footprint.RowPitch,size_t(desc.Width)*8);
+            buffer->Unmap(0,&written);return true;
+        };
+        if(passes_==2){
+            NrMetrics first{};
+            if(!readPixels(nrFirstReadback_.Get())||!nrMetrics(current,{},unsigned(desc.Width),desc.Height,0,false,true,first)||!first.lit)return false;
+        }
+        if(!readPixels(nrReadback_.Get()))return false;
         const bool compare=nrAuditFrame_%3!=0;
         const unsigned shift=nrAuditFrame_>=10?(post_?15u:10u):0u;
         NrMetrics m{};
@@ -839,6 +850,7 @@ private:
         };
         if(!evaluateModel(p,nr_,modelInput,raw,nrGuard_))return false;
         if(passes_==2){
+            if(!copyRawNr(list,raw,true))return false;
             auto* next=nrPassInput_.Get();auto* answer=nrRaw2_.Get();
             if(!next||!answer||!photometric_||!nr2_||nr2_==nr_||!nrMap2_||nrMap2_==p)return false;
             transition(list,next,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -906,7 +918,7 @@ private:
     NVSDK_NGX_Parameter* nrMap_{},*srMap_{},*warpMap_{},*nrMap2_{};NVSDK_NGX_Handle* nr_{},*sr_{},*warp_{},*nr2_{};
     alignas(16) std::array<std::array<float,16>,4> warpMatrices_{};
     unsigned warpFrame_{},warpPendingFrame_{};bool warpDiscovered_{};
-    ComPtr<ID3D12Resource> nrReadback_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT nrLayout_{};
+    ComPtr<ID3D12Resource> nrReadback_,nrFirstReadback_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT nrLayout_{};
     UINT64 nrReadbackBytes_{};unsigned nrAuditFrame_{};std::vector<std::uint16_t> nrPrior_;
     bool qualifyNr_{},continuousNr_{},photometric_{},reduced_{},deferred_{};
     unsigned modelPreset_{},passes_{1};

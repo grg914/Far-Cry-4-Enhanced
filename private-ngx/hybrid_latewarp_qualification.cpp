@@ -132,17 +132,24 @@ template<class Pixel> Score rotationScore(const std::vector<Pixel>& scene,const 
 }
 }
 int wmain(int argc,wchar_t** argv) {
-    if((argc!=6&&argc!=7)||std::wcscmp(argv[1],L"--confirm-authorized-hybrid-warp-use"))return 2;
-    const bool fp16=argc==7&&!std::wcscmp(argv[6],L"--fp16");
-    const bool photoReset=argc==7&&!std::wcscmp(argv[6],L"--nr-photo-reset");
-    const bool photoContinuous=argc==7&&!std::wcscmp(argv[6],L"--nr-photo-continuous");
+    if((argc!=6&&argc!=7&&argc!=10)||std::wcscmp(argv[1],L"--confirm-authorized-hybrid-warp-use"))return 2;
+    const bool fp16=argc>=7&&!std::wcscmp(argv[6],L"--fp16");
+    const bool photoReset=argc>=7&&!std::wcscmp(argv[6],L"--nr-photo-reset");
+    const bool photoContinuous=argc>=7&&!std::wcscmp(argv[6],L"--nr-photo-continuous");
     const bool photometric=photoReset||photoContinuous;
-    const bool resetOnly=photoReset||(argc==7&&!std::wcscmp(argv[6],L"--nr-reset-only"));
-    const bool continuous=photoContinuous||(argc==7&&!std::wcscmp(argv[6],L"--nr-continuous"));
+    const bool resetOnly=photoReset||(argc>=7&&!std::wcscmp(argv[6],L"--nr-reset-only"));
+    const bool continuous=photoContinuous||(argc>=7&&!std::wcscmp(argv[6],L"--nr-continuous"));
     const bool temporal=resetOnly||continuous;
-    if(argc==7&&!fp16&&!temporal)return 2;
+    if(argc>=7&&!fp16&&!temporal)return 2;
+    unsigned preset=0,passes=1;bool deferred=false;
+    if(argc==10){
+        if(!photometric||std::wcslen(argv[7])!=1||argv[7][0]<L'0'||argv[7][0]>L'2'||
+           std::wcslen(argv[8])!=1||argv[8][0]<L'1'||argv[8][0]>L'2')return 2;
+        preset=unsigned(argv[7][0]-L'0');passes=unsigned(argv[8][0]-L'0');
+        if(!std::wcscmp(argv[9],L"deferred"))deferred=true;else if(std::wcscmp(argv[9],L"direct"))return 2;
+    }
     const bool sr=!std::wcscmp(argv[2],L"sr"),pre=!std::wcscmp(argv[2],L"pre"),post=!std::wcscmp(argv[2],L"post");
-    if((!sr&&!pre&&!post)||(fp16&&!sr)||(temporal&&sr))return 2; // first HDR capability probe: SR-only
+    if((!sr&&!pre&&!post)||(fp16&&!sr)||(temporal&&sr)||(deferred&&!pre))return 2; // first HDR capability probe: SR-only
     if(!SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_PROJECT_GUID",argv[3])||
        !SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_HYBRID_RUNTIME",argv[4])||
        !SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_DATA",argv[5])||
@@ -166,7 +173,7 @@ int wmain(int argc,wchar_t** argv) {
         d.GetAddressOf(),nullptr,c.GetAddressOf())))return 2;
     if(photometric)setNrGuardPreferences(4,6,1); // explicit full-mix/100% bound probe
     else setNrGuardPreferences(1,1,1);
-    auto* backend=temporal?createHybridNrTemporalQualification(post,continuous,photometric):sr?createHybridSrBackend(false):pre?createHybridPreBackend(false):createHybridPostBackend(false);
+    auto* backend=temporal?createHybridNrTemporalQualification(post,continuous,photometric,preset,passes,deferred):sr?createHybridSrBackend(false):pre?createHybridPreBackend(false):createHybridPostBackend(false);
     if(!backend)return 2;
     std::array<ComPtr<Texture>,4> t;
     const DXGI_FORMAT sf[]{DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT};

@@ -237,14 +237,14 @@ bool reducedPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
         if(i<3&&FAILED(d->CreateShaderResourceView(t[i].Get(),nullptr,sr[i].GetAddressOf())))return false;
         if((i==1||i==3)&&FAILED(d->CreateUnorderedAccessView(t[i].Get(),nullptr,ur[i/2].GetAddressOf())))return false;
     }
-    D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(NrGuardParameters);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    D3D11_BUFFER_DESC bd{};struct Params{NrGuardParameters p;float x,y,z,w;};bd.ByteWidth=sizeof(Params);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     ComPtr<ID3D11Buffer> cb;if(FAILED(d->CreateBuffer(&bd,nullptr,cb.GetAddressOf())))return false;
     const auto p=nrGuardParameters(nrGuardPack(4,6,1));
-    auto run=[&](unsigned phase,P* dst,UINT dw,UINT dh){
-        c->UpdateSubresource(cb.Get(),0,nullptr,&p,0,0);c->CSSetConstantBuffers(0,1,cb.GetAddressOf());
+    auto run=[&](unsigned phase,P* dst,UINT dw,UINT dh,float x=0.f,float y=0.f){
+        const Params constants{p,x,y,0,0};c->UpdateSubresource(cb.Get(),0,nullptr,&constants,0,0);c->CSSetConstantBuffers(0,1,cb.GetAddressOf());
         ID3D11ShaderResourceView* reads[]{sr[0].Get(),phase?sr[1].Get():nullptr,phase?sr[2].Get():nullptr};
-        c->CSSetShaderResources(0,3,reads);c->CSSetUnorderedAccessViews(0,1,ur[phase].GetAddressOf(),nullptr);
-        c->CSSetShader(shader[phase].Get(),nullptr,0);c->Dispatch(1,1,1);c->ClearState();c->CopyResource(t[4+phase].Get(),t[phase?3:1].Get());
+        c->CSSetShaderResources(0,3,reads);c->CSSetUnorderedAccessViews(0,1,ur[phase?1:0].GetAddressOf(),nullptr);
+        c->CSSetShader(shader[phase].Get(),nullptr,0);c->Dispatch(1,1,1);c->ClearState();c->CopyResource(t[phase?5:4].Get(),t[phase?3:1].Get());
         D3D11_MAPPED_SUBRESOURCE map{};if(FAILED(c->Map(t[4+phase].Get(),0,D3D11_MAP_READ,0,&map)))return false;
         bool ok=map.pData&&map.RowPitch>=dw*sizeof(P);
         if(ok)for(UINT y=0;y<dh;++y)std::memcpy(dst+y*dw,static_cast<const unsigned char*>(map.pData)+y*map.RowPitch,dw*sizeof(P));
@@ -254,12 +254,13 @@ bool reducedPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
     // First area is [0,1.5]^2, exact weights 1,.5,.5,.25.
     if(std::abs(reducedBase[0][0]-(original[0][0]+.5f*original[1][0]+.5f*original[w][0]+.25f*original[w+1][0])/2.25f)>1e-6f)return false;
     c->UpdateSubresource(t[2].Get(),0,nullptr,reducedBase.data(),sw*sizeof(P),0);
-    if(!run(1,out.data(),w,h)||out!=original)return false;
+    if(!run(1,out.data(),w,h)||out!=original||!run(2,out.data(),w,h,.25f,-.25f)||out!=original)return false;
     answer=reducedBase;for(auto& px:answer)if(px[0]>=0)px[0]+=.04f;
     c->UpdateSubresource(t[2].Get(),0,nullptr,answer.data(),sw*sizeof(P),0);
     if(!run(1,out.data(),w,h)||out[0]!=original[0]||out[w*h-1][0]<=original[w*h-1][0])return false;
     for(unsigned i=0;i<w*h;++i)if(out[i][3]!=original[i][3]||!std::isfinite(out[i][0])||
        std::abs(out[i][0]-original[i][0])>.04001f)return false;
+    if(!run(2,out.data(),w,h,.25f,-.25f)||out[0]!=original[0]||out[w*h-1][0]<=original[w*h-1][0])return false;
     std::puts("NR reduced Post-SR: area base, identity residual, full-resolution detail and alpha passed.");
     return true;
 }
