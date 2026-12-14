@@ -1,5 +1,7 @@
 # Mandatory private NGX validation gates
 
+GPT T98 · grg914/gpt-test. T97 6999920, CI 49230051264 en échec sur Windows PowerShell 5.1. Out-String coupait la ligne de test entre la valeur et FPS. Vérifier les trois messages originaux avant mise en page. Aucune modification du rendu ni réduction des contrôles. Vérifier la CI du HEAD.
+
 Owner requirement, 2026-12-05: prevent repeatable software regressions before game trials. Do not use the owner's play session as a compiler or basic code-review substitute.
 
 ## Régressions gpt-test T97

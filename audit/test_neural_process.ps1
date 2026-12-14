@@ -184,7 +184,11 @@ $trace=@(
     'pacing path=native backend=none mix=0 output=dx12_hdr applied=1 frames=120 fps=90.00 p50_ms=10.000 p95_ms=15.000 p99_ms=16.000 max_ms=22.000',
     'pacing path=native backend=none mix=0 output=dx12_hdr applied=1 frames=120 fps=80.00 p50_ms=11.000 p95_ms=15.000 p99_ms=17.000 max_ms=25.000',
     'pacing path=scaled backend=post mix=25 output=game applied=-1 frames=120 fps=10.00 p50_ms=110.000 p95_ms=15.000 p99_ms=17.000 max_ms=25.000')
-$msg=(Write-FC4PresentReport $trace 6>&1 | Out-String)
+# Windows PowerShell 5.1 wraps Out-String at the host width (including
+# between a number and its unit). Inspect the original information records.
+$messages=@(Write-FC4PresentReport $trace 6>&1 | ForEach-Object { $_.ToString() })
+if ($messages.Count -ne 3) {throw 'Expected one pacing and two latency records.'}
+$msg=$messages -join [Environment]::NewLine
 if ($msg -notmatch 'native / none / NR 0% / dx12_hdr / Reflex On.*80[.,]00 FPS.*P99 17[.,]00' -or
     $msg -notmatch 'armed / Reflex On, n=2.*12[.,]0 ms' -or $msg -notmatch 'native / Reflex On, n=1.*8[.,]0 ms' -or
     $msg -match '90[.,]00 FPS|Boost|scaled') { throw "Presentation grouping regression: $msg" }

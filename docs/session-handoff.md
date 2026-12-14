@@ -1,5 +1,7 @@
 # Point de reprise inter-conversations — Far Cry 4 Enhanced
 
+GPT T98 · grg914/gpt-test. T97 6999920, CI 49230051264 en échec sur Windows PowerShell 5.1. Out-String coupait la ligne de test entre la valeur et FPS. Vérifier les trois messages originaux avant mise en page. Aucune modification du rendu ni réduction des contrôles. Vérifier la CI du HEAD.
+
 GPT T97 · 14 décembre 2026 · grg914/gpt-test. Base T96 00d7a85, CI 1217 / 49229072253 vérifiée 5/5, 81 tests Windows exécutés dont DirectComposition WARP et rendu sans SR. T97 ajoute les séries de 120 intervalles de présentation, les statistiques de latence du mode natif et les contrôles CTest de la compilation privée. Voir docs/evidence/t96-coherence.md. Vérifier la CI de cette révision. Aucun test RTX ou jeu. Ni historique NR continu ni publication de Frame Warp activés.
 
 GPT T96 · 14 décembre 2026 · grg914/gpt-test. Base T95 05d7c73, CI 1216 / 49226556516 vérifiée 5/5. Mode natif avec Reflex classique et compteur indépendants du DLSS. Deux listes D3D12 ordonnées suppriment l’attente CPU intermédiaire. T92 compare aussi les sorties et souligne les écarts de luminosité. Tests WARP de présentation native, DirectComposition et pixels du filtre NR. Matrices invalides refusées. Voir docs/evidence/t96-coherence.md. Vérifier la CI du HEAD. Aucun essai RTX, jeu ni compilation NGX privée. Les couches natives HUD et premier plan et la pose indépendante manquent toujours. Frame Warp reste inactif.
