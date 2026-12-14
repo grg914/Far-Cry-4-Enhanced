@@ -2,6 +2,7 @@
 // Same-frame, read-only capture for future Frame Warp. No inferred UI alpha,
 // no generated camera or NGX call. A candidate is not a HUD-less proof.
 #include "latewarp_display_guides.hpp"
+#include "latewarp_historical_join.hpp"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cstdint>
@@ -39,6 +40,9 @@ struct WarpPresentationRoute {
         return dx12==b.dx12&&hdrRequested==b.hdrRequested&&finalPost==b.finalPost&&hdrCaptureActive==b.hdrCaptureActive;
     }
 };
+inline constexpr bool warpSdrFormat(DXGI_FORMAT f)noexcept {
+    return f==DXGI_FORMAT_R8G8B8A8_UNORM||f==DXGI_FORMAT_B8G8R8A8_UNORM;
+}
 class LatewarpCapture final {
     using Texture=ID3D11Texture2D;
     using Ptr=Microsoft::WRL::ComPtr<Texture>;
@@ -47,9 +51,10 @@ public:
     enum class State {empty,candidate,ambiguous,paired};
     enum class Seam {compose,engineEnlarge,finalBlit};
     static constexpr unsigned MaxHudLayers=4;
+    struct TailBlendEvidence {unsigned draws{},straight{},premultiplied{},other{};};
     void invalidate() noexcept {
         identity_.Reset();owner_.Reset();state_=State::empty;tailDraws_=capturedLayers_=0;
-        opaque_=published_=noHudQualified_=false;clearHudProducers();sourceRoles_=directRoles_=0;
+        opaque_=published_=noHudQualified_=false;clearHudProducers();sourceRoles_=directRoles_=0;tailBlend_={};
         for(auto& l:layers_){l.hash.fill(0);l.premultiplied=false;}
     }
     void release() noexcept {invalidate();before_.Reset();after_.Reset();depth_.Reset();motion_.Reset();for(auto& l:layers_)l.texture.Reset();}
@@ -103,6 +108,8 @@ public:
     Seam seam()const noexcept{return seam_;}
     WarpPresentationRoute presentationRoute()const noexcept{return presentationRoute_;}
     unsigned tailDraws()const noexcept{return tailDraws_;}
+    const std::array<TailBlendEvidence,3>& tailBlendEvidence()const noexcept{return tailBlend_;}
+    bool rgbaPublicationCandidate()const noexcept{return state_==State::paired&&format_==DXGI_FORMAT_R8G8B8A8_UNORM;}
     bool tailOpaque()const noexcept{return opaque_;}
     // All target-writing tail draws must qualify individually. Preserve
     // source snapshots in draw order; repeated use of the same original
@@ -144,7 +151,7 @@ public:
         for(unsigned i=0;i<8;++i)if(views[i]){++count;if(!i)rtv=views[i];views[i]->Release();}
         if(count!=1||!rtv||dsv)return;
         D3D11_RENDER_TARGET_VIEW_DESC rv{};rtv->GetDesc(&rv);
-        if(rv.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||rv.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||rv.Texture2D.MipSlice)return;
+        if(!warpSdrFormat(rv.Format)||rv.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||rv.Texture2D.MipSlice)return;
         Microsoft::WRL::ComPtr<ID3D11Resource> res;Ptr tex;rtv->GetResource(res.GetAddressOf());
         if(!res||FAILED(res.As(&tex)))return;
         D3D11_TEXTURE2D_DESC td{};describe(tex.Get(),&td);
@@ -173,11 +180,30 @@ public:
         }
         if(slot==8)return;
         if(tailDraws_!=0xffffffffu)++tailDraws_;
+        // Metadata only, including draws beyond the layer budget.
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> tailPs;c->PSGetShader(tailPs.GetAddressOf(),nullptr,nullptr);
+        unsigned char digest[32]{};UINT digestSize=sizeof(digest);
+        const auto role=tailPs&&SUCCEEDED(tailPs->GetPrivateData(kWarpTailShaderTag,&digestSize,digest))&&digestSize==sizeof(digest)?
+            historicalTailRole(digest):HistoricalTailRole::unknown;
+        auto& evidence=tailBlend_[role==HistoricalTailRole::tailA?0:role==HistoricalTailRole::tailB?1:2];
+        if(evidence.draws!=0xffffffffu){
+            ++evidence.draws;
+            Microsoft::WRL::ComPtr<ID3D11BlendState> blend;FLOAT factors[4]{};UINT mask=0;
+            c->OMGetBlendState(blend.GetAddressOf(),factors,&mask);
+            D3D11_BLEND_DESC bd{};if(blend)blend->GetDesc(&bd);
+            const auto& effective=bd.RenderTarget[bd.IndependentBlendEnable?slot:0];
+            const bool over=blend&&(mask&1u)&&!bd.AlphaToCoverageEnable&&effective.BlendEnable&&
+                effective.BlendOp==D3D11_BLEND_OP_ADD&&effective.DestBlend==D3D11_BLEND_INV_SRC_ALPHA&&
+                (effective.RenderTargetWriteMask&7u)==7u;
+            if(over&&effective.SrcBlend==D3D11_BLEND_SRC_ALPHA)++evidence.straight;
+            else if(over&&effective.SrcBlend==D3D11_BLEND_ONE)++evidence.premultiplied;
+            else ++evidence.other;
+        }
         if(tailDraws_>MaxHudLayers||capturedLayers_!=tailDraws_-1||opaque_||
            !fullscreenLike||bound!=1||slot!=0||dsv)return;
         auto& layer=layers_[capturedLayers_];
         D3D11_RENDER_TARGET_VIEW_DESC rv{};backView->GetDesc(&rv);
-        if(rv.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||rv.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||rv.Texture2D.MipSlice)return;
+        if(!warpSdrFormat(rv.Format)||rv.Format!=format_||rv.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||rv.Texture2D.MipSlice)return;
         D3D11_TEXTURE2D_DESC dst{};describe(identity_.Get(),&dst);
         UINT n=0;c->RSGetViewports(&n,nullptr);if(n!=1)return;
         D3D11_VIEWPORT vp{};c->RSGetViewports(&n,&vp);
@@ -196,13 +222,13 @@ public:
         }
         if(count!=1||!source)return;
         D3D11_SHADER_RESOURCE_VIEW_DESC sv{};source->GetDesc(&sv);
-        if(sv.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||sv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||
+        if(!warpSdrFormat(sv.Format)||sv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||
            sv.Texture2D.MostDetailedMip||sv.Texture2D.MipLevels!=1)return;
         Microsoft::WRL::ComPtr<ID3D11Resource> res;Ptr tex;source->GetResource(res.GetAddressOf());
         if(!res||res.Get()==identity_.Get()||FAILED(res.As(&tex)))return;
         D3D11_TEXTURE2D_DESC src{};describe(tex.Get(),&src);
         Microsoft::WRL::ComPtr<ID3D11Device> dev;c->GetDevice(dev.GetAddressOf());
-        if(!valid(src)||src.Format!=dst.Format||src.Width!=dst.Width||src.Height!=dst.Height||
+        if(!valid(src)||src.Format!=sv.Format||!warpSdrFormat(dst.Format)||src.Width!=dst.Width||src.Height!=dst.Height||
            std::uint64_t(src.Width)*src.Height>std::uint64_t(3840)*2160||
            !dev||!belongs(tex.Get(),dev.Get())||!allocate(dev.Get(),src,layer.texture))return;
         c->CopyResource(layer.texture.Get(),tex.Get());++capturedLayers_;
@@ -223,7 +249,7 @@ public:
            !belongs(scene,d.Get())||!belongs(depth,d.Get())||!belongs(motion,d.Get()))return false;
         D3D11_TEXTURE2D_DESC a{},b{},m{};
         describe(scene,&a);describe(depth,&b);describe(motion,&m);
-        if(!valid(a)||!valid(b)||!valid(m)||a.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||
+        if(!valid(a)||!valid(b)||!valid(m)||!warpSdrFormat(a.Format)||
            b.Format!=DXGI_FORMAT_R32_FLOAT||m.Format!=DXGI_FORMAT_R16G16_FLOAT||
            b.Width!=m.Width||b.Height!=m.Height||b.Width>a.Width||b.Height>a.Height)return false;
         if(!allocate(d.Get(),a,before_)||!allocate(d.Get(),a,after_)||
@@ -231,7 +257,7 @@ public:
         c->CopyResource(before_.Get(),scene);
         c->CopyResource(depth_.Get(),depth);c->CopyResource(motion_.Get(),motion);
         ++captureEpoch_;noHudQualified_=false;
-        identity_=scene;owner_=c;thread_=GetCurrentThreadId();frame_=frame;seam_=seam;presentationRoute_=route;state_=State::candidate;return true;
+        identity_=scene;owner_=c;thread_=GetCurrentThreadId();frame_=frame;seam_=seam;format_=a.Format;presentationRoute_=route;state_=State::candidate;return true;
     }
     bool finish(ID3D11DeviceContext* c,Texture* backbuffer,std::uint64_t frame,DescReader describe,WarpPresentationRoute route={}) noexcept {
         if(!route.sdrCandidate()||!presentationRoute_.same(route)||state_!=State::candidate||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!describe||!backbuffer||backbuffer!=identity_.Get()||frame!=frame_||owner_.Get()!=c||thread_!=GetCurrentThreadId()){
@@ -273,6 +299,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> owner_;DWORD thread_{};
     struct HudLayer {Ptr texture;std::array<unsigned char,32> hash{};bool premultiplied{};};
     std::array<HudLayer,MaxHudLayers> layers_{};
+    std::array<TailBlendEvidence,3> tailBlend_{};DXGI_FORMAT format_{DXGI_FORMAT_UNKNOWN};
     Ptr identity_,before_,after_,depth_,motion_;unsigned tailDraws_{},capturedLayers_{};bool opaque_{},published_{};std::uint64_t frame_{};Seam seam_{};WarpPresentationRoute presentationRoute_{};State state_{};
 };
 }

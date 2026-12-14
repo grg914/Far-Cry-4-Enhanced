@@ -24,7 +24,7 @@ struct WarpPublicationStamp {
 inline bool beginWarpPublication(ID3D11DeviceContext* c,ID3D11DeviceContext* observed,
     const fc4native::NativeActiveQueries& queries,const LatewarpCapture& cap,
     std::uint64_t frame,WarpPublicationStamp& stamp) noexcept {
-    if(stamp.frame||!cap.ownsPairedFrame(c,frame)||!cap.hudReadyForWarp())return false;
+    if(stamp.frame||!cap.rgbaPublicationCandidate()||!cap.ownsPairedFrame(c,frame)||!cap.hudReadyForWarp())return false;
     std::uint64_t epoch{};
     if(!latewarpQueryBoundary(c,observed,queries,epoch))return false;
     stamp={frame,cap.captureGeneration(),epoch};return true;
@@ -43,7 +43,7 @@ class LatewarpPresentPass final {
 public:
     bool submit(ID3D11DeviceContext* c,Backend& backend,const LatewarpCapture& cap,
                 const WarpLiveBoundary& boundary,QualifiedWarpMatrices& m,Ptr& composed) noexcept {
-        if(composed||!boundary.verified()||boundary.nativeWithoutSr||boundary.fp16Qualification||
+        if(composed||!cap.rgbaPublicationCandidate()||!boundary.verified()||boundary.nativeWithoutSr||boundary.fp16Qualification||
            boundary.poisonQualification||boundary.synchronousQualification||!cap.ownsPairedFrame(c,boundary.frame)||
            !cap.hudReadyForWarp()||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
         for(auto* a:{&m.targetView,&m.targetProjection,&m.renderedView,&m.renderedProjection})

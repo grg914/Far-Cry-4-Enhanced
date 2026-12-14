@@ -28,7 +28,7 @@ constexpr NrGuardParameters nrGuardParameters(std::uint32_t packed=41u) noexcept
 static_assert(sizeof(NrGuardParameters)==16,"four D3D12 root constants");
 inline std::array<float,4> guardedNrPixel(std::array<float,4> ref,std::array<float,4> raw,NrGuardParameters p=nrGuardParameters()) noexcept {
     for(unsigned k=0;k<3;++k)if(!std::isfinite(ref[k])||!std::isfinite(raw[k])||raw[k]==-65504.f)return ref;
-    const float peak=std::max({std::abs(ref[0]),std::abs(ref[1]),std::abs(ref[2])});
+    const float peak=(std::max)({std::abs(ref[0]),std::abs(ref[1]),std::abs(ref[2])});
     const float weight=p.strength*std::clamp((p.fadeEnd-peak)/(p.fadeEnd-p.fadeStart),0.f,1.f);
     for(unsigned k=0;k<3;++k){
         const float limit=p.limit*std::abs(ref[k]);

@@ -43,6 +43,8 @@ class LatewarpHudComposite final {
     using Texture=ID3D11Texture2D;
     using Ptr=Microsoft::WRL::ComPtr<Texture>;
 public:
+    // SDR SRVs decode RGBA or BGRA into logical RGBA; output is always
+    // RGBA8 UNORM (no BGRA typed UAV assumption). No sRGB reinterpretation.
     // Return a newly allocated private output, never modify inputs.
     // Context/thread ownership and absence of pending queries are the caller's
     // responsibility. Never call from a game hook until the live contract is proven.
@@ -63,14 +65,14 @@ private:
         if(!d||d->GetDeviceRemovedReason()!=S_OK)return false;
         D3D11_TEXTURE2D_DESC a{},b{};scene->GetDesc(&a);ui->GetDesc(&b);
         const auto format=hdr?DXGI_FORMAT_R16G16B16A16_FLOAT:DXGI_FORMAT_R8G8B8A8_UNORM;
-        if(!valid(a,format)||!valid(b,format)||a.Width!=b.Width||a.Height!=b.Height||!belongs(scene,d.Get())||!belongs(ui,d.Get()))return false;
-        UINT support=0;if(FAILED(d->CheckFormatSupport(a.Format,&support))||!(support&D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW))return false;
+        if(!valid(a,hdr)||!valid(b,hdr)||a.Width!=b.Width||a.Height!=b.Height||!belongs(scene,d.Get())||!belongs(ui,d.Get()))return false;
+        UINT support=0;if(FAILED(d->CheckFormatSupport(format,&support))||!(support&D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW))return false;
         const unsigned variant=(hdr?2u:0u)+(premultiplied?1u:0u);
         if(!prepare(d.Get(),variant))return false;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> s[2];
         if(FAILED(d->CreateShaderResourceView(scene,nullptr,s[0].GetAddressOf()))||
            FAILED(d->CreateShaderResourceView(ui,nullptr,s[1].GetAddressOf())))return false;
-        D3D11_TEXTURE2D_DESC dst{};dst.Width=a.Width;dst.Height=a.Height;dst.Format=a.Format;
+        D3D11_TEXTURE2D_DESC dst{};dst.Width=a.Width;dst.Height=a.Height;dst.Format=format;
         dst.MipLevels=dst.ArraySize=dst.SampleDesc.Count=1;dst.Usage=D3D11_USAGE_DEFAULT;
         dst.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
         Ptr output;Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> u;
@@ -94,9 +96,10 @@ private:
         if(d->GetDeviceRemovedReason()!=S_OK)return false;
         out=output;return true;
     }
-    static bool valid(const D3D11_TEXTURE2D_DESC& a,DXGI_FORMAT format) noexcept {
+    static bool valid(const D3D11_TEXTURE2D_DESC& a,bool hdr) noexcept {
         return a.Width&&a.Height&&a.Width<=16384&&a.Height<=16384&&a.MipLevels==1&&a.ArraySize==1&&
-            a.SampleDesc.Count==1&&!a.SampleDesc.Quality&&a.Format==format&&
+            a.SampleDesc.Count==1&&!a.SampleDesc.Quality&&(hdr?a.Format==DXGI_FORMAT_R16G16B16A16_FLOAT:
+                (a.Format==DXGI_FORMAT_R8G8B8A8_UNORM||a.Format==DXGI_FORMAT_B8G8R8A8_UNORM))&&
             a.Usage==D3D11_USAGE_DEFAULT&&(a.BindFlags&D3D11_BIND_SHADER_RESOURCE);
     }
     static bool belongs(Texture* t,ID3D11Device* d) noexcept {

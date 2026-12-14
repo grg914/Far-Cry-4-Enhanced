@@ -42,14 +42,17 @@ public:
         if(!a.Width||!a.Height||std::uint64_t(a.Width)*a.Height>uint64_t(3840)*2160)return false;
         for(unsigned i=0;i<=nativeIndex;++i){
             auto* s=src[i];D3D11_TEXTURE2D_DESC b{};s->GetDesc(&b);Microsoft::WRL::ComPtr<ID3D11Device> dev;s->GetDevice(dev.GetAddressOf());
-            if(dev.Get()!=d.Get()||b.Width!=a.Width||b.Height!=a.Height||b.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||
+            if(dev.Get()!=d.Get()||b.Width!=a.Width||b.Height!=a.Height||!warpSdrFormat(b.Format)||
                b.ArraySize!=1||b.MipLevels!=1||b.SampleDesc.Count!=1||b.SampleDesc.Quality||b.Usage!=D3D11_USAGE_DEFAULT)return false;
         }
         D3D11_TEXTURE2D_DESC st{};st.Width=a.Width;st.Height=a.Height;st.MipLevels=st.ArraySize=st.SampleDesc.Count=1;
-        st.Format=DXGI_FORMAT_R8G8B8A8_UNORM;st.Usage=D3D11_USAGE_STAGING;st.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        st.Format=a.Format;st.Usage=D3D11_USAGE_STAGING;st.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         // Allocate original CPU witness first. GPU refusal must not erase
         // that witness or claim the compositor/guide operation succeeded.
-        for(unsigned i=0;i<=nativeIndex;++i)if(FAILED(d->CreateTexture2D(&st,nullptr,stage_[i].ReleaseAndGetAddressOf()))){invalidate();return false;}
+        for(unsigned i=0;i<=nativeIndex;++i){
+            D3D11_TEXTURE2D_DESC b{};src[i]->GetDesc(&b);formats_[i]=st.Format=b.Format;
+            if(FAILED(d->CreateTexture2D(&st,nullptr,stage_[i].ReleaseAndGetAddressOf()))){invalidate();return false;}
+        }
         report_.guidesPrepared=cap.prepareDisplayGuides(c,frame,guidePass_,guides_);
         if(report_.guidesPrepared){
             D3D11_TEXTURE2D_DESC gd{};guides_.depth->GetDesc(&gd);
@@ -57,6 +60,7 @@ public:
             report_.guidesNative=guides_.depth.Get()==cap.depth()&&guides_.motion.Get()==cap.motion();
         }
         Ptr composed=src[0];
+        formats_[gpuIndex]=st.Format=layers?DXGI_FORMAT_R8G8B8A8_UNORM:a.Format;
         bool good=SUCCEEDED(d->CreateTexture2D(&st,nullptr,stage_[gpuIndex].ReleaseAndGetAddressOf()));
         for(unsigned i=0;i<layers&&good;++i){
             Ptr next;good=compositePass_.submit(c,composed.Get(),src[i+1],cap.layerPremultiplied(i),next)&&bool(next);
@@ -96,14 +100,14 @@ public:
                 const auto* gpu=report_.gpuCompared?static_cast<const unsigned char*>(maps[gpuIndex].pData)+std::size_t(y)*maps[gpuIndex].RowPitch:nullptr;
                 for(unsigned x=0;x<width_;++x,scene+=4,actual+=4){
                     ++report_.pixels;bool partial=false;
-                    unsigned rgb[]{scene[0],scene[1],scene[2]};
+                    unsigned rgb[]{scene[channel(0,formats_[0])],scene[1],scene[channel(2,formats_[0])]};
                     // Quantize each intermediate to the native UNORM8
                     // destination before the next layer, not just once.
                     for(unsigned i=0;i<report_.layers;++i){
                         const auto* ui=static_cast<const unsigned char*>(maps[i+1].pData)+std::size_t(y)*maps[i+1].RowPitch+std::size_t(x)*4;
                         const unsigned a=ui[3];partial|=a&&a<255;
                         for(unsigned k=0;k<3;++k){
-                            const unsigned numerator=unsigned(ui[k])*(report_.layerPremultiplied[i]?255u:a)+rgb[k]*(255u-a);
+                            const unsigned numerator=unsigned(ui[channel(k,formats_[i+1])])*(report_.layerPremultiplied[i]?255u:a)+rgb[k]*(255u-a);
                             rgb[k]=(numerator+127u)/255u;if(rgb[k]>255)rgb[k]=255;
                         }
                     }
@@ -111,10 +115,11 @@ public:
                     bool mismatch=false,visible=false,gpuExpectedBad=false,gpuNativeBad=false;
                     for(unsigned k=0;k<3;++k){
                         const unsigned expected=rgb[k];
-                        const int diff=int(expected)-int(actual[k]);
+                        const auto nativeChannel=channel(k,formats_[nativeIndex]);
+                        const int diff=int(expected)-int(actual[nativeChannel]);
                         mismatch|=diff<-1||diff>1;
-                        if(gpu){const int e=int(expected)-int(gpu[k]),n=int(actual[k])-int(gpu[k]);gpuExpectedBad|=e<-1||e>1;gpuNativeBad|=n<-1||n>1;}
-                        const int change=int(actual[k])-int(scene[k]);visible|=change<-1||change>1;
+                        if(gpu){const int g=int(gpu[channel(k,formats_[gpuIndex])]);const int e=int(expected)-g,n=int(actual[nativeChannel])-g;gpuExpectedBad|=e<-1||e>1;gpuNativeBad|=n<-1||n>1;}
+                        const int change=int(actual[nativeChannel])-int(scene[channel(k,formats_[0])]);visible|=change<-1||change>1;
                     }
                     if(!report_.layers){
                         // A no-HUD candidate has no blend/rounding tolerance:
@@ -146,6 +151,8 @@ public:
         return result;
     }
 private:
+    static constexpr unsigned channel(unsigned k,DXGI_FORMAT f)noexcept{return f==DXGI_FORMAT_B8G8R8A8_UNORM&&(k==0||k==2)?2-k:k;}
+    std::array<DXGI_FORMAT,LatewarpCapture::MaxHudLayers+3> formats_{};
     std::array<Ptr,LatewarpCapture::MaxHudLayers+3> stage_;Microsoft::WRL::ComPtr<ID3D11DeviceContext> owner_;
     LatewarpDisplayGuides guidePass_;LatewarpDisplayGuidePair guides_;
     LatewarpHudComposite compositePass_;

@@ -2697,6 +2697,14 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
             gR->warpCapture.tailDraws(),gR->warpCapture.tailOpaque()?1:0,gR->warpCapture.hudSourceCandidate()?1:0,
             gR->warpCapture.sourceHudRoleLeads(),gR->warpCapture.directHudRoleLeads(),gR->warpCapture.hudLayerCount(),route.dx12?1:0,route.finalPost?1:0);logRaw(line);
     }
+    if(paired&&gR->warpCaptureLogs<=8){
+        const auto& e=gR->warpCapture.tailBlendEvidence();
+        char line[320];std::snprintf(line,sizeof(line),
+            "latewarp_tail_blend frame=%llu format=%s sha335bd390=%u/%u/%u/%u sha5983c82a=%u/%u/%u/%u other=%u/%u/%u/%u counts=draws/straight/premultiplied/other candidate_only\r\n",
+            static_cast<unsigned long long>(gR->frameNo),gR->warpCapture.rgbaPublicationCandidate()?"rgba8":"bgra8",
+            e[0].draws,e[0].straight,e[0].premultiplied,e[0].other,e[1].draws,e[1].straight,e[1].premultiplied,e[1].other,
+            e[2].draws,e[2].straight,e[2].premultiplied,e[2].other);logRaw(line);
+    }
     // At most two attempts per process: actual captured guides and private
     // T41 GPU recomposition, asynchronous comparison to native final. No
     // waits, NGX call or game writes. Query epoch remains mandatory.
@@ -3867,8 +3875,8 @@ void observeHistoricalComposeJoin(bool issued) noexcept {
         char line[192];std::snprintf(line,sizeof(line),"latewarp_historical_join frame=%llu output=%ux%u format=%d source_view=%d candidate_only\r\n",
             static_cast<unsigned long long>(gR->frameNo),td.Width,td.Height,int(td.Format),int(sd.Format));logRaw(line);
     }
-    // Keep the existing RGBA8 contract. BGRA8 and HDR are evidence only.
-    if(gR->warpCapture.state()==LatewarpCapture::State::empty&&td.Format==DXGI_FORMAT_R8G8B8A8_UNORM)
+    // Capture BGRA8 for diagnostic pixel witnesses only, never publication.
+    if(gR->warpCapture.state()==LatewarpCapture::State::empty&&warpSdrFormat(td.Format))
         captureWarpCandidate(tex.Get(),LatewarpCapture::Seam::finalBlit);
 }
 void afterDraw(bool issued) noexcept {

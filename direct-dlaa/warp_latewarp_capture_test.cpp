@@ -71,6 +71,34 @@ bool compositeTest(ID3D11Device* d,ID3D11DeviceContext* c) {
     }
     return true;
 }
+// Asymmetric RGB pixels verify logical channel order for BGRA SRV.
+bool bgraCompositeTest(ID3D11Device* d,ID3D11DeviceContext* c) {
+    using Pixel=std::array<unsigned char,4>;
+    fc4direct::LatewarpHudComposite pass;c->ClearState();
+    D3D11_TEXTURE2D_DESC td{};td.Width=3;td.Height=1;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+    td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    const std::array<Pixel,3> scene{{{10,40,200,255},{90,20,10,255},{8,30,120,255}}};
+    const std::array<Pixel,3> ui{{{220,30,5,0},{220,30,5,255},{0,20,240,128}}};
+    const std::array<Pixel,3> expected{{{200,40,10,255},{220,30,5,255},{60,25,124,255}}};
+    ComPtr<ID3D11Texture2D> s,u,out,stage;
+    D3D11_SUBRESOURCE_DATA init{};init.SysMemPitch=12;init.pSysMem=scene.data();
+    td.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    if(FAILED(d->CreateTexture2D(&td,&init,s.GetAddressOf())))return false;
+    td.Format=DXGI_FORMAT_R8G8B8A8_UNORM;init.pSysMem=ui.data();
+    if(FAILED(d->CreateTexture2D(&td,&init,u.GetAddressOf()))||
+       !pass.submit(c,s.Get(),u.Get(),false,out)||!out)return false;
+    D3D11_TEXTURE2D_DESC actual{};out->GetDesc(&actual);
+    if(actual.Format!=DXGI_FORMAT_R8G8B8A8_UNORM)return false;
+    td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,stage.GetAddressOf())))return false;
+    c->CopyResource(stage.Get(),out.Get());D3D11_MAPPED_SUBRESOURCE m{};
+    if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return false;
+    bool good=m.pData&&m.RowPitch>=12;
+    if(good)for(unsigned i=0;i<3;++i)for(unsigned k=0;k<4;++k){
+        int delta=int(static_cast<const unsigned char*>(m.pData)[4*i+k])-int(expected[i][k]);good&=delta>=-1&&delta<=1;
+    }
+    c->Unmap(stage.Get(),0);return good;
+}
 // Exact binary16 fixtures: no tolerance that could conceal clipping,
 // a double white scaling or loss of negative scRGB components.
 bool hdrCompositeTest(ID3D11Device* d,ID3D11DeviceContext* c) {
@@ -209,7 +237,7 @@ public:
 };
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
-    if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
+    if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
     D3D11_TEXTURE2D_DESC td{};td.Width=8;td.Height=8;td.ArraySize=td.MipLevels=td.SampleDesc.Count=1;
     td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     std::array<ComPtr<ID3D11Texture2D>,4> t;
@@ -465,6 +493,27 @@ int main(){
     if(staleStatus!=Status::noHudAgrees||cap.hudAbsentQualified()||cap.hudReadyForWarp())return 64;
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     if(!compositeTest(d.Get(),c.Get()))return 15;
+    if(!bgraCompositeTest(d.Get(),c.Get()))return 76;
+    {
+        c->ClearState();
+        D3D11_TEXTURE2D_DESC a{};t[0]->GetDesc(&a);a.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+        a.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;
+        ComPtr<ID3D11Texture2D> bgra;
+        if(FAILED(d->CreateTexture2D(&a,nullptr,bgra.GetAddressOf())))return 77;
+        std::array<unsigned,64> pixels{};pixels.fill(0xffc8280au);
+        c->UpdateSubresource(bgra.Get(),0,nullptr,pixels.data(),32,0);
+        if(!cap.capture(c.Get(),bgra.Get(),bgra.Get(),t[2].Get(),t[3].Get(),80,Seam::finalBlit,desc)||
+           !cap.finish(c.Get(),bgra.Get(),80,desc)||cap.rgbaPublicationCandidate()||
+           !witness.begin(c.Get(),cap,80))return 78;
+        c->Flush();fc4direct::LatewarpHudWitness::Report report{};auto result=Status::pending;
+        const auto start=GetTickCount64();
+        while(result==Status::pending&&GetTickCount64()-start<2000){result=witness.poll(c.Get(),report,&cap);if(result==Status::pending)Sleep(1);}
+        if(result!=Status::noHudAgrees||report.pixels!=64||report.mismatches||!cap.hudAbsentQualified())return 79;
+        proof.frame=80;composed.Reset();const auto calls=mock.calls;
+        if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls!=calls||composed||
+           cap.publishQualified(c.Get(),bgra.Get(),t[1].Get(),80,desc))return 80;
+        cap.release();
+    }
     if(!hdrCompositeTest(d.Get(),c.Get()))return 66;
     if(!hdrRangeTest(d.Get(),c.Get()))return 68;
     {
