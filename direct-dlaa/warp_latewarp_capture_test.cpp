@@ -316,7 +316,7 @@ int main(){
         if(cap.capture(c.Get(),t[0].Get(),t[0].Get(),t[2].Get(),t[3].Get(),57,Seam::compose,desc,hdr))return 48;
     }
     // A hidden native HUD is not a malformed HUD layer. Exact RGBA
-    // equality is required for the diagnostic; no publication is enabled.
+    // equality is required before the private copy-only handoff can publish.
     for(unsigned mode=0;mode<3;++mode){
         c->ClearState();cap.invalidate();const unsigned f=60+mode;
         std::array<unsigned,64> plain{},changed{};plain.fill(0x80141414);changed=plain;
@@ -326,14 +326,36 @@ int main(){
         c->UpdateSubresource(t[0].Get(),0,nullptr,changed.data(),32,0);
         if(mode==2)cap.noteOpaque();
         if(!cap.finish(c.Get(),t[0].Get(),f,desc)||cap.hudAbsentCandidate()!=(mode!=2))return 53;
+        proof.frame=f;composed.Reset();const auto calls=mock.calls;
+        if(cap.hudReadyForWarp()||pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls!=calls||composed)return 57;
         if(mode==2){if(witness.begin(c.Get(),cap,f))return 54;continue;}
         if(!witness.begin(c.Get(),cap,f))return 55;
         c->Flush();fc4direct::LatewarpHudWitness::Report emptyReport{};
         auto emptyStatus=Status::pending;const auto started=GetTickCount64();
-        while(emptyStatus==Status::pending&&GetTickCount64()-started<2000){emptyStatus=witness.poll(c.Get(),emptyReport);if(emptyStatus==Status::pending)Sleep(1);}
+        while(emptyStatus==Status::pending&&GetTickCount64()-started<2000){emptyStatus=witness.poll(c.Get(),emptyReport,&cap);if(emptyStatus==Status::pending)Sleep(1);}
         if(emptyStatus!=(mode?Status::mismatch:Status::noHudAgrees)||emptyReport.layers||
            emptyReport.pixels!=64||emptyReport.mismatches!=(mode?1u:0u)||!emptyReport.gpuCompared)return 56;
+        if(cap.hudAbsentQualified()!=(mode==0))return 58;
+        if(mode==0){
+            if(!pass.submit(c.Get(),mock,cap,proof,matrices,composed)||!composed||mock.calls!=calls+1||
+               !cap.publishQualified(c.Get(),t[0].Get(),composed.Get(),f,desc)||
+               cap.publishQualified(c.Get(),t[0].Get(),composed.Get(),f,desc))return 59;
+            c->CopyResource(stage.Get(),t[0].Get());D3D11_MAPPED_SUBRESOURCE m{};
+            if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return 60;
+            bool good=true;for(unsigned y=0;y<8;++y)good&=std::memcmp(static_cast<unsigned char*>(m.pData)+y*m.RowPitch,plain.data()+y*8,32)==0;
+            c->Unmap(stage.Get(),0);if(!good)return 60;
+        }else if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls!=calls||composed)return 61;
+        cap.invalidate();if(cap.hudAbsentQualified()||cap.hudReadyForWarp())return 62;
     }
+    // Even a successful old witness must not qualify a new capture with
+    // the same nominal frame number (resize/reset/reuse regression).
+    c->ClearState();cap.invalidate();
+    c->UpdateSubresource(t[0].Get(),0,nullptr,before.data(),32,0);
+    if(!capture(65)||!cap.finish(c.Get(),t[0].Get(),65,desc)||!witness.begin(c.Get(),cap,65))return 63;
+    cap.invalidate();if(!capture(65)||!cap.finish(c.Get(),t[0].Get(),65,desc))return 63;
+    c->Flush();fc4direct::LatewarpHudWitness::Report staleReport{};auto staleStatus=Status::pending;const auto staleStart=GetTickCount64();
+    while(staleStatus==Status::pending&&GetTickCount64()-staleStart<2000){staleStatus=witness.poll(c.Get(),staleReport,&cap);if(staleStatus==Status::pending)Sleep(1);}
+    if(staleStatus!=Status::noHudAgrees||cap.hudAbsentQualified()||cap.hudReadyForWarp())return 64;
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     if(!compositeTest(d.Get(),c.Get()))return 15;
     if(!queryBoundaryTest(d.Get(),c.Get()))return 18;

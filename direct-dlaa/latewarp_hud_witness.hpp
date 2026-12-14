@@ -23,9 +23,9 @@ public:
         std::uint64_t gpuExpectedMismatch{},gpuNativeMismatch{},gpuAlphaMismatch{};
     };
     bool pending()const noexcept{return bool(owner_);}
-    void invalidate() noexcept {owner_.Reset();for(auto& p:stage_)p.Reset();guides_={};report_={};width_=height_=0;}
+    void invalidate() noexcept {owner_.Reset();for(auto& p:stage_)p.Reset();guides_={};report_={};width_=height_=0;capture_=nullptr;captureEpoch_=0;}
     bool begin(ID3D11DeviceContext* c,const LatewarpCapture& cap,std::uint64_t frame) noexcept {
-        if(pending()||!c||!cap.pairedFrame(frame)||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
+        if(pending()||!c||!cap.ownsPairedFrame(c,frame)||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
         const auto layers=cap.hudLayerCount();
         if((!layers&&!cap.hudAbsentCandidate())||layers>LatewarpCapture::MaxHudLayers)return false;
         const unsigned nativeIndex=layers+1,gpuIndex=layers+2;
@@ -68,10 +68,13 @@ public:
         }else stage_[gpuIndex].Reset();
         for(unsigned i=0;i<=nativeIndex;++i)c->CopyResource(stage_[i].Get(),src[i]);
         owner_=c;width_=a.Width;height_=a.Height;report_.frame=frame;report_.layers=layers;
+        capture_=&cap;captureEpoch_=cap.captureEpoch_;
         for(unsigned i=0;i<layers;++i){report_.layerHashes[i]=cap.layerShaderHash(i);report_.layerPremultiplied[i]=cap.layerPremultiplied(i);}
         report_.shaderHash=cap.shaderHash();report_.premultiplied=cap.premultiplied();return true;
     }
-    Status poll(ID3D11DeviceContext* c,Report& out) noexcept {
+    // Optional same-frame private qualification; normal diagnostic polling
+    // does not grant publication rights. Never dereference a retained pointer.
+    Status poll(ID3D11DeviceContext* c,Report& out,LatewarpCapture* qualify=nullptr) noexcept {
         if(!pending())return Status::none;
         if(c!=owner_.Get()){invalidate();return Status::invalid;}
         D3D11_MAPPED_SUBRESOURCE maps[LatewarpCapture::MaxHudLayers+3]{};
@@ -135,7 +138,11 @@ public:
             }else result=report_.mismatches?Status::mismatch:(!report_.partialAlpha||!report_.visibleChange?Status::indeterminate:Status::agrees);
         }
         while(mapped){--mapped;c->Unmap(stage_[mapped].Get(),0);}
-        if(result!=Status::pending){out=report_;invalidate();}
+        if(result!=Status::pending){
+            if(result==Status::noHudAgrees&&qualify&&qualify==capture_)
+                qualify->qualifyNoHud(c,report_.frame,captureEpoch_);
+            out=report_;invalidate();
+        }
         return result;
     }
 private:
@@ -143,5 +150,6 @@ private:
     LatewarpDisplayGuides guidePass_;LatewarpDisplayGuidePair guides_;
     LatewarpHudComposite compositePass_;
     Report report_{};unsigned width_{},height_{};
+    const LatewarpCapture* capture_{};std::uint64_t captureEpoch_{};
 };
 }

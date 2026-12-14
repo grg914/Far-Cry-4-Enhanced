@@ -49,15 +49,17 @@ public:
     static constexpr unsigned MaxHudLayers=4;
     void invalidate() noexcept {
         identity_.Reset();owner_.Reset();state_=State::empty;tailDraws_=capturedLayers_=0;
-        opaque_=published_=false;clearHudProducers();sourceRoles_=directRoles_=0;
+        opaque_=published_=noHudQualified_=false;clearHudProducers();sourceRoles_=directRoles_=0;
         for(auto& l:layers_){l.hash.fill(0);l.premultiplied=false;}
     }
     void release() noexcept {invalidate();before_.Reset();after_.Reset();depth_.Reset();motion_.Reset();for(auto& l:layers_)l.texture.Reset();}
     State state()const noexcept{return state_;}
     bool pairedFrame(std::uint64_t frame)const noexcept{return frame&&state_==State::paired&&frame_==frame;}
+    bool ownsPairedFrame(ID3D11DeviceContext* c,std::uint64_t frame)const noexcept {
+        return pairedFrame(frame)&&!published_&&c&&owner_.Get()==c&&thread_==GetCurrentThreadId();
+    }
     bool exactTarget(ID3D11DeviceContext* c,Texture* target,std::uint64_t frame)const noexcept {
-        return pairedFrame(frame)&&!published_&&c&&owner_.Get()==c&&thread_==GetCurrentThreadId()&&
-            target&&identity_.Get()==target;
+        return ownsPairedFrame(c,frame)&&target&&identity_.Get()==target;
     }
     // Called ONLY after qualified same-frame output/HUD validation and
     // isolated query-safe state. Never copies a stale or aliased surface.
@@ -66,7 +68,7 @@ public:
                           std::uint64_t frame,DescReader describe) noexcept {
         if(!exactTarget(c,target,frame)||!output||!describe||output==target||
            output==before_.Get()||output==after_.Get()||output==depth_.Get()||
-           output==motion_.Get()||!hudLayerCount())return false;
+           output==motion_.Get()||!hudReadyForWarp())return false;
         for(unsigned i=0;i<hudLayerCount();++i)if(output==layers_[i].texture.Get())return false;
         Microsoft::WRL::ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d||d->GetDeviceRemovedReason()!=S_OK||!belongs(output,d.Get()))return false;
@@ -112,6 +114,9 @@ public:
     bool hudAbsentCandidate()const noexcept {
         return state_==State::paired&&!opaque_&&!tailDraws_&&!capturedLayers_;
     }
+    // Zero layers are accepted only after the exact same-capture RGBA witness.
+    bool hudAbsentQualified()const noexcept {return hudAbsentCandidate()&&noHudQualified_;}
+    bool hudReadyForWarp()const noexcept {return hudLayerCount()!=0||hudAbsentQualified();}
     Texture* hudLayer(unsigned i)const noexcept{return i<hudLayerCount()?layers_[i].texture.Get():nullptr;}
     bool layerPremultiplied(unsigned i)const noexcept{return i<hudLayerCount()&&layers_[i].premultiplied;}
     const std::array<unsigned char,32>& layerShaderHash(unsigned i)const noexcept {
@@ -224,6 +229,7 @@ public:
            !allocate(d.Get(),b,depth_)||!allocate(d.Get(),m,motion_))return false;
         c->CopyResource(before_.Get(),scene);
         c->CopyResource(depth_.Get(),depth);c->CopyResource(motion_.Get(),motion);
+        ++captureEpoch_;noHudQualified_=false;
         identity_=scene;owner_=c;thread_=GetCurrentThreadId();frame_=frame;seam_=seam;presentationRoute_=route;state_=State::candidate;return true;
     }
     bool finish(ID3D11DeviceContext* c,Texture* backbuffer,std::uint64_t frame,DescReader describe,WarpPresentationRoute route={}) noexcept {
@@ -237,6 +243,12 @@ public:
         c->CopyResource(after_.Get(),backbuffer);state_=State::paired;return true;
     }
 private:
+    friend class LatewarpHudWitness;
+    // Only the completed pixel witness can mark this particular capture.
+    void qualifyNoHud(ID3D11DeviceContext* c,std::uint64_t frame,std::uint64_t epoch)noexcept {
+        if(ownsPairedFrame(c,frame)&&captureEpoch_==epoch&&hudAbsentCandidate())noHudQualified_=true;
+    }
+    std::uint64_t captureEpoch_{};bool noHudQualified_{};
     struct HudProducer {Ptr texture;unsigned roles{};};
     std::array<HudProducer,8> hudProducers_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> hudOwner_;
