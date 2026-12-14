@@ -8,6 +8,7 @@
 #ifndef FC4_NR_NATIVE11_ONLY
 #include <d3d12.h>
 #include <d3d11_4.h>
+#include "../neural-rendering/nr_shared_consumer11.hpp"
 #endif
 #include <dxgi1_2.h>
 #include <bcrypt.h>
@@ -826,7 +827,10 @@ struct NrReturn11 {
     ComPtr<ID3D11DeviceContext4> context4;
     ComPtr<ID3D11Fence> producer, retired, inputsReady;
     ComPtr<ID3D12Fence> inputsReady12;
-    ComPtr<ID3D11Texture2D> shared, staging;
+    ComPtr<ID3D11Texture2D> shared, staging, shaderOutput, shaderStaging;
+    ComPtr<ID3D11ShaderResourceView> sharedView;
+    ComPtr<ID3D11UnorderedAccessView> shaderView;
+    ComPtr<ID3D11ComputeShader> consumer;
     std::array<ComPtr<ID3D11Texture2D>,3> inputShared, inputPrivate;
     std::vector<unsigned char> upload;
     bool openInputs(ID3D12Device* d12,const std::array<ProbeSurface,4>& surfaces) {
@@ -906,12 +910,17 @@ struct NrReturn11 {
         if(desc.Width!=nrWidth||desc.Height!=nrHeight||desc.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||
            desc.MipLevels!=1||desc.ArraySize!=1||desc.SampleDesc.Count!=1||
            !(desc.BindFlags&D3D11_BIND_SHADER_RESOURCE))return false;
-        // Prove the shared allocation supports the intended D3D11 shader read.
-        ComPtr<ID3D11ShaderResourceView> srv;
-        if(FAILED(device->CreateShaderResourceView(shared.Get(),nullptr,srv.GetAddressOf())))return false;
-        desc.Usage=D3D11_USAGE_STAGING; desc.BindFlags=0; desc.MiscFlags=0;
+        // Read the exact shared allocation as an SRV in a real shader.
+        if(FAILED(device->CreateShaderResourceView(shared.Get(),nullptr,sharedView.GetAddressOf()))||
+           !fc4nr::createSharedConsumer11(device.Get(),consumer))return false;
+        desc.Usage=D3D11_USAGE_DEFAULT;desc.BindFlags=D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_SHADER_RESOURCE;
+        desc.MiscFlags=0;desc.CPUAccessFlags=0;
+        if(FAILED(device->CreateTexture2D(&desc,nullptr,shaderOutput.GetAddressOf()))||
+           FAILED(device->CreateUnorderedAccessView(shaderOutput.Get(),nullptr,shaderView.GetAddressOf())))return false;
+        desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;
         desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-        if(FAILED(device->CreateTexture2D(&desc,nullptr,staging.GetAddressOf())))return false;
+        if(FAILED(device->CreateTexture2D(&desc,nullptr,staging.GetAddressOf()))||
+           FAILED(device->CreateTexture2D(&desc,nullptr,shaderStaging.GetAddressOf())))return false;
         h=nullptr;
         hr=d12->CreateSharedHandle(fence,nullptr,GENERIC_ALL,nullptr,&h);
         if(FAILED(hr)||!h){if(h)CloseHandle(h);return false;}
@@ -923,6 +932,10 @@ struct NrReturn11 {
     void verify(ProbeSurface& output,UINT64 value,HANDLE event) {
         if(FAILED(context4->Wait(producer.Get(),value)))creationAbort("nr_bridge_wait_failed");
         context->CopyResource(staging.Get(),shared.Get());
+        const float poison[]{-65504.f,-65504.f,-65504.f,-65504.f};
+        context->ClearUnorderedAccessViewFloat(shaderView.Get(),poison);
+        fc4nr::dispatchSharedConsumer11(context.Get(),consumer.Get(),sharedView.Get(),shaderView.Get(),nrWidth,nrHeight);
+        context->CopyResource(shaderStaging.Get(),shaderOutput.Get());
         if(FAILED(context4->Signal(retired.Get(),value)))creationAbort("nr_bridge_signal_failed");
         context->Flush();
         if(!ResetEvent(event)||FAILED(retired->SetEventOnCompletion(value,event))||
@@ -932,24 +945,39 @@ struct NrReturn11 {
         D3D11_MAPPED_SUBRESOURCE m{};
         if(FAILED(context->Map(staging.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m)))
             creationAbort("nr_bridge_map11_failed");
+        D3D11_MAPPED_SUBRESOURCE shaderMap{};
+        if(FAILED(context->Map(shaderStaging.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&shaderMap))||
+           !shaderMap.pData||shaderMap.RowPitch<nrWidth*8u)
+            creationAbort("nr_bridge_shader_map_failed");
         void* reference=nullptr;
         const D3D12_RANGE range{0,static_cast<SIZE_T>(output.total)};
         if(FAILED(output.readback->Map(0,&range,&reference))||!reference||!m.pData||m.RowPitch<nrWidth*8u)
             creationAbort("nr_bridge_map12_or_pitch_failed");
-        UINT64 mismatches=0;
+        UINT64 mismatches=0,shaderMismatches=0,shaderPoison=0;
         for(UINT y=0;y<nrHeight;++y) {
             const auto* a=static_cast<const unsigned char*>(m.pData)+size_t(y)*m.RowPitch;
             const auto* b=static_cast<const unsigned char*>(reference)+output.footprint.Offset+
                 UINT64(y)*output.footprint.Footprint.RowPitch;
-            for(UINT x=0;x<nrWidth;++x)mismatches+=std::memcmp(a+size_t(x)*8,b+size_t(x)*8,8)!=0;
+            const auto* c=static_cast<const unsigned char*>(shaderMap.pData)+size_t(y)*shaderMap.RowPitch;
+            for(UINT x=0;x<nrWidth;++x) {
+                const size_t offset=size_t(x)*8;
+                mismatches+=std::memcmp(a+offset,b+offset,8)!=0;
+                // RGB only: alpha semantics are not established for NR/SR.
+                shaderMismatches+=std::memcmp(c+offset,b+offset,6)!=0;
+                std::uint16_t rgb[3]{};std::memcpy(rgb,c+offset,6);
+                shaderPoison+=rgb[0]==0xfbff&&rgb[1]==0xfbff&&rgb[2]==0xfbff;
+            }
         }
         const D3D12_RANGE noWrite{0,0};
         output.readback->Unmap(0,&noWrite);
+        context->Unmap(shaderStaging.Get(),0);
         context->Unmap(staging.Get(),0);
         std::printf("nr_bridge_return pixels=%llu mismatches=%llu retired=%llu\n",
             static_cast<unsigned long long>(UINT64(nrWidth)*nrHeight),
             static_cast<unsigned long long>(mismatches),static_cast<unsigned long long>(value));
-        if(mismatches)creationAbort("nr_bridge_pixels_mismatch");
+        std::printf("nr_bridge_shader_consumer rgb_mismatches=%llu poison=%llu\n",
+            static_cast<unsigned long long>(shaderMismatches),static_cast<unsigned long long>(shaderPoison));
+        if(mismatches||shaderMismatches||shaderPoison)creationAbort("nr_bridge_pixels_mismatch");
     }
 };
 // Only controlled reset-frame chains; no claim about the game's temporal guides.

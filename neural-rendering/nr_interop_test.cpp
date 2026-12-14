@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include "nr_d3d11_preflight.hpp"
 #include "nr_interop_timeline.hpp"
+#include "nr_shared_consumer11.hpp"
 #include <d3d11_4.h>
 #include <d3d12.h>
 #include <d3dcompiler.h>
@@ -196,37 +197,10 @@ int main(int argc,char** argv) {
         return 1;
     if(FAILED(hr=d11->CreateShaderResourceView(out11.Get(),nullptr,sharedView.GetAddressOf())))
         return refused("shared FP16 SRV",hr,hardware);
-    static constexpr char shader[]=R"hlsl(
-Texture2D<float4> source : register(t0);
-RWTexture2D<float4> destination : register(u0);
-[numthreads(8,8,1)]
-void main(uint3 tid : SV_DispatchThreadID) {
-    uint w,h;
-    destination.GetDimensions(w,h);
-    if(tid.x<w && tid.y<h)
-        destination[tid.xy]=source.Load(int3(tid.xy,0));
-}
-)hlsl";
-    ComPtr<ID3DBlob> binary,errors;
-    hr=D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,"main","cs_5_0",
-        D3DCOMPILE_OPTIMIZATION_LEVEL3,0,binary.GetAddressOf(),errors.GetAddressOf());
-    if(FAILED(hr)) {
-        if(errors) std::fprintf(stderr,"%s\n",static_cast<const char*>(errors->GetBufferPointer()));
-        return 1;
-    }
     ComPtr<ID3D11ComputeShader> consumer;
-    if(FAILED(d11->CreateComputeShader(binary->GetBufferPointer(),binary->GetBufferSize(),
-        nullptr,consumer.GetAddressOf()))) return 1;
+    if(!createSharedConsumer11(d11.Get(),consumer))return 1;
     auto dispatch=[&](ID3D11ShaderResourceView* source, ID3D11UnorderedAccessView* dest) {
-        c->CSSetShader(consumer.Get(),nullptr,0);
-        c->CSSetShaderResources(0,1,&source);
-        c->CSSetUnorderedAccessViews(0,1,&dest,nullptr);
-        c->Dispatch((width+7)/8,(height+7)/8,1);
-        // No bound cross-API resource may survive ownership handoff.
-        source=nullptr; dest=nullptr;
-        c->CSSetShaderResources(0,1,&source);
-        c->CSSetUnorderedAccessViews(0,1,&dest,nullptr);
-        c->CSSetShader(nullptr,nullptr,0);
+        dispatchSharedConsumer11(c.Get(),consumer.Get(),source,dest,width,height);
     };
     auto consume=[&](ID3D11ShaderResourceView* source) {
         dispatch(source,candidateView.Get());
