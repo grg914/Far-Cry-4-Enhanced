@@ -9,6 +9,7 @@
 #include "../src/streamline_loader.hpp"
 #include "../src/dunia_latewarp.hpp"
 #include "latewarp_parameter_contract.hpp"
+#include "nr_temporal_trace.hpp"
 #include <nvsdk_ngx_helpers.h>
 #include <d3dcompiler.h>
 #include <filesystem>
@@ -698,8 +699,8 @@ private:
         const unsigned shift=nrAuditFrame_>=10?(post_?15u:10u):0u;
         NrMetrics m{};
         if(!nrMetrics(current,nrPrior_,unsigned(desc.Width),desc.Height,shift,compare,true,m)||!m.lit)return false;
-        std::printf("hybrid_nr_temporal_raw frame=%u reset=%u pixels=%zu invalid=0 nonzero=%zu bright=%zu compare=%u changed=%zu mean_micro=%llu max_micro=%llu\n",
-            nrAuditFrame_,(!continuousNr_||reset)?1u:0u,count,m.lit,m.bright,compare?1u:0u,m.changed,m.meanMicro,m.maxMicro);
+        if(!writeNrTemporalTrace("hybrid_nr_temporal_raw frame=%u reset=%u pixels=%zu invalid=0 nonzero=%zu bright=%zu compare=%u changed=%zu mean_micro=%llu max_micro=%llu\n",
+            nrAuditFrame_,(!continuousNr_||reset)?1u:0u,count,m.lit,m.bright,compare?1u:0u,m.changed,m.meanMicro,m.maxMicro))return false;
         nrPrior_.swap(current);++nrAuditFrame_;return true;
     }
     bool recordNR(ID3D12GraphicsCommandList* list,ID3D12Resource* color,ID3D12Resource* depth,

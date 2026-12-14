@@ -3,6 +3,7 @@
 // Reuses original T51/T52 RH rotation reference (not external GPL code).
 #include "../direct-dlaa/hybrid_backend_factory.hpp"
 #include "latewarp_parameter_contract.hpp"
+#include "nr_temporal_trace.hpp"
 #include "../direct-dlaa/latewarp_fixed_layers.hpp"
 #include "../direct-dlaa/latewarp_hdr_range.hpp"
 #include "../direct-dlaa/nr_hdr_guard_policy.hpp"
@@ -78,8 +79,8 @@ bool auditSrReturn(ID3D11Device* d,ID3D11DeviceContext* c,Texture* output,
         std::memcpy(pixels.data(),raw.data(),raw.size());
         fc4direct::NrMetrics m{};
         if(invalid||frame>=12||!fc4direct::nrMetrics(pixels,*prior,ow,oh,frame>=10?15u:0u,frame%3!=0,false,m))return false;
-        std::printf("hybrid_nr_output frame=%u eligible=%zu bright=%zu changed=%zu mean_micro=%llu max_micro=%llu rgb=%016llx\n",
-                    frame,m.eligible,m.bright,m.changed,m.meanMicro,m.maxMicro,m.fingerprint);
+        if(!writeNrTemporalTrace("hybrid_nr_output frame=%u eligible=%zu bright=%zu changed=%zu mean_micro=%llu max_micro=%llu rgb=%016llx\n",
+                    frame,m.eligible,m.bright,m.changed,m.meanMicro,m.maxMicro,m.fingerprint))return false;
         prior->swap(pixels);
     }
     const void* original[]{color.data(),depth.data(),motion.data()};
@@ -88,7 +89,10 @@ bool auditSrReturn(ID3D11Device* d,ID3D11DeviceContext* c,Texture* output,
     for(unsigned i=0;i<3;++i)
         if(!bytes(d,c,inputs[i].Get(),bpp[i],raw)||raw.size()!=lengths[i]||
            std::memcmp(raw.data(),original[i],raw.size()))return false;
-    std::printf("hybrid_latewarp_sr_pixels phase=%s pixels=%zu nonzero=%zu invalid=%zu varied=%zu inputs_preserved=1\n",
+    if(prior){
+        if(!writeNrTemporalTrace("hybrid_latewarp_sr_pixels phase=%s pixels=%zu nonzero=%zu invalid=%zu varied=%zu inputs_preserved=1\n",
+            phase,count,nonzero,invalid,varied))return false;
+    }else std::printf("hybrid_latewarp_sr_pixels phase=%s pixels=%zu nonzero=%zu invalid=%zu varied=%zu inputs_preserved=1\n",
         phase,count,nonzero,invalid,varied);
     return invalid==0&&nonzero==count&&varied>count/100;
 }
@@ -141,6 +145,7 @@ int wmain(int argc,wchar_t** argv) {
        !SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_DATA",argv[5])||
        !SetEnvironmentVariableW(L"FC4_DIRECT_LATEWARP_CAPTURE",temporal?L"0":L"1")||
        !SetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET",L"K"))return 2;
+    if(temporal&&!openNrTemporalTrace(argv[5]))fail("nr_temporal_trace_open");
     ComPtr<IDXGIFactory1> factory;ComPtr<IDXGIAdapter1> adapter;
     if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))))return 2;
     for(UINT i=0;;++i){
@@ -176,7 +181,7 @@ int wmain(int argc,wchar_t** argv) {
     if(backend->prepare(c.Get(),rw,rh,ow,oh)!=S_OK)fail("sr_prepare");
     const std::vector<uint16_t> srPoison(size_t(ow)*oh*4,0x7e00u);
     if(temporal){
-        std::printf("hybrid_nr_temporal_mode route=%s policy=%s\n",pre?"pre":"post",continuous?"continuous":"reset");
+        if(!writeNrTemporalTrace("hybrid_nr_temporal_mode route=%s policy=%s\n",pre?"pre":"post",continuous?"continuous":"reset"))fail("nr_temporal_trace_mode");
         std::vector<uint16_t> priorOutput;
         for(unsigned frame=0;frame<12;++frame){
             // Preserve T92's two static triples, then isolate raster offsets
@@ -206,16 +211,18 @@ int wmain(int argc,wchar_t** argv) {
             }
             if(frame>=6)c->UpdateSubresource(t[2].Get(),0,nullptr,sm.data(),rw*4,0);
             si.reset=frame%3==0;
-            std::printf("hybrid_nr_stimulus frame=%u jitter_quarters=%d,%d motion_x=%d cut=%u\n",
-                frame,quarter,-quarter,shift?-10:0,si.reset?1u:0u);
+            if(!writeNrTemporalTrace("hybrid_nr_stimulus frame=%u jitter_quarters=%d,%d motion_x=%d cut=%u\n",
+                frame,quarter,-quarter,shift?-10:0,si.reset?1u:0u))fail("nr_temporal_trace_stimulus");
             c->UpdateSubresource(t[3].Get(),0,nullptr,srPoison.data(),ow*8,0);
             if(backend->evaluate(c.Get(),si)!=S_OK)fail("nr_temporal_evaluate");
             char phase[20];std::snprintf(phase,sizeof(phase),"temporal_%u",frame);
             if(!auditSrReturn(d.Get(),c.Get(),t[3].Get(),t,sc,sd,sm,phase,&priorOutput,frame))fail("nr_temporal_return");
-            std::printf("hybrid_nr_temporal_frame frame=%u returned=1 inputs_preserved=1\n",frame);
+            if(!writeNrTemporalTrace("hybrid_nr_temporal_frame frame=%u returned=1 inputs_preserved=1\n",frame))fail("nr_temporal_trace_return");
         }
         if(!finishHybridQualification(backend,c.Get()))fail("nr_temporal_shutdown");
-        delete backend;std::puts("hybrid_nr_temporal_execution_positive");return 0;
+        delete backend;
+        if(!writeNrTemporalTrace("hybrid_nr_temporal_execution_positive\n")||!closeNrTemporalTrace())fail("nr_temporal_trace_close");
+        return 0;
     }
     c->UpdateSubresource(t[3].Get(),0,nullptr,srPoison.data(),ow*8,0);
     if(backend->evaluate(c.Get(),si)!=S_OK)fail("sr_before");

@@ -192,8 +192,15 @@ function ExecuteProbe([string]$Name,[string]$Exe,[string[]]$Arguments,[string]$E
     }
     if ($Name -like 'hybrid-nr-temporal-*') {
         $parts=$Name.Split('-')
-        $groupedEvidence=Get-FC4NrTemporalEvidence $out $parts[3] $parts[4]
-        if (-not $groupedEvidence.extended -or -not $groupedEvidence.output_measured) { $groupedEvidence.all_required=$false }
+        # The driver can interleave arbitrary text with stdout. Never repair
+        # or parse it as quantitative NR evidence. The child owns this new
+        # file in the unique case directory and writes it only in qualification.
+        $tracePath=Join-Path $Arguments[4] 'fc4-nr-temporal-evidence.txt'
+        $trace=Read-FC4NrTemporalTrace $tracePath
+        SaveReportText (Join-Path $report "$Name.evidence.txt") $trace.text
+        $groupedEvidence=Get-FC4NrTemporalEvidence $trace.text $parts[3] $parts[4]
+        $groupedEvidence['dedicated_trace_valid']=$trace.valid
+        if (-not $trace.valid -or -not $groupedEvidence.extended -or -not $groupedEvidence.output_measured) { $groupedEvidence.all_required=$false }
         $markerObserved=$groupedEvidence.marker
     }
     $positive = -not $stop -and $code -eq 0 -and $markerObserved -and ($null -eq $groupedEvidence -or $groupedEvidence.all_required)

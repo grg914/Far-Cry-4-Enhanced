@@ -115,6 +115,35 @@ function Get-FC4HybridLatewarpEvidence([string]$Text,[switch]$RequireFp16) {
 }
 
 # Twelve raw frames and twelve independent D3D11 return audits per case.
+# Independent evidence file: bounded ASCII, exact ordering and terminal
+# marker. Return the readable partial trace for diagnosis but never admit
+# partial or injected lines. The process exit/safety gate remains separate.
+function Read-FC4NrTemporalTrace([string]$Path) {
+    $r=[ordered]@{valid=$false;text=''}
+    try {
+        $item=Get-Item -LiteralPath $Path -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 1 -or $item.Length -gt 32768) { return $r }
+        $bytes=[IO.File]::ReadAllBytes($item.FullName)
+        if ($bytes.Length -ne $item.Length -or $bytes.Length -gt 32768) { return $r }
+        foreach ($b in $bytes) { if ($b -ne 10 -and ($b -lt 32 -or $b -gt 126)) { return $r } }
+        $r.text=[Text.Encoding]::ASCII.GetString($bytes)
+        if (-not $r.text.EndsWith("`n")) { return $r }
+        $lines=@($r.text.Substring(0,$r.text.Length-1) -split "`n")
+        if ($lines.Count -ne 62 -or $lines[0] -cnotmatch '^hybrid_nr_temporal_mode ' -or
+            $lines[61] -cne 'hybrid_nr_temporal_execution_positive') { return $r }
+        foreach ($i in 0..11) {
+            $j=1+5*$i
+            if ($lines[$j] -cnotmatch ('^hybrid_nr_stimulus frame='+$i+' ') -or
+                $lines[$j+1] -cnotmatch ('^hybrid_nr_temporal_raw frame='+$i+' ') -or
+                $lines[$j+2] -cnotmatch ('^hybrid_nr_output frame='+$i+' ') -or
+                $lines[$j+3] -cnotmatch ('^hybrid_latewarp_sr_pixels phase=temporal_'+$i+' ') -or
+                $lines[$j+4] -cnotmatch ('^hybrid_nr_temporal_frame frame='+$i+' ')) { return $r }
+        }
+        $r.valid=$true
+    } catch { return $r }
+    return $r
+}
+
 function Get-FC4NrTemporalEvidence([string]$Text,[string]$Route,[string]$Policy) {
     $lines=@($Text -split '\r?\n')
     $marker=@($lines | Where-Object { $_ -ceq 'hybrid_nr_temporal_execution_positive' }).Count -eq 1

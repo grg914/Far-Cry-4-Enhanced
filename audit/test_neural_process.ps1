@@ -184,6 +184,33 @@ foreach ($bad in @($sample.Replace('eligible=2057400','eligible=2073600'),$sampl
 }
 Write-Host 'NR comparison of four paths passed, including cut, motion and invalid readback cases.'
 
+# Dedicated case trace, separate from a deliberately polluted vendor stream.
+$traceLines=@('hybrid_nr_temporal_mode route=post policy=reset')
+foreach ($i in 0..11) {
+    foreach ($pattern in @("hybrid_nr_stimulus frame=$i ","hybrid_nr_temporal_raw frame=$i ",
+        "hybrid_nr_output frame=$i ","hybrid_latewarp_sr_pixels phase=temporal_$i ","hybrid_nr_temporal_frame frame=$i ")) {
+        $traceLines+=@($sample -split '\r?\n' | Where-Object { $_.StartsWith($pattern,[StringComparison]::Ordinal) })
+    }
+}
+$traceLines+='hybrid_nr_temporal_execution_positive'
+$traceText=($traceLines -join "`n")+"`n"
+$traceFile=Join-Path $dir ('fc4-nr-trace-test-'+[Guid]::NewGuid().ToString('N')+'.txt')
+try {
+    if ((Read-FC4NrTemporalTrace $traceFile).valid) {throw 'Missing trace accepted'}
+    [IO.File]::WriteAllText($traceFile,$traceText,[Text.Encoding]::ASCII)
+    $trace=Read-FC4NrTemporalTrace $traceFile
+    if (-not $trace.valid -or -not (Get-FC4NrTemporalEvidence $trace.text post reset).all_required) {throw 'Dedicated trace refused'}
+    $polluted=$traceText.Replace('rgb=abcde12345678900','rgb=abcde12345678900, using title default Preset L')
+    if ((Get-FC4NrTemporalEvidence $polluted post reset).all_required) {throw 'Polluted stdout accepted'}
+    foreach ($bad in @($traceText.Replace("hybrid_nr_temporal_execution_positive`n",''),
+        $traceText.Replace('hybrid_nr_output frame=7 ','hybrid_nr_output frame=8 '),
+        $traceText.Insert(0,"vendor noise`n"),$traceText.TrimEnd([char]10),('a'*32769))) {
+        [IO.File]::WriteAllText($traceFile,$bad,[Text.Encoding]::ASCII)
+        if ((Read-FC4NrTemporalTrace $traceFile).valid) {throw 'Invalid dedicated trace accepted'}
+    }
+} finally { Remove-Item -LiteralPath $traceFile -Force -ErrorAction SilentlyContinue }
+Write-Host 'Dedicated NR evidence: strict order, missing/truncated/noisy/oversize refusal passed.'
+
 . (Join-Path $PSScriptRoot '..\private-ngx\present_report.ps1')
 $trace=@(
     'tick mode=armed pc_latency_ms=10.0 reflex=2 reflex_applied=1',
