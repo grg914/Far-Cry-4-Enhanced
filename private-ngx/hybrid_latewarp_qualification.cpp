@@ -134,8 +134,11 @@ template<class Pixel> Score rotationScore(const std::vector<Pixel>& scene,const 
 int wmain(int argc,wchar_t** argv) {
     if((argc!=6&&argc!=7)||std::wcscmp(argv[1],L"--confirm-authorized-hybrid-warp-use"))return 2;
     const bool fp16=argc==7&&!std::wcscmp(argv[6],L"--fp16");
-    const bool resetOnly=argc==7&&!std::wcscmp(argv[6],L"--nr-reset-only");
-    const bool continuous=argc==7&&!std::wcscmp(argv[6],L"--nr-continuous");
+    const bool photoReset=argc==7&&!std::wcscmp(argv[6],L"--nr-photo-reset");
+    const bool photoContinuous=argc==7&&!std::wcscmp(argv[6],L"--nr-photo-continuous");
+    const bool photometric=photoReset||photoContinuous;
+    const bool resetOnly=photoReset||(argc==7&&!std::wcscmp(argv[6],L"--nr-reset-only"));
+    const bool continuous=photoContinuous||(argc==7&&!std::wcscmp(argv[6],L"--nr-continuous"));
     const bool temporal=resetOnly||continuous;
     if(argc==7&&!fp16&&!temporal)return 2;
     const bool sr=!std::wcscmp(argv[2],L"sr"),pre=!std::wcscmp(argv[2],L"pre"),post=!std::wcscmp(argv[2],L"post");
@@ -161,8 +164,9 @@ int wmain(int argc,wchar_t** argv) {
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(!adapter||FAILED(D3D11CreateDevice(adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,0,nullptr,0,D3D11_SDK_VERSION,
         d.GetAddressOf(),nullptr,c.GetAddressOf())))return 2;
-    setNrGuardPreferences(1,1,1);
-    auto* backend=temporal?createHybridNrTemporalQualification(post,continuous):sr?createHybridSrBackend(false):pre?createHybridPreBackend(false):createHybridPostBackend(false);
+    if(photometric)setNrGuardPreferences(4,6,1); // explicit full-mix/100% bound probe
+    else setNrGuardPreferences(1,1,1);
+    auto* backend=temporal?createHybridNrTemporalQualification(post,continuous,photometric):sr?createHybridSrBackend(false):pre?createHybridPreBackend(false):createHybridPostBackend(false);
     if(!backend)return 2;
     std::array<ComPtr<Texture>,4> t;
     const DXGI_FORMAT sf[]{DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT};

@@ -5,6 +5,7 @@
 #include "../direct-dlaa/hybrid_backend_factory.hpp"
 #include "../direct-dlaa/hybrid_guide_policy.hpp"
 #include "../direct-dlaa/nr_hdr_guard_policy.hpp"
+#include "../direct-dlaa/nr_photometric_shader.hpp"
 #include "../direct-dlaa/nr_temporal_metrics.hpp"
 #include "../src/streamline_loader.hpp"
 #include "../src/dunia_latewarp.hpp"
@@ -244,7 +245,7 @@ struct NrHdrGuard12 {
     ComPtr<ID3D12DescriptorHeap> heap,cpu;
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> pipeline;
-    bool open(ID3D12Device* d,ID3D12Resource* raw) {
+    bool open(ID3D12Device* d,ID3D12Resource* raw,const char* source=guardedNrShader,const char* entry="main") {
         if(!d||!raw)return false;
         D3D12_DESCRIPTOR_RANGE ranges[2]{};
         ranges[0].RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;ranges[0].NumDescriptors=2;
@@ -259,7 +260,7 @@ struct NrHdrGuard12 {
         ComPtr<ID3DBlob> sig,code;
         if(FAILED(D3D12SerializeRootSignature(&rd,D3D_ROOT_SIGNATURE_VERSION_1,sig.GetAddressOf(),nullptr))||!sig||
            FAILED(d->CreateRootSignature(1,sig->GetBufferPointer(),sig->GetBufferSize(),IID_PPV_ARGS(root.GetAddressOf())))||
-           FAILED(D3DCompile(guardedNrShader,sizeof(guardedNrShader)-1,nullptr,nullptr,nullptr,"main","cs_5_0",
+           FAILED(D3DCompile(source,std::strlen(source),nullptr,nullptr,nullptr,entry,"cs_5_0",
                D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code.GetAddressOf(),nullptr))||!code)return false;
         D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};pd.pRootSignature=root.Get();pd.NodeMask=1;
         pd.CS={code->GetBufferPointer(),code->GetBufferSize()};
@@ -306,8 +307,8 @@ struct NrHdrGuard12 {
 
 class HybridPreBackend final:public Backend {
 public:
-    explicit HybridPreBackend(bool ldr,bool post=false,bool nr=true,bool qualify=false,bool continuous=false) noexcept:
-        qualifyNr_(qualify),continuousNr_(qualify&&continuous),ldr_(ldr),post_(post),nrEnabled_(nr){}
+    explicit HybridPreBackend(bool ldr,bool post=false,bool nr=true,bool qualify=false,bool continuous=false,bool photo=false) noexcept:
+        qualifyNr_(qualify),continuousNr_(qualify&&continuous),photometric_(qualify&&photo&&!ldr&&nr),ldr_(ldr),post_(post),nrEnabled_(nr){}
     // Process-lifetime owner. Never switch to the native backend or re-init
     // another NGX session after uncertain create/evaluate/retirement.
     HRESULT prepare(ID3D11DeviceContext* c,UINT w,UINT h,UINT ow,UINT oh) noexcept override {
@@ -338,6 +339,7 @@ public:
             if(!modules(true))return stop(E_FAIL);
             first_=true;ready_=true;
             if(nrEnabled_)note("hybrid_nr_hdr_guard active configurable=1 alpha_preserved=1 reset_only=1\r\n");
+            if(photometric_)note("hybrid_nr_photometric fixed_white=1 srgb_proxy=1 private_qualification_only\r\n");
             note(!nrEnabled_?"hybrid_backend_ready sr_only\r\n":post_?"hybrid_backend_ready post\r\n":"hybrid_backend_ready pre\r\n");return S_OK;
         }catch(...){return stop(E_FAIL);}
     }
@@ -505,7 +507,7 @@ private:
         // and descriptor heaps. Same NGX session/device remains resident.
         expansion_=NrMotionExpand12{};
         postGuides_=PostGuides12{};
-        motion_.Reset();intermediate_.Reset();postDepth_.Reset();nrRaw_.Reset();nrGuard_=NrHdrGuard12{};
+        motion_.Reset();intermediate_.Reset();postDepth_.Reset();nrRaw_.Reset();nrProxy_.Reset();nrGuard_=NrHdrGuard12{};nrEncoder_=NrHdrGuard12{};
         nrReadback_.Reset();nrPrior_.clear();nrAuditFrame_=0;nrLayout_={};nrReadbackBytes_=0;
         first_=true;return modules(true);
     }
@@ -603,7 +605,7 @@ private:
     }
     bool allocateFeatures() {
         auto* d12=transport_->device12();
-        if(!d12||nrMap_||srMap_||nr_||sr_||motion_||intermediate_||postDepth_||nrRaw_)return false;
+        if(!d12||nrMap_||srMap_||nr_||sr_||motion_||intermediate_||postDepth_||nrRaw_||nrProxy_)return false;
         if(!ok(NVSDK_NGX_D3D12_GetCapabilityParameters(&nrMap_))||!nrMap_)return false;
         int srAvailable=0;
         if(!ok(NVSDK_NGX_Parameter_GetI(nrMap_,NVSDK_NGX_Parameter_SuperSampling_Available,&srAvailable))||srAvailable!=1)return false;
@@ -618,7 +620,10 @@ private:
         return privateTexture(d12,DXGI_FORMAT_R32G32_FLOAT,nw,nh,motion_)&&
             privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,intermediate_)&&
             (!post_||privateTexture(d12,DXGI_FORMAT_R32_FLOAT,nw,nh,postDepth_))&&
-            privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrRaw_)&&nrGuard_.open(d12,nrRaw_.Get())&&
+            privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrRaw_)&&
+            nrGuard_.open(d12,nrRaw_.Get(),photometric_?nrPhotometricShader:guardedNrShader,photometric_?"resolve":"main")&&
+            (!photometric_||(privateTexture(d12,DXGI_FORMAT_R16G16B16A16_FLOAT,nw,nh,nrProxy_)&&
+                nrEncoder_.open(d12,nrRaw_.Get(),nrPhotometricShader,"encode")))&&
             (!qualifyNr_||openNrAudit(d12));
     }
     static HRESULT createNR(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
@@ -709,6 +714,7 @@ private:
         const float sx=guideScale(in.mvScaleX,w_,nw),sy=guideScale(in.mvScaleY,h_,nh);
         if(!std::isfinite(sx)||!std::isfinite(sy))return false;
         auto* p=nrMap_;
+        // Explicitly scoped model proxy, never passed to the SR path.
         NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Color",color);
         NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Depth",depth);
         NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.MVec",motion_.Get());
@@ -718,6 +724,24 @@ private:
         auto* raw=nrRaw_.Get();
         auto* device=transport_->device12();
         if(!raw||raw==color||raw==out)return false;
+        if(photometric_){
+            auto* proxy=nrProxy_.Get();
+            if(!proxy||proxy==raw||proxy==color||proxy==out)return false;
+            transition(list,proxy,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            // A separate descriptor heap/PSO prevents CPU overwriting
+            // descriptors still needed by the queued encode dispatch.
+            if(!nrEncoder_.record(device,list,color,raw,proxy,settings))return false;
+            transition(list,proxy,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Color",proxy);
+            // Exact keys/types seen in the pinned community implementation.
+            // Explicit experimental defaults; no speculative exposure ABI.
+            NVSDK_NGX_Parameter_SetF(p,"DLSSNR.Intensity",1.f);
+            NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Style",0u);
+            NVSDK_NGX_Parameter_SetF(p,"DLSSNR.LocalStructureStrength",1.f);
+            NVSDK_NGX_Parameter_SetF(p,"DLSSNR.LocalToneStrength",0.f);
+            NVSDK_NGX_Parameter_SetF(p,"DLSSNR.SkinStructureStrength",-1.f);
+            NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.UseAutoMask",1u);
+        }
         transition(list,raw,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         if(!nrGuard_.poison(device,list,raw))return false;
         NVSDK_NGX_Parameter_SetD3d12Resource(p,"DLSSNR.Output",raw);
@@ -761,7 +785,7 @@ private:
         }catch(...){return E_FAIL;}
     }
     HybridTransport* transport_{};ComPtr<ID3D11DeviceContext> context_;
-    ComPtr<ID3D12Resource> motion_,intermediate_,postDepth_,nrRaw_;NrMotionExpand12 expansion_;PostGuides12 postGuides_;NrHdrGuard12 nrGuard_;
+    ComPtr<ID3D12Resource> motion_,intermediate_,postDepth_,nrRaw_,nrProxy_;NrMotionExpand12 expansion_;PostGuides12 postGuides_;NrHdrGuard12 nrGuard_,nrEncoder_;
     fc4::VerifiedFile srPin_,nrPin_,warpPin_;fs::path srPath_,nrPath_,warpPath_;std::wstring directory_,data_;
     std::string project_;const wchar_t* paths_[1]{};NVSDK_NGX_FeatureCommonInfo common_{};
     NVSDK_NGX_Parameter* nrMap_{},*srMap_{},*warpMap_{};NVSDK_NGX_Handle* nr_{},*sr_{},*warp_{};
@@ -769,7 +793,7 @@ private:
     unsigned warpFrame_{},warpPendingFrame_{};bool warpDiscovered_{};
     ComPtr<ID3D12Resource> nrReadback_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT nrLayout_{};
     UINT64 nrReadbackBytes_{};unsigned nrAuditFrame_{};std::vector<std::uint16_t> nrPrior_;
-    bool qualifyNr_{},continuousNr_{};
+    bool qualifyNr_{},continuousNr_{},photometric_{};
     std::uint32_t guardSnapshot_{UINT32_MAX};
     const BackendInputs* current_{};UINT w_{},h_{},ow_{},oh_{};
     char preset_{};bool ldr_{},post_{},nrEnabled_{true},nrStaged_{},warpStaged_{},attempted_{},session_{},ready_{},broken_{},first_{true};
@@ -780,8 +804,8 @@ private:
 Backend* createHybridPreBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr);}
 Backend* createHybridPostBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr,true);}
 Backend* createHybridSrBackend(bool ldr) noexcept {return new(std::nothrow) HybridPreBackend(ldr,false,false);}
-Backend* createHybridNrTemporalQualification(bool post,bool continuous) noexcept {
-    return new(std::nothrow) HybridPreBackend(false,post,true,true,continuous);
+Backend* createHybridNrTemporalQualification(bool post,bool continuous,bool photometric) noexcept {
+    return new(std::nothrow) HybridPreBackend(false,post,true,true,continuous,photometric);
 }
 bool finishHybridQualification(Backend* backend,ID3D11DeviceContext* c) noexcept {
     auto* candidate=dynamic_cast<HybridPreBackend*>(backend);

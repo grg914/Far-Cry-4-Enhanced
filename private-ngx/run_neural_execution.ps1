@@ -11,6 +11,7 @@ param(
     [switch]$HybridLatewarpFp16,
     [switch]$HybridLatewarpHdrOnly,
     [switch]$NrTemporalCampaign,
+    [switch]$NrPhotometricCampaign, # isolated normalized NR proxy, no live game
     [switch]$NrOnly,
     [switch]$LatewarpDuniaOnly,
     [switch]$LatewarpDuniaCampaign,
@@ -23,6 +24,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($NrPhotometricCampaign) { $NrTemporalCampaign=$true }
 if ($NrTemporalCampaign) {
     if ($HybridLatewarpCampaign -or $HybridLatewarpFp16 -or $HybridLatewarpHdrOnly) { throw 'Select NR temporal campaign alone.' }
     $HybridLatewarpCampaign=$true
@@ -290,7 +292,8 @@ try {
                     if ($stop) { $results.Add([ordered]@{name=$name;skipped='previous probe unsafe or timed out';positive=$false}); continue }
                     $data=Join-Path $root "data-$name"
                     $null=New-Item -ItemType Directory -Path $data
-                    $arg=if ($policy -eq 'reset') { '--nr-reset-only' } else { '--nr-continuous' }
+                    $arg=if ($NrPhotometricCampaign) { if ($policy -eq 'reset') { '--nr-photo-reset' } else { '--nr-photo-continuous' } }
+                    elseif ($policy -eq 'reset') { '--nr-reset-only' } else { '--nr-continuous' }
                     $stop=ExecuteProbe $name $exe @('--confirm-authorized-hybrid-warp-use',$route,$guid.ToString(),$nr,$data,$arg) 'hybrid_nr_temporal_execution_positive'
                 }
             }
@@ -378,8 +381,8 @@ try {
     $failure = Redact $_.Exception.Message
     Write-Warning $failure
 } finally {
-    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; hybrid_latewarp_campaign=[bool]$HybridLatewarpCampaign; hybrid_latewarp_fp16=[bool]$HybridLatewarpFp16; hybrid_latewarp_hdr_only=[bool]$HybridLatewarpHdrOnly; nr_temporal_campaign=[bool]$NrTemporalCampaign; nr_only=[bool]$NrOnly; latewarp_dunia_only=[bool]$LatewarpDuniaOnly; latewarp_dunia_campaign=[bool]$LatewarpDuniaCampaign; latewarp_external_hud=[bool]$LatewarpExternalHud; nr_d3d12_comparison=[bool]($NrD3D12 -and -not $NrSharedReturn -and -not $NrHybridCampaign); nr_hybrid_campaign=[bool]$NrHybridCampaign; nr_shared_return=[bool]($NrSharedReturn -and -not $NrSharedRoundTrip); nr_shared_roundtrip=[bool]$NrSharedRoundTrip; compiled=$built; game_verified=$false;
-        scope=$(if ($NrTemporalCampaign) { 'isolated raw NR reset versus continuous history, static HDR, cuts, raster jitter and motion, pre/post SR; execution evidence only, no live temporal ABI or quality approval' } elseif ($HybridLatewarpCampaign) { 'actual hybrid backend SR-only/NR-pre/NR-post same D3D12 session with independent synthetic SDR identity and async rotation warp, next SR evaluation before readback, input preservation and shutdown; no game or actual SR-to-warp scene proof' } elseif ($LatewarpExternalHud) { 'isolated transparent-UI NGX Latewarp output -> original T41 SDR GPU compositor; no SR/NR execution or game proof' } elseif ($LatewarpDuniaCampaign) { 'same-session independent SR before/after Latewarp RH reverse-Z rotation/translation, fixed HUD, nonzero motion execution only; no game or late input proof' } elseif ($LatewarpDuniaOnly) { 'synthetic native D3D11 RH reverse-Z rotation reference; no NR, HUD, game or late input proof' } elseif ($NrHybridCampaign) { 'grouped synthetic shared roundtrip and combined D3D11/D3D12 NR/SR chains; no game or temporal proof' } elseif ($NrSharedRoundTrip) { 'synthetic D3D11 inputs -> D3D12 NR -> D3D11 shared readback; no SR or game' } elseif ($NrSharedReturn) { 'synthetic NR D3D12 direct shared output readback under D3D11; no SR or game' } elseif ($NrD3D12) { 'isolated synthetic D3D12 comparison only; no interop' } else { 'isolated synthetic native D3D11 execution only' }); failure=$failure; tests=@($results.ToArray()) }
+    $summary = [ordered]@{ schema=1; source_commit=$commit; runtime_pairs_staged=$runtimeStaged; hybrid_latewarp_campaign=[bool]$HybridLatewarpCampaign; hybrid_latewarp_fp16=[bool]$HybridLatewarpFp16; hybrid_latewarp_hdr_only=[bool]$HybridLatewarpHdrOnly; nr_temporal_campaign=[bool]$NrTemporalCampaign; nr_photometric_campaign=[bool]$NrPhotometricCampaign; nr_only=[bool]$NrOnly; latewarp_dunia_only=[bool]$LatewarpDuniaOnly; latewarp_dunia_campaign=[bool]$LatewarpDuniaCampaign; latewarp_external_hud=[bool]$LatewarpExternalHud; nr_d3d12_comparison=[bool]($NrD3D12 -and -not $NrSharedReturn -and -not $NrHybridCampaign); nr_hybrid_campaign=[bool]$NrHybridCampaign; nr_shared_return=[bool]($NrSharedReturn -and -not $NrSharedRoundTrip); nr_shared_roundtrip=[bool]$NrSharedRoundTrip; compiled=$built; game_verified=$false;
+        scope=$(if ($NrPhotometricCampaign) { 'isolated fixed-white sRGB proxy, model tuning defaults, full mix/100% bound, HDR resolve, pre/post SR reset vs continuous; execution only, no game approval' } elseif ($NrTemporalCampaign) { 'isolated raw NR reset versus continuous history, static HDR, cuts, raster jitter and motion, pre/post SR; execution evidence only, no live temporal ABI or quality approval' } elseif ($HybridLatewarpCampaign) { 'actual hybrid backend SR-only/NR-pre/NR-post same D3D12 session with independent synthetic SDR identity and async rotation warp, next SR evaluation before readback, input preservation and shutdown; no game or actual SR-to-warp scene proof' } elseif ($LatewarpExternalHud) { 'isolated transparent-UI NGX Latewarp output -> original T41 SDR GPU compositor; no SR/NR execution or game proof' } elseif ($LatewarpDuniaCampaign) { 'same-session independent SR before/after Latewarp RH reverse-Z rotation/translation, fixed HUD, nonzero motion execution only; no game or late input proof' } elseif ($LatewarpDuniaOnly) { 'synthetic native D3D11 RH reverse-Z rotation reference; no NR, HUD, game or late input proof' } elseif ($NrHybridCampaign) { 'grouped synthetic shared roundtrip and combined D3D11/D3D12 NR/SR chains; no game or temporal proof' } elseif ($NrSharedRoundTrip) { 'synthetic D3D11 inputs -> D3D12 NR -> D3D11 shared readback; no SR or game' } elseif ($NrSharedReturn) { 'synthetic NR D3D12 direct shared output readback under D3D11; no SR or game' } elseif ($NrD3D12) { 'isolated synthetic D3D12 comparison only; no interop' } else { 'isolated synthetic native D3D11 execution only' }); failure=$failure; tests=@($results.ToArray()) }
     if ($NrTemporalCampaign) {
         $summary['temporal_comparison']=Compare-FC4NrTemporal -Tests @($results.ToArray())
         if (-not $summary.temporal_comparison.complete -and -not $failure) {

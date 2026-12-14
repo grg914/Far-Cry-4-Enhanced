@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include "hybrid_guide_policy.hpp"
 #include "nr_hdr_guard_policy.hpp"
+#include "nr_photometric_shader.hpp"
 #include "latewarp_display_guides.hpp"
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -130,6 +131,65 @@ bool guardPixels(ID3D11Device* d,ID3D11DeviceContext* c,ID3DBlob* code) {
     std::puts("NR guard: 105 settings x 247 pixels, bright edges, signed RGB, black, poison and alpha passed.");
     return true;
 }
+bool photometricPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
+    using P=std::array<float,4>;
+    constexpr UINT w=4,h=1;
+    const std::array<P,w> original{{{.20f,.10f,.05f,.25f},{4.f,2.f,1.f,.5f},{-.25f,.1f,.05f,.75f},{0.f,0.f,0.f,1.f}}};
+    ComPtr<ID3D11ComputeShader> shaders[2];
+    const char* entries[]{"encode","resolve"};
+    for(unsigned i=0;i<2;++i){
+        ComPtr<ID3DBlob> code;
+        if(FAILED(D3DCompile(nrPhotometricShader,sizeof(nrPhotometricShader)-1,nullptr,nullptr,nullptr,entries[i],"cs_5_0",
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code.GetAddressOf(),nullptr))||
+            FAILED(d->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,shaders[i].GetAddressOf())))return false;
+    }
+    D3D11_TEXTURE2D_DESC td{};td.Width=w;td.Height=h;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+    td.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
+    ComPtr<ID3D11Texture2D> t[4];ComPtr<ID3D11ShaderResourceView> srv[2];ComPtr<ID3D11UnorderedAccessView> uav;
+    for(unsigned i=0;i<4;++i){
+        td.Usage=i==3?D3D11_USAGE_STAGING:D3D11_USAGE_DEFAULT;
+        td.CPUAccessFlags=i==3?D3D11_CPU_ACCESS_READ:0;
+        td.BindFlags=i<2?D3D11_BIND_SHADER_RESOURCE:i==2?D3D11_BIND_UNORDERED_ACCESS:0;
+        D3D11_SUBRESOURCE_DATA init{};init.pSysMem=original.data();init.SysMemPitch=w*sizeof(P);
+        if(FAILED(d->CreateTexture2D(&td,i==0?&init:nullptr,t[i].GetAddressOf())))return false;
+        if(i<2&&FAILED(d->CreateShaderResourceView(t[i].Get(),nullptr,srv[i].GetAddressOf())))return false;
+    }
+    if(FAILED(d->CreateUnorderedAccessView(t[2].Get(),nullptr,uav.GetAddressOf())))return false;
+    D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(NrGuardParameters);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    ComPtr<ID3D11Buffer> cb;if(FAILED(d->CreateBuffer(&bd,nullptr,cb.GetAddressOf())))return false;
+    auto run=[&](unsigned phase,NrGuardParameters p,std::array<P,w>& output){
+        c->UpdateSubresource(cb.Get(),0,nullptr,&p,0,0);
+        c->CSSetConstantBuffers(0,1,cb.GetAddressOf());c->CSSetShader(shaders[phase].Get(),nullptr,0);
+        ID3D11ShaderResourceView* reads[]{srv[0].Get(),phase?srv[1].Get():nullptr};
+        c->CSSetShaderResources(0,2,reads);c->CSSetUnorderedAccessViews(0,1,uav.GetAddressOf(),nullptr);
+        c->Dispatch(1,1,1);c->ClearState();c->CopyResource(t[3].Get(),t[2].Get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if(FAILED(c->Map(t[3].Get(),0,D3D11_MAP_READ,0,&map)))return false;
+        const bool valid=map.pData&&map.RowPitch>=sizeof(output);
+        if(valid)std::memcpy(output.data(),map.pData,sizeof(output));
+        c->Unmap(t[3].Get(),0);return valid;
+    };
+    const auto full=nrGuardParameters(nrGuardPack(4,6,1));
+    std::array<P,w> encoded{},out{};
+    if(!run(0,full,encoded))return false;
+    for(auto& pixel:encoded){
+        if(pixel[3]!=1.f)return false;
+        for(unsigned k=0;k<3;++k)if(!std::isfinite(pixel[k])||pixel[k]<0||pixel[k]>1)return false;
+    }
+    if(!(encoded[1][0]>encoded[0][0]&&encoded[0][0]>encoded[0][1]))return false;
+    c->UpdateSubresource(t[1].Get(),0,nullptr,encoded.data(),sizeof(encoded),0);
+    if(!run(1,full,out)||out!=original)return false;
+    encoded[0]={.8f,.4f,.2f,0.f};encoded[1]={-65504.f,0.f,0.f,0.f};encoded[2]={.9f,.8f,.6f,0.f};
+    c->UpdateSubresource(t[1].Get(),0,nullptr,encoded.data(),sizeof(encoded),0);
+    if(!run(1,nrGuardParameters(nrGuardPack(0,6,1)),out)||out!=original)return false;
+    if(!run(1,full,out)||out[0][0]<=original[0][0]||out[0][3]!=original[0][3]||
+       out[1]!=original[1]||out[2]!=original[2])return false;
+    for(unsigned k=0;k<3;++k)if(std::abs(out[0][k]-original[0][k])>.20001f)return false;
+    auto strong=out;
+    if(!run(1,nrGuardParameters(nrGuardPack(4,1,1)),out)||!(out[0][0]<strong[0][0]))return false;
+    std::puts("NR photometric encode/resolve: bounded proxy, identity, zero mix, signed/poison refusal and stronger correction passed.");
+    return true;
+}
 bool displayRun(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11ComputeShader* savedShader,UINT w,UINT h,UINT ow,UINT oh) {
     c->ClearState();
     std::vector<float> depth(size_t(w)*h);
@@ -202,6 +262,7 @@ int main(){
        FAILED(D3DCompile(postGuideShader,sizeof(postGuideShader)-1,nullptr,defines,nullptr,"main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,rasterCode.GetAddressOf(),nullptr))||
        FAILED(d->CreateComputeShader(rasterCode->GetBufferPointer(),rasterCode->GetBufferSize(),nullptr,raster.GetAddressOf())))return 3;
     if(!guardPixels(d.Get(),c.Get(),guardCode.Get()))return 5;
+    if(!photometricPixels(d.Get(),c.Get()))return 6;
     for(float dx:{-.5f,-.25f,0.f,.25f,.5f})
         if(!run(d.Get(),c.Get(),raster.Get(),17,11,34,22,dx,-dx))return 4;
     // Keep the actual compiled shader explicit for every geometry case.
