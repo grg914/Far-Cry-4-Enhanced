@@ -66,6 +66,9 @@ int main(){
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
     if(FAILED(D3DCompile(postGuideShader,sizeof(postGuideShader)-1,nullptr,nullptr,nullptr,"main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code.GetAddressOf(),nullptr))||!code||
        FAILED(d->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,shader.GetAddressOf())))return 1;
-    if(!run(d.Get(),c.Get(),17,11,29,19)||!run(d.Get(),c.Get(),32,24,48,36)||!run(d.Get(),c.Get(),1,1,9,7))return 1;
+    // Keep the actual compiled shader explicit for every geometry case.
+    constexpr UINT sizes[][4]={{17,11,29,19},{32,24,48,36},{1,1,9,7}};
+    for(const auto& size:sizes)
+        if(!run(d.Get(),c.Get(),shader.Get(),size[0],size[1],size[2],size[3]))return 1;
     std::puts("Post-SR guide HLSL: all depth and signed-motion pixels match CPU mapping (WARP D3D11).");return 0;
 }

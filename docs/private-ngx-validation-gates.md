@@ -6,6 +6,7 @@ Owner requirement, 2026-12-05: prevent repeatable software regressions before ga
 
 | Incident | Root defect or observation | Enforced prevention |
 |---|---|---|
+| GPT T31 CI49186622612 (de2c014) | Exact Windows log: three C2660 errors at warp_hybrid_guides_test.cpp:69; six arguments supplied to seven-argument run, missing compiled shader | T33 passes shader.Get() in a single loop over all three original geometry cases; preserve actual GPU dispatch and full pixel comparisons, require complete Windows compile and CTest before private trial. |
 | CI406 (801d9ce) | Windows COM macro collision with enum member interface | Full Windows adapter build and platform-safe names |
 | Private trial d8f93da | Null unique_ptr dereference after release in FC4PrivateNgxAttach; probable reported startup crash cause, not dump-proven | Temporary owner lexical scope ends at transfer; public compilation of exact host source; targeted static analysis; source regression |
 | Trial 97f7840 | Initialization reached, preflight not established | Preserve bounded stage counters and original native fallback; never report readiness as DLAA success |
