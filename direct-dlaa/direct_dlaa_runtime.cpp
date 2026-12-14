@@ -5,6 +5,7 @@
 #include "dxbc_rdef.hpp"
 #include "enhanced_menu.hpp"
 #include "latewarp_capture.hpp"
+#include "latewarp_camera_capture.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include "../native-runtime/final_post.hpp"
 #include "../native-runtime/dx12_present.hpp"
@@ -31,6 +32,7 @@
 #include <new>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 
@@ -387,6 +389,8 @@ struct Render {
     // frame
     bool motionSeen{}, anchorSeen{}, published{}, backendFailed{};
     LatewarpCapture warpCapture;
+    LatewarpCameraCapture warpCamera;
+    unsigned warpCameraLogs{};
     unsigned warpCaptureLogs{};
     bool warpComposePending{};
     // Pass 251: what an armed frame without publication drew (owner: the
@@ -944,10 +948,25 @@ void noteVtShader(const void* sh, const void* code, size_t size, bool vertex) no
         char line[128]; std::snprintf(line, sizeof(line), "vt_shader stage=ps n=%u slot=%u off=%u cb_size=%u\r\n", n, v.slot, v.offset, v.cbSize); logRaw(line);
     }
 }
+// Exact archived camera VS from CameraCapture::matchesLiveCamera.
+const GUID kWarpCameraTag={0x31365b07,0x774c,0x475d,{0x83,0xcc,0x91,0x72,0x5a,0x0b,0x3d,0x11}};
+void tagWarpCamera(ID3D11VertexShader* shader,const void* code,SIZE_T bytes) noexcept {
+    if(!gCfg.latewarpCapture||!shader||!code||!bytes||bytes>ULONG_MAX||!gSha)return;
+    constexpr unsigned char expected[32]={0x79,0xdf,0x77,0xa9,0x6a,0xb8,0x0b,0x1a,0xf5,0xb9,0xdf,0x89,0xc9,0x60,0x79,0xa8,0x04,0x7d,0xea,0x9b,0x46,0xcc,0x7d,0xd6,0xe3,0x08,0x48,0xf2,0x55,0x39,0x65,0x86};
+    unsigned char hash[32]{};
+    if(BCryptHash(gSha,nullptr,0,static_cast<PUCHAR>(const_cast<void*>(code)),ULONG(bytes),hash,32)!=0||
+       std::memcmp(hash,expected,32))return;
+    // Match the reflected exact layout as well as the SHA-256.
+    for(const auto& field:{std::pair<const char*,unsigned>{"_ViewMatrix",560},{"_InvViewMatrix",416},{"_ProjectionMatrix",480},{"_ViewRotProjectionMatrix",704}}){
+        CbVariable v{};
+        if(!findCbVariable(code,bytes,field.first,&v)||v.slot||v.offset!=field.second||v.size!=64||v.cbSize!=928)return;
+    }
+    const UINT mark=1;shader->SetPrivateData(kWarpCameraTag,sizeof(mark),&mark);
+}
 HRESULT STDMETHODCALLTYPE hkCreateVertexShader(ID3D11Device* d, const void* code, SIZE_T size,
     ID3D11ClassLinkage* linkage, ID3D11VertexShader** out) {
     const HRESULT hr = oCreateVertexShader(d, code, size, linkage, out);
-    if (SUCCEEDED(hr) && out && *out && code && size && !tInside) noteVtShader(*out, code, size, true);
+    if (SUCCEEDED(hr) && out && *out && code && size && !tInside) {noteVtShader(*out, code, size, true);tagWarpCamera(*out,code,size);}
     if (FAILED(hr) || !out || !*out || !code || !size || size > ULONG_MAX || gDead.load() || tInside || !gCfg.quality) return hr;
     unsigned char digest[32]{};
     if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
@@ -2463,7 +2482,7 @@ HRESULT ensureSized() noexcept {
 
 // Forget the main depth identity and everything sized from it.
 void forgetScene() noexcept {
-    gR->warpCapture.release();gR->warpComposePending=false;
+    gR->warpCapture.release();gR->warpCamera.invalidate();gR->warpComposePending=false;
     forgetTwins();
     gR->lastScene.Reset(); gR->preReaderCount = gR->adoptedCount = gR->missCandidateCount = 0;
     for (auto& rt : gR->anchorRts) rt.Reset();
@@ -2491,9 +2510,34 @@ void captureWarpCandidate(ID3D11Texture2D* scene,LatewarpCapture::Seam seam) noe
     if(FAILED(gR->lastChain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()))))return;
     gR->warpCapture.capture(gR->ctx.Get(),scene,back.Get(),gR->depth.Get(),gR->motion.Get(),gR->frameNo,seam,realDesc);
 }
+void observeWarpCamera() noexcept {
+    if(!gCfg.latewarpCapture||gR->warpCamera.pending()||!gR->mainBound||
+       !gR->mainDepth||gR->postAnchor||!gR->ctx1||!gR->width||!gR->height)return;
+    auto* c=gR->ctx.Get();
+    ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+    UINT mark=0,bytes=sizeof(mark);
+    if(!vs||FAILED(vs->GetPrivateData(kWarpCameraTag,&bytes,&mark))||bytes!=sizeof(mark)||mark!=1)return;
+    ComPtr<ID3D11GeometryShader> gs;ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
+    c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+    if(gs||hs||ds)return;
+    ComPtr<ID3D11DepthStencilView> dsv;c->OMGetRenderTargets(0,nullptr,dsv.GetAddressOf());
+    ComPtr<ID3D11Resource> depth;if(dsv)dsv->GetResource(depth.GetAddressOf());
+    if(depth.Get()!=gR->mainDepth.Get())return;
+    ComPtr<ID3D11Buffer> cb;UINT first=0,count=0;
+    gR->ctx1->VSGetConstantBuffers1(0,1,cb.GetAddressOf(),&first,&count);
+    if(!cb||first||count<58)return;
+    Inside inside;
+    gR->warpCamera.begin(c,cb.Get(),gR->frameNo,gR->width,gR->height);
+}
 void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     if(!gCfg.latewarpCapture)return;
     Inside inside;
+    std::uint64_t witnessFrame=0;
+    const auto witness=gR->warpCamera.poll(gR->ctx.Get(),witnessFrame);
+    if(witness!=WarpCameraResult::none&&witness!=WarpCameraResult::pending&&gR->warpCameraLogs++<12){
+        char line[192];std::snprintf(line,sizeof(line),"latewarp_camera_witness frame=%llu result=%d candidate_only no_late_input_proof\r\n",
+            static_cast<unsigned long long>(witnessFrame),int(witness));logRaw(line);
+    }
     ComPtr<ID3D11Texture2D> back;
     const bool paired=gR->published&&!gR->backendFailed&&
         !gDx12.load(std::memory_order_relaxed)&&!gPostFinal.load(std::memory_order_relaxed)&&
@@ -2503,6 +2547,8 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
         logLine(gR->warpCapture.seam()==LatewarpCapture::Seam::compose?
             "latewarp_capture_pair compose candidate_only no_camera_or_ui_alpha":
             "latewarp_capture_pair engine_enlarge candidate_only no_camera_or_ui_alpha");
+    // Sample the same source at the final boundary, never fabricate input.
+    gR->warpCamera.seal(gR->ctx.Get(),gR->frameNo,paired);
     // No warp evaluation or publication until real late camera and HUD contract.
     gR->warpCapture.invalidate();gR->warpComposePending=false;
 }
@@ -3817,7 +3863,7 @@ void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     beforeDraw();
     probeBeforeDraw();
     captureDraw("draw", a, 1, b);
-    if (!diagSkip()) { CpuOrig o; oDraw(c, a, b); }
+    if (!diagSkip()) { if(a)observeWarpCamera(); CpuOrig o; oDraw(c, a, b); }
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
@@ -3828,7 +3874,7 @@ void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed", a, 1, b);
-    if (!diagSkip()) { CpuOrig o; oDrawIndexed(c, a, b, v); }
+    if (!diagSkip()) { if(a)observeWarpCamera(); CpuOrig o; oDrawIndexed(c, a, b, v); }
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
@@ -3839,7 +3885,7 @@ void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, U
     beforeDraw();
     probeBeforeDraw();
     captureDraw("instanced", a, b, d);
-    if (!diagSkip()) { CpuOrig o; oDrawInstanced(c, a, b, d, e); }
+    if (!diagSkip()) { if(a&&b)observeWarpCamera(); CpuOrig o; oDrawInstanced(c, a, b, d, e); }
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
@@ -3850,7 +3896,7 @@ void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UI
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed_instanced", a, b, d);
-    if (!diagSkip()) { CpuOrig o; oDrawIndexedInstanced(c, a, b, d, v, e); }
+    if (!diagSkip()) { if(a&&b)observeWarpCamera(); CpuOrig o; oDrawIndexedInstanced(c, a, b, d, v, e); }
     afterDraw();
 }
 
@@ -3883,7 +3929,7 @@ void die(const char* reason) noexcept {
         gR->decision = {};
         refreshViewports(); // leave the game's own viewport in place
         gR->depthSrv.Reset();
-        gR->warpCapture.release();gR->warpComposePending=false;
+        gR->warpCapture.release();gR->warpCamera.invalidate();gR->warpComposePending=false;
         logLine(reason);
     }
     gDead.store(true);
@@ -3982,7 +4028,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (!owner()) return;
     if (chain != gR->lastChain) {
         ComPtr<ID3D11Device> d;
-        gR->warpCapture.invalidate();gR->warpComposePending=false;
+        gR->warpCapture.invalidate();gR->warpCamera.invalidate();gR->warpComposePending=false;
         gR->lastChain = chain;
         gR->lastChainOurs = chainDevice(chain, d) && d.Get() == gR->device.Get();
         // Another device (overlay, helper window): ignored, never terminal.

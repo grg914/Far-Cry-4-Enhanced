@@ -193,8 +193,10 @@ if(FC4_NGX_FRAME_BACKEND)
         COMMAND "$<TARGET_FILE:hybrid_guide_policy_test>"
         COMMAND "$<TARGET_FILE:warp_hybrid_guides_test>"
       COMMAND "$<TARGET_FILE:warp_latewarp_capture_test>"
+      COMMAND "$<TARGET_FILE:latewarp_camera_policy_test>"
+      COMMAND "$<TARGET_FILE:warp_latewarp_camera_test>"
         COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}/fc4-native" -C Release --output-on-failure -R "^native_warp_hybrid_backend_inputs$"
-        DEPENDS FC4DirectDlaaChecks FC4HybridPrivateChecks hybrid_launch_policy_test hybrid_guide_policy_test warp_hybrid_guides_test warp_hybrid_transport_test warp_latewarp_capture_test
+        DEPENDS FC4DirectDlaaChecks FC4HybridPrivateChecks hybrid_launch_policy_test hybrid_guide_policy_test warp_hybrid_guides_test warp_hybrid_transport_test warp_latewarp_capture_test latewarp_camera_policy_test warp_latewarp_camera_test
         VERBATIM USES_TERMINAL)
     endif()
   endif()
