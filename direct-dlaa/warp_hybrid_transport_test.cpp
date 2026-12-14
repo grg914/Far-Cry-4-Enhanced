@@ -103,6 +103,22 @@ int main() {
         c->Unmap(warpRead.Get(),0);if(!same)return 1;
         if(FAILED(p->run(c.Get(),in,copy,nullptr)))return 1; // SR path still works on same serials
     }
+    // Real GPU queue dependencies, same private device. No CPU wait in
+    // submitWarp. Only the fixture maps/reads to verify retired pixels.
+    for(unsigned frame=0;frame<3;++frame){
+        for(size_t i=0;i<rgba.size();++i)rgba[i]=0xff000000u|unsigned((i*197+frame*347)&0xffffffu);
+        c->UpdateSubresource(wi.scene,0,nullptr,rgba.data(),64*4,0);
+        wi.frame=frame+3;
+        if(FAILED(p->submitWarp(c.Get(),wi,warpCopy,nullptr)))return 1;
+        // Slot remains logically owned until poll, even if GPU completed.
+        if(p->retired()||p->resize(c.Get(),65,67,65,67)!=E_INVALIDARG)return 1;
+        if(FAILED(p->run(c.Get(),in,copy,nullptr)))return 1; // ordered SR can use its own storage
+        if(p->pollWarp()!=S_OK||!p->retired())return 1;
+        c->CopyResource(warpRead.Get(),wi.output);D3D11_MAPPED_SUBRESOURCE m{};
+        if(FAILED(c->Map(warpRead.Get(),0,D3D11_MAP_READ,0,&m)))return 1;
+        bool same=true;for(unsigned y=0;y<64;++y)same&=std::memcmp(static_cast<unsigned char*>(m.pData)+y*m.RowPitch,rgba.data()+y*64,64*4)==0;
+        c->Unmap(warpRead.Get(),0);if(!same)return 1;
+    }
     if(!p->releaseWarp()||!p->retired())return 1;
     if(p->resize(c.Get(),0,64,64,64)!=E_INVALIDARG||!p->retired())return 1;
     if(FAILED(p->resize(c.Get(),65,67,65,67))||p->device12()!=originalDevice||!p->retired())return 1;

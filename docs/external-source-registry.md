@@ -158,3 +158,5 @@ GPT T01–T03 (2026-12-13) — owner explicitly requests gpt-test consolidation:
 - T63: T62 Warp Lab same-hash pointer parameter contract implemented with existing original parameter writer and transport, no imported source/identity. Historical FransBouma 2018 table single instructions in disable section independently encoded for bounded read-only exact comparison, no table scripts/patches imported, no proof of local ABI. See T62 evidence and T63 handoff.
 
 - T64: CinematicTools b548db679d9964a0503cc536e62f9902d6e17676 FC5 camera functions/structs, license unverified; XPAR 15f6e561535fde8405897c9527fb6047f28db99a GPLv3, camera estimator/NGX D3D12/HUD learner; Luma 8d5bfae1684d6ee77f242533d706bc7bc4e735dc custom MIT (attribution, commercial permission) cross-API fences; Microsoft official fence APIs; NVIDIA upcoming frame camera header; no code imported. See docs/evidence/t64-four-workstreams-sources.md.
+
+- T65: original queue-only hybrid Latewarp transport based on T64 Luma D3D12Interop.cpp and Microsoft shared-fence semantics, separate warp allocation/fence ownership, no source imported. Existing same-session synchronous path preserved for qualification.

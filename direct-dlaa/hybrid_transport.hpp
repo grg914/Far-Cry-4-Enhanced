@@ -42,10 +42,35 @@ public:
             auto hr=share(d5.Get(),next[i],warpFormats_[i],w,h,i==4);
             if(FAILED(hr))return hr; // no GPU work, leave SR transport intact
         }
+        // Dedicated allocator/list and fence pair: the SR transport keeps
+        // its own serials. Both paths use the existing same-device queue.
+        if(!warpAllocator_){
+            Ptr<ID3D12CommandAllocator> allocator;Ptr<ID3D12GraphicsCommandList> list;
+            Fence from11,from12;
+            HRESULT hr=device12_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(allocator.GetAddressOf()));
+            if(FAILED(hr))return hr;
+            if(FAILED(hr=device12_->CreateCommandList(1,D3D12_COMMAND_LIST_TYPE_DIRECT,allocator.Get(),nullptr,IID_PPV_ARGS(list.GetAddressOf())))||
+               FAILED(hr=list->Close())||FAILED(hr=makeFence(d5.Get(),from11))||FAILED(hr=makeFence(d5.Get(),from12)))return hr;
+            warpAllocator_=allocator;warpList_=list;warpFrom11_=from11;warpFrom12_=from12;
+        }
         warpSurfaces_.swap(next);warpWidth_=w;warpHeight_=h;return S_OK;
     }
+    // Nonblocking retirement check. A successful submission may still be
+    // pending; only the exact return fence permits allocator/resource reuse.
+    // S_FALSE means busy, not a failed backend or a reusable output.
+    HRESULT pollWarp() noexcept {
+        if(!opened_||terminal_||GetCurrentThreadId()!=thread_)return E_FAIL;
+        if(!warpPending_)return S_OK;
+        if(FAILED(device11_->GetDeviceRemovedReason())||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
+        const auto a=warpFrom11_.eleven->GetCompletedValue(),b=warpFrom12_.twelve->GetCompletedValue();
+        if(a==UINT64_MAX||b==UINT64_MAX||a>2*warpSerial_||b>warpSerial_)return fail(E_FAIL);
+        if(a!=2*warpSerial_||b!=warpSerial_)return S_FALSE;
+        warpPending_=false;
+        for(auto& p:warpHeld_)p.Reset();
+        return S_OK;
+    }
     bool releaseWarp() noexcept {
-        if(!retired())return false;
+        if(pollWarp()!=S_OK||!retired())return false;
         for(auto& s:warpSurfaces_)s=Shared{};
         warpWidth_=warpHeight_=0;return true;
     }
@@ -89,11 +114,61 @@ public:
         for(auto& p:warpHeld_)p.Reset();
         return S_OK; // transport retirement, not output pixel correctness
     }
+    // Queue-only warp submission. No CPU fence waits, no readback and no
+    // swapchain publication. A single outstanding slot is intentional:
+    // an occupied slot refuses without touching input/output resources.
+    // Same immediate context is ordered after the GPU wait and return copy;
+    // the caller may enqueue private HUD composition on it, not consume
+    // the image on CPU or another context before retirement.
+    HRESULT submitWarp(ID3D11DeviceContext* c,const fc4warp::Inputs<T11>& in,
+                        WarpRecorder record,void* owner) noexcept {
+        if(!record||!fc4nr::sameObject(c,context_.Get())||!srRetired()||!admitWarp(in)||
+           !warpAllocator_||!warpList_)return E_INVALIDARG;
+        const auto poll=pollWarp();
+        if(poll!=S_OK)return poll==S_FALSE?DXGI_ERROR_WAS_STILL_DRAWING:poll;
+        if(warpSerial_>=(UINT64_MAX-2)/2)return fail(E_FAIL);
+        HRESULT hr=warpAllocator_->Reset();if(FAILED(hr))return fail(hr);
+        hr=warpList_->Reset(warpAllocator_.Get(),nullptr);if(FAILED(hr))return fail(hr);
+        T11* textures[]{in.scene,in.ui,in.depth,in.motion,in.output};
+        for(unsigned i=0;i<5;++i)warpHeld_[i]=textures[i];
+        warpPending_=true; // uncertain failure retains the entire slot
+        const auto transition=[&](unsigned i,D3D12_RESOURCE_STATES from,D3D12_RESOURCE_STATES to) noexcept {
+            D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b.Transition.pResource=warpSurfaces_[i].twelve.Get();b.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            b.Transition.StateBefore=from;b.Transition.StateAfter=to;warpList_->ResourceBarrier(1,&b);
+        };
+        for(unsigned i=0;i<5;++i)transition(i,D3D12_RESOURCE_STATE_COMMON,
+            i==4?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        const WarpResources resources{warpSurfaces_[0].twelve.Get(),warpSurfaces_[1].twelve.Get(),
+            warpSurfaces_[2].twelve.Get(),warpSurfaces_[3].twelve.Get(),warpSurfaces_[4].twelve.Get()};
+        hr=record(owner,warpList_.Get(),resources);
+        if(hr!=S_OK){warpList_->Close();return fail(FAILED(hr)?hr:E_FAIL);}
+        for(unsigned i=0;i<5;++i)transition(i,i==4?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);
+        hr=warpList_->Close();if(FAILED(hr))return fail(hr);
+        for(unsigned i=0;i<4;++i)context_->CopyResource(warpSurfaces_[i].eleven.Get(),textures[i]);
+        const UINT64 input=2*warpSerial_+1,result=warpSerial_+1,returned=input+1;
+        if(FAILED(hr=context4_->Signal(warpFrom11_.eleven.Get(),input)))return fail(hr);
+        // Flush only to submit the D3D11 producer signal, not to wait.
+        context_->Flush();
+        if(FAILED(device11_->GetDeviceRemovedReason())||FAILED(hr=queue_->Wait(warpFrom11_.twelve.Get(),input)))return fail(E_FAIL);
+        ID3D12CommandList* lists[]{warpList_.Get()};queue_->ExecuteCommandLists(1,lists);
+        if(FAILED(hr=queue_->Signal(warpFrom12_.twelve.Get(),result)))return fail(hr);
+        if(FAILED(hr=context4_->Wait(warpFrom12_.eleven.Get(),result)))return fail(hr);
+        context_->CopyResource(in.output,warpSurfaces_[4].eleven.Get());
+        if(FAILED(hr=context4_->Signal(warpFrom11_.eleven.Get(),returned)))return fail(hr);
+        ++warpSerial_;
+        // Submit the consumer signal even if no Present follows. No CPU
+        // retirement wait here; next owner-thread poll checks both fences.
+        context_->Flush();
+        if(FAILED(device11_->GetDeviceRemovedReason())||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
+        return S_OK;
+    }
     static HybridTransport* create() noexcept {return new(std::nothrow) HybridTransport;}
     // If work was submitted and retirement is uncertain, quarantine the
     // entire owner including held caller resources until process exit.
     static void destroy(HybridTransport*& p) noexcept {
-        if(p&&!p->inFlight_)delete p;
+        if(p&&!p->inFlight_&&!p->warpPending_)delete p;
         p=nullptr;
     }
     HRESULT open(ID3D11DeviceContext* context,UINT w,UINT h,UINT ow,UINT oh) noexcept {
@@ -129,7 +204,8 @@ public:
     }
     ID3D12Device* device12() const noexcept {return opened_&&!terminal_?device12_.Get():nullptr;}
     bool terminal() const noexcept {return terminal_;}
-    bool retired() const noexcept {
+    bool retired() const noexcept {return !warpPending_&&srRetired();}
+    bool srRetired() const noexcept {
         return opened_&&!terminal_&&!inFlight_&&GetCurrentThreadId()==thread_&&
             controlFence_->GetCompletedValue()==controlTick_&&
             from11_.eleven->GetCompletedValue()==2*serial_&&from12_.twelve->GetCompletedValue()==serial_&&
@@ -155,7 +231,7 @@ public:
     // Feature creation can record GPU commands. Retire each creation on
     // a separate private fence before any frame is recorded. No D3D11 work.
     HRESULT setup(Recorder record,void* owner) noexcept {
-        if(!opened_||terminal_||inFlight_||!record||GetCurrentThreadId()!=thread_||controlTick_==UINT64_MAX-1)return E_INVALIDARG;
+        if(!opened_||terminal_||inFlight_||warpPending_||!record||GetCurrentThreadId()!=thread_||controlTick_==UINT64_MAX-1)return E_INVALIDARG;
         if(controlFence_->GetCompletedValue()!=controlTick_||from11_.eleven->GetCompletedValue()!=2*serial_||
            from12_.twelve->GetCompletedValue()!=serial_||FAILED(device12_->GetDeviceRemovedReason())||
            FAILED(device11_->GetDeviceRemovedReason()))return fail(E_FAIL);
@@ -178,7 +254,10 @@ public:
     // Audit is qualification-only CPU inspection, never the image transport.
     HRESULT run(ID3D11DeviceContext* context,const BackendInputs& in,Recorder record,void* owner,
                 Recorder second=nullptr,bool audit=false) noexcept {
-        if(!record||!retired()||!fc4nr::sameObject(context,context_.Get())||!admit(in))return E_INVALIDARG;
+        // SR uses separate command storage/fences; its input copy and
+        // signal are ordered after the warp return on the D3D11 context.
+        // The existing synchronous SR submission retires that dependency.
+        if(!record||!srRetired()||!fc4nr::sameObject(context,context_.Get())||!admit(in))return E_INVALIDARG;
         if(serial_>=(UINT64_MAX-2)/2||controlTick_>=UINT64_MAX-1)return fail(E_FAIL);
         if(audit&&!prepareAudit())return fail(E_FAIL);
         HRESULT hr=recordPass(record,owner,audit&&!second);
@@ -373,6 +452,8 @@ private:
         DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R8G8B8A8_UNORM};
     std::array<Shared,5> warpSurfaces_{};std::array<Ptr<T11>,5> warpHeld_{};
     UINT warpWidth_{},warpHeight_{};
+    Ptr<ID3D12CommandAllocator> warpAllocator_;Ptr<ID3D12GraphicsCommandList> warpList_;
+    Fence warpFrom11_,warpFrom12_;UINT64 warpSerial_{};bool warpPending_{};
     Fence from11_,from12_;Ptr<ID3D12Fence> controlFence_;UINT64 controlTick_{};HANDLE event_{};
     Ptr<R12> auditReadback_;Ptr<ID3D12DescriptorHeap> auditCpu_,auditGpu_;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT auditLayout_{};SIZE_T auditBytes_{};UINT64 auditedPixels_{};

@@ -233,8 +233,11 @@ public:
         if(broken_||!c||w<64||h<36||ow<=w||oh<=h)return E_INVALIDARG;
         try {
             if(attempted_) {
-                if(!session_||!transport_||!transport_->retired()||!fc4nr::sameObject(c,context_.Get())||!modules(true))
+                if(!session_||!transport_||!fc4nr::sameObject(c,context_.Get())||!modules(true))
                     return stop(E_FAIL);
+                const auto retirement=transport_->pollWarp();
+                if(retirement==S_FALSE)return E_PENDING;
+                if(retirement!=S_OK||!transport_->retired())return stop(E_FAIL);
                 if(ready_&&w==w_&&h==h_&&ow==ow_&&oh==oh_)return changePreset();
                 if(ready_&&!releaseFeatures())return stop(E_FAIL);
                 const auto resized=transport_->resize(c,w,h,ow,oh);
@@ -265,6 +268,9 @@ public:
             const auto hr=transport_->run(c,in,&recordFirst,this,nrEnabled_?&recordSecond:nullptr,audit);
             current_=nullptr;
             if(FAILED(hr)||!modules(true))return stop(FAILED(hr)?hr:E_FAIL);
+            // The existing SR roundtrip follows the queued warp return.
+            // Retire its separate slot before the next warp preparation.
+            if(transport_->pollWarp()!=S_OK)return stop(E_FAIL);
             if(audit) {char line[128]{};std::snprintf(line,sizeof(line),"hybrid_output_rgb_audit pixels=%llu invalid_or_poison=0\r\n",static_cast<unsigned long long>(transport_->auditedPixels()));note(line);}
             if(first_)note(!nrEnabled_?"hybrid_backend_first_evaluation_retired sr_only\r\n":post_?"hybrid_backend_first_evaluation_retired post\r\n":"hybrid_backend_first_evaluation_retired pre\r\n");
             first_=false;return S_OK;
@@ -280,7 +286,9 @@ public:
     // already-initialized D3D12 session; no dependency on nrEnabled_.
     bool prepareLatewarp(ID3D11DeviceContext* c,UINT w,UINT h,const WarpLiveBoundary& b)noexcept override {
         if(!b.verified()||b.nativeWithoutSr||!ready_||broken_||!warpDiscovered_||
-           !transport_||!transport_->retired()||!fc4nr::sameObject(c,context_.Get())||w!=ow_||h!=oh_)return false;
+           !transport_||!fc4nr::sameObject(c,context_.Get())||w!=ow_||h!=oh_)return false;
+        const auto retirement=transport_->pollWarp();
+        if(retirement!=S_OK||!transport_->retired())return false;
         try {
             if(!warpModules())return false;
             if(warp_)return warpMap_&&warpMap_!=srMap_&&warpMap_!=nrMap_&&warp_!=sr_&&warp_!=nr_;
@@ -293,8 +301,11 @@ public:
                          const WarpLiveBoundary& b)noexcept override {
         if(!b.verified()||b.nativeWithoutSr||b.frame!=in.frame||!fc4warp::newerFrame(warpFrame_,in.frame)||
            !ready_||broken_||!warp_||!warpMap_||warp_==sr_||warp_==nr_||warpMap_==srMap_||warpMap_==nrMap_||
-           !transport_||!transport_->retired()||!fc4nr::sameObject(c,context_.Get())||
+           !transport_||!fc4nr::sameObject(c,context_.Get())||
            in.width!=ow_||in.height!=oh_||in.depthConvention!=fc4warp::DepthConvention::reverseZ)return false;
+        // Do not overwrite the retained CPU matrices while a vendor call
+        // or GPU consumer from the preceding warp may still use them.
+        if(transport_->pollWarp()!=S_OK||!transport_->retired())return false;
         const void* matrices[]{in.targetView,in.targetProjection,in.renderedView,in.renderedProjection};
         for(unsigned i=0;i<4;++i){
             if(!matrices[i])return false;
@@ -304,16 +315,18 @@ public:
         try {
             if(!warpModules())return false;
             warpPendingFrame_=in.frame;
-            const auto hr=transport_->runWarp(c,in,&recordWarp,this);
+            const auto hr=b.synchronousQualification?transport_->runWarp(c,in,&recordWarp,this):
+                transport_->submitWarp(c,in,&recordWarp,this);
             warpPendingFrame_=0;
-            if(hr==E_INVALIDARG&&!transport_->terminal())return false;
+            if((hr==E_INVALIDARG||hr==DXGI_ERROR_WAS_STILL_DRAWING)&&!transport_->terminal())return false;
             if(FAILED(hr)||!warpModules()){stop(E_FAIL);return false;}
             warpFrame_=in.frame;
-            return true; // private retired result only, no publication proof
+            return true; // ordered private result, async path is not yet retired
         }catch(...){stop(E_FAIL);return false;}
     }
     bool retireLatewarp(ID3D11DeviceContext* c,bool retired)noexcept override {
-        if(!retired||!transport_||!transport_->retired()||broken_||!fc4nr::sameObject(c,context_.Get()))return false;
+        if(!retired||!transport_||broken_||!fc4nr::sameObject(c,context_.Get())||
+           transport_->pollWarp()!=S_OK||!transport_->retired())return false;
         try {
             if(!releaseWarp()){stop(E_FAIL);return false;}return true;
         }catch(...){stop(E_FAIL);return false;}
@@ -323,8 +336,8 @@ public:
         // Repeated release and pre-initialization release are benign.
         if(broken_||!attempted_)return;
         try {
-            if(!session_||!transport_||!transport_->retired()||
-               !fc4nr::sameObject(c,context_.Get())||!modules(true)){stop(E_FAIL);return;}
+            if(!session_||!transport_||!fc4nr::sameObject(c,context_.Get())||!modules(true)||
+               transport_->pollWarp()!=S_OK||!transport_->retired()){stop(E_FAIL);return;}
             if(ready_&&!releaseFeatures())stop(E_FAIL);
         }catch(...){stop(E_FAIL);}
     }

@@ -32,6 +32,9 @@ struct WarpLiveBoundary {
     // Explicit future native-render route, never inferred from missing SR.
     // The normal SR route must already own an initialized NGX session.
     bool nativeWithoutSr{};
+    // Explicit isolated hardware qualification may use the older
+    // synchronous transport. Ordinary future calls use queue-only warp.
+    bool synchronousQualification{};
     bool verified()const noexcept {
         return frame&&querySafe&&isolatedState&&privateResources&&independentLatePose&&
             hudSemantics&&guideAbi&&previousWorkRetired;
@@ -66,7 +69,8 @@ public:
     // Read-only diagnostic adapter; no SDK evaluation or new session.
     // Default mock/null backends remain unaffected.
     virtual bool inspectLatewarpCamera(const WarpCameraObservation&) noexcept {return false;}
-    // Dormant native D3D11 same-session adapter; null/hybrid refuse.
+    // Dormant same-session adapters (native D3D11 or hybrid D3D12).
+    // Success means ordered private output, not CPU retirement or publication.
     virtual bool prepareLatewarp(ID3D11DeviceContext*,UINT,UINT,const WarpLiveBoundary&) noexcept {return false;}
     virtual bool evaluateLatewarp(ID3D11DeviceContext*,const fc4warp::Inputs<ID3D11Texture2D>&,
                                   const WarpLiveBoundary&) noexcept {return false;}
