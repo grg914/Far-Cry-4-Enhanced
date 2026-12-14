@@ -5,6 +5,7 @@
 #include "../private-ngx/latewarp_submission.hpp"
 #include "latewarp_present_pass.hpp"
 #include "latewarp_fixed_layers.hpp"
+#include "latewarp_hdr_range.hpp"
 #include <vector>
 #include <array>
 #include <cstdio>
@@ -135,6 +136,37 @@ bool hdrCompositeTest(ID3D11Device* d,ID3D11DeviceContext* c) {
            !read(joined.Get(),second)||!read(another.Get(),ui))return false;
     }
     c->ClearState();return true;
+}
+bool hdrRangeTest(ID3D11Device* d,ID3D11DeviceContext* c) {
+    fc4direct::LatewarpHdrRange pass;
+    using Pixel=std::array<std::uint16_t,4>;
+    constexpr unsigned w=9,h=3;
+    const Pixel source{0x4400,0xb400,0x3800,0x3c00}; // 4,-.25,.5,1
+    const Pixel encoded{0x3600,0x2f00,0x3100,0x3c00};
+    const Pixel bad{0x4c00,0,0,0x3c00}; // 16 exceeds domain
+    std::vector<Pixel> input(w*h,source);input.back()=bad;
+    D3D11_TEXTURE2D_DESC td{};td.Width=w;td.Height=h;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+    td.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init{};init.pSysMem=input.data();init.SysMemPitch=w*sizeof(Pixel);
+    ComPtr<ID3D11Texture2D> src,packed,restored;
+    if(FAILED(d->CreateTexture2D(&td,&init,src.GetAddressOf()))||
+       !pass.submit(c,src.Get(),true,packed)||!pass.submit(c,packed.Get(),false,restored))return false;
+    auto read=[&](ID3D11Texture2D* tex,const Pixel& expected,bool poison){
+        auto st=td;st.Usage=D3D11_USAGE_STAGING;st.BindFlags=0;st.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> stage;if(FAILED(d->CreateTexture2D(&st,nullptr,stage.GetAddressOf())))return false;
+        c->CopyResource(stage.Get(),tex);D3D11_MAPPED_SUBRESOURCE m{};
+        if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return false;
+        bool good=m.pData&&m.RowPitch>=w*sizeof(Pixel);
+        for(unsigned y=0;good&&y<h;++y)for(unsigned x=0;x<w;++x){
+            Pixel actual{};std::memcpy(actual.data(),static_cast<const unsigned char*>(m.pData)+y*m.RowPitch+x*sizeof(Pixel),sizeof(Pixel));
+            if(y==h-1&&x==w-1){
+                if(poison){for(auto v:actual)good&=(v&0x7c00u)==0x7c00u&&(v&0x03ffu)!=0;}
+                else good&=actual==bad;
+            }else good&=actual==expected;
+        }
+        c->Unmap(stage.Get(),0);return good;
+    };
+    return read(src.Get(),source,false)&&read(packed.Get(),encoded,true)&&read(restored.Get(),source,true);
 }
 bool queryBoundaryTest(ID3D11Device* d,ID3D11DeviceContext* c) {
     fc4native::NativeActiveQueries q;
@@ -433,6 +465,7 @@ int main(){
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     if(!compositeTest(d.Get(),c.Get()))return 15;
     if(!hdrCompositeTest(d.Get(),c.Get()))return 66;
+    if(!hdrRangeTest(d.Get(),c.Get()))return 68;
     if(!queryBoundaryTest(d.Get(),c.Get()))return 18;
     // The exact live-backend event helper: no SDK, real WARP event and
     // owned copies of all four matrices. Flush/wait only in this fixture.

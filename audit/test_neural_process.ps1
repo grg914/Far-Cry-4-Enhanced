@@ -79,6 +79,7 @@ foreach ($bad in @(
 Write-Host 'Hybrid Latewarp report: script parsing, exact markers and pixel thresholds passed.'
 
 $hdr=$good.Replace('hybrid_latewarp_format=rgba8','hybrid_latewarp_format=fp16')+"`nhybrid_latewarp_fp16 phase=identity pixels=2073600 bright=2073600 invalid=0`nhybrid_latewarp_fp16 phase=rotation pixels=2073600 bright=1866240 invalid=0`nhybrid_latewarp_fixed_hdr phase=identity pixels=2073600 mismatches=0 inputs_preserved=1`nhybrid_latewarp_fixed_hdr phase=rotation pixels=2073600 mismatches=0 inputs_preserved=1"
+$hdr+="`nhybrid_latewarp_hdr_range affine16=1 signed_fixture=1"
 foreach ($transport in @('sync','async')) {
     $hdr+="`nhybrid_latewarp_hdr_cross transport=$transport phase=identity pixels=2073600 bright=2073600 eligible=2073600 matched=2073600 invalid=0"
     $hdr+="`nhybrid_latewarp_hdr_cross transport=$transport phase=rotation pixels=2073600 bright=1866240 eligible=100000 matched=80000 invalid=0"
@@ -94,6 +95,7 @@ foreach ($bad in @(
     ($hdr+"`nhybrid_latewarp_fp16 malformed"),
     $hdr.Replace('hybrid_latewarp_fixed_hdr phase=identity','missing_fixed_hdr phase=identity'),
     $hdr.Replace('transport=sync phase=rotation','transport=async phase=rotation'),
+    $hdr.Replace('hybrid_latewarp_hdr_range affine16=1 signed_fixture=1','missing_range'),
     $hdr.Replace('bright=1866240 eligible=100000','bright=151851 eligible=100000'),
     $hdr.Replace('mismatches=0 inputs_preserved=1','mismatches=1 inputs_preserved=1'),
     ($hdr+"`nhybrid_latewarp_fixed_hdr phase=identity pixels=2073600 mismatches=0 inputs_preserved=1")

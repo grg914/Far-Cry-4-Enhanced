@@ -4,6 +4,7 @@
 #include "../direct-dlaa/hybrid_backend_factory.hpp"
 #include "latewarp_parameter_contract.hpp"
 #include "../direct-dlaa/latewarp_fixed_layers.hpp"
+#include "../direct-dlaa/latewarp_hdr_range.hpp"
 #include <DirectXMath.h>
 #include <wrl/client.h>
 #include <dxgi.h>
@@ -83,11 +84,11 @@ template<class Pixel> bool rgbNear(Pixel a,Pixel b)noexcept {
     if constexpr(sizeof(Pixel)==4){
         for(unsigned s=0;s<24;s+=8)if(std::abs(int((a>>s)&255)-int((b>>s)&255))>3)return false;
     }else {
-        // Positive finite half-float fixture: binary16 ordering is monotonic.
-        // Eight half ULPs permits interpolation noise without hiding clipping.
+        // Signed binary16 fixture: preserve the original eight-ULP bound.
         for(unsigned s=0;s<48;s+=16){
             const unsigned x=unsigned((a>>s)&65535),y=unsigned((b>>s)&65535);
-            if(x>=0x7c00u||y>=0x7c00u||std::abs(int(x)-int(y))>8)return false;
+            const auto order=[](unsigned v){return (v&0x8000u)?-int(v&0x7fffu):int(v);};
+            if((x&0x7fffu)>=0x7c00u||(y&0x7fffu)>=0x7c00u||std::abs(order(x)-order(y))>8)return false;
         }
     }
     return true;
@@ -181,21 +182,36 @@ int wmain(int argc,wchar_t** argv) {
         const bool stripe=((x/23)+(y/31))&1;
         if constexpr(hdr){
             // Exact half values: R/B alternate 2.0 / 4.0 and 0.5,
-            // G=0.25, alpha=1. Every pixel contains a highlight >1.
-            scene[size_t(y)*ow+x]=Pixel(stripe?0x3c00380034004000ull:0x3c00440034003800ull);
+            // G alternates +0.25 / -0.25 to exercise signed scRGB.
+            scene[size_t(y)*ow+x]=Pixel(stripe?0x3c00380034004000ull:0x3c004400b4003800ull);
         }else scene[size_t(y)*ow+x]=0xff000000u|(stripe?0x002030d0u:0x00d0a030u)|((x/16)&15);
     }
     c->UpdateSubresource(w[0].Get(),0,nullptr,scene.data(),ow*bpp,0);
     c->UpdateSubresource(w[1].Get(),0,nullptr,zero.data(),ow*bpp,0);
     c->UpdateSubresource(w[2].Get(),0,nullptr,depth.data(),ow*4,0);
     c->UpdateSubresource(w[3].Get(),0,nullptr,zeroMotion.data(),ow*4,0);
+    LatewarpHdrRange hdrRange;
+    ComPtr<Texture> encoded;
+    std::vector<unsigned char> encodedOriginal;
+    if constexpr(hdr){
+        if(!hdrRange.submit(c.Get(),w[0].Get(),true,encoded)||!encoded||
+           !bytes(d.Get(),c.Get(),encoded.Get(),bpp,encodedOriginal)||encodedOriginal.size()!=count*bpp)fail("hdr_encode");
+        // Independent exact half fixture: (RGB+2)/16. Alpha unchanged.
+        for(size_t i=0;i<count;++i){
+            Pixel actual{};std::memcpy(&actual,encodedOriginal.data()+i*bpp,bpp);
+            const Pixel expected=scene[i]==Pixel(0x3c00380034004000ull)?
+                Pixel(0x3c00310030803400ull):Pixel(0x3c0036002f003100ull);
+            if(actual!=expected)fail("hdr_encode_pixels");
+        }
+        std::puts("hybrid_latewarp_hdr_range affine16=1 signed_fixture=1");
+    }
     using namespace DirectX;
     XMFLOAT4X4 rendered{},projection{},target{};
     XMStoreFloat4x4(&rendered,XMMatrixIdentity());
     XMStoreFloat4x4(&projection,XMMatrixPerspectiveFovRH(XMConvertToRadians(65.f),float(ow)/float(oh),100.f,.1f));
     WarpLiveBoundary b{1,true,true,true,true,true,true,true,false,true};
     b.fp16Qualification=hdr;b.poisonQualification=true;
-    fc4warp::Inputs<Texture> in{w[0].Get(),w[1].Get(),w[2].Get(),w[3].Get(),w[4].Get(),
+    fc4warp::Inputs<Texture> in{hdr?encoded.Get():w[0].Get(),w[1].Get(),w[2].Get(),w[3].Get(),w[4].Get(),
         &target,&projection,&rendered,&projection,ow,oh,1,fc4warp::DepthConvention::reverseZ};
     if(!backend->prepareLatewarp(c.Get(),ow,oh,b))fail("warp_prepare");
     std::vector<unsigned char> raw;
@@ -222,7 +238,13 @@ int wmain(int argc,wchar_t** argv) {
             if(!auditSrReturn(d.Get(),c.Get(),t[3].Get(),t,sc,sd,sm,"after_async"))fail("sr_after_async_pixels");
             std::puts("hybrid_latewarp_sr_after_async=1");
         }
-        if(!bytes(d.Get(),c.Get(),w[4].Get(),bpp,raw)||raw.size()!=count*bpp)fail("warp_readback");
+        ComPtr<Texture> restored;
+        Texture* finalWarp=w[4].Get();
+        if constexpr(hdr){
+            if(!hdrRange.submit(c.Get(),w[4].Get(),false,restored)||!restored)fail("hdr_decode");
+            finalWarp=restored.Get();
+        }
+        if(!bytes(d.Get(),c.Get(),finalWarp,bpp,raw)||raw.size()!=count*bpp)fail("warp_readback");
         std::memcpy(output.data(),raw.data(),raw.size());
         size_t invalid=0,identity=0,bright=0;
         for(size_t i=0;i<count;++i){
@@ -230,7 +252,7 @@ int wmain(int argc,wchar_t** argv) {
                 bool finite=true,lit=false,highlight=false;
                 for(unsigned sh=0;sh<48;sh+=16){
                     const unsigned v=unsigned((output[i]>>sh)&65535);
-                    finite&=v<0x7c00;lit|=v!=0;highlight|=v>0x3c00&&v<0x7c00;
+                    finite&=(v&0x7fffu)<0x7c00;lit|=(v&0x7fffu)!=0;highlight|=v>0x3c00&&v<0x7c00;
                 }
                 if(!finite||!lit||output[i]==poison[i])++invalid;
                 if(finite&&highlight)++bright;
@@ -275,8 +297,8 @@ int wmain(int argc,wchar_t** argv) {
             FixedWarpLayer wl{weapon.Get(),b.frame,false,true};
             std::array<FixedWarpLayer,4> layers{};layers[0]={hud.Get(),b.frame,false,true};
             auto stale=wl;stale.frame++;
-            if(fixed.submit(c.Get(),w[4].Get(),b.frame,true,true,stale,layers,1,composed)||composed)fail("fixed_stale");
-            if(!fixed.submit(c.Get(),w[4].Get(),b.frame,true,true,wl,layers,1,composed)||!composed||
+            if(fixed.submit(c.Get(),finalWarp,b.frame,true,true,stale,layers,1,composed)||composed)fail("fixed_stale");
+            if(!fixed.submit(c.Get(),finalWarp,b.frame,true,true,wl,layers,1,composed)||!composed||
                 !bytes(d.Get(),c.Get(),composed.Get(),bpp,raw)||raw.size()!=count*bpp)fail("fixed_composite");
             size_t mismatch=0;
             for(size_t i=0;i<count;++i){
@@ -287,7 +309,7 @@ int wmain(int argc,wchar_t** argv) {
                 if(actual!=expected)++mismatch;
             }
             if(mismatch||!fixedPixels||!weaponPixels||!hudPixels)fail("fixed_pixels");
-            if(!bytes(d.Get(),c.Get(),w[4].Get(),bpp,raw)||raw.size()!=count*bpp||
+            if(!bytes(d.Get(),c.Get(),finalWarp,bpp,raw)||raw.size()!=count*bpp||
                std::memcmp(raw.data(),output.data(),raw.size()))fail("fixed_warp_modified");
             if(!bytes(d.Get(),c.Get(),weapon.Get(),bpp,raw)||raw.size()!=count*bpp||
                std::memcmp(raw.data(),weaponData.data(),raw.size()))fail("fixed_weapon_modified");
@@ -295,6 +317,9 @@ int wmain(int argc,wchar_t** argv) {
                std::memcmp(raw.data(),hudData.data(),raw.size()))fail("fixed_hud_modified");
             std::printf("hybrid_latewarp_fixed_hdr phase=%s pixels=%zu mismatches=0 inputs_preserved=1\n",phase,count);
             }
+        }
+        if constexpr(hdr){
+            if(!bytes(d.Get(),c.Get(),encoded.Get(),bpp,raw)||raw!=encodedOriginal)fail("encoded_input_modified");
         }
         const void* originals[]{scene.data(),zero.data(),depth.data(),zeroMotion.data()};
         const UINT widths[]{bpp,bpp,4,4};

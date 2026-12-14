@@ -82,6 +82,9 @@ function Get-FC4HybridLatewarpEvidence([string]$Text,[switch]$RequireFp16) {
             if ($bright -gt 2073600 -or $bright -lt 1866240 -or ($phase -eq 'identity' -and $bright -ne 2073600)) { $fpOk=$false }
         }
     }
+    $rangeRows=@($lines | Where-Object { $_ -clike 'hybrid_latewarp_hdr_range*' })
+    $rangeOk=$rangeRows.Count -eq 0
+    if ($RequireFp16) { $rangeOk=$rangeRows.Count -eq 1 -and $rangeRows[0] -ceq 'hybrid_latewarp_hdr_range affine16=1 signed_fixture=1' }
     $crossRows=@($lines | Where-Object { $_ -clike 'hybrid_latewarp_hdr_cross*' })
     $crossOk=$crossRows.Count -eq 0
     if ($RequireFp16) {
@@ -108,5 +111,5 @@ function Get-FC4HybridLatewarpEvidence([string]$Text,[switch]$RequireFp16) {
             if (@($fixedRows | Where-Object { $_ -ceq "hybrid_latewarp_fixed_hdr phase=$phase pixels=2073600 mismatches=0 inputs_preserved=1" }).Count -ne 1) { $fixedOk=$false }
         }
     }
-    return [ordered]@{marker=$marker;sr_before=$before;sr_after_async=$after;sr_return_pixels=$srPixels;identity=$identity;rotation=$rotation;format=$formatOk;fp16_pixels=$fpOk;fixed_hdr=$fixedOk;hdr_cross=$crossOk;all_required=($marker -and $before -and $after -and $srPixels -and $identity -and $rotation -and $formatOk -and $fpOk -and $fixedOk -and $crossOk)}
+    return [ordered]@{marker=$marker;sr_before=$before;sr_after_async=$after;sr_return_pixels=$srPixels;identity=$identity;rotation=$rotation;format=$formatOk;fp16_pixels=$fpOk;fixed_hdr=$fixedOk;hdr_cross=$crossOk;hdr_range=$rangeOk;all_required=($rangeOk -and $marker -and $before -and $after -and $srPixels -and $identity -and $rotation -and $formatOk -and $fpOk -and $fixedOk -and $crossOk)}
 }
