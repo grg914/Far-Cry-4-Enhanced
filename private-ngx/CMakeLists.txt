@@ -136,6 +136,17 @@ if(FC4_NGX_FRAME_BACKEND)
   target_compile_definitions(fc4_ngx_frame PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN FC4_NGX_PINNED_DLL_SHA256="${ngx_runtime_sha256}")
   target_include_directories(fc4_ngx_frame PRIVATE "${FC4_NGX_SDK_ROOT}/include")
   target_link_libraries(fc4_ngx_frame PUBLIC fc4_streamline_loader PRIVATE d3d11 dxgi "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+  # Compile-only private candidate. No linkage into active proxy, no automatic
+  # selection; explicit target to catch SDK ABI/build errors before live tests.
+  option(FC4_NGX_HYBRID_PRE_CANDIDATE "Build private Pre-SR Hybrid backend candidate" OFF)
+  if(FC4_NGX_HYBRID_PRE_CANDIDATE)
+    add_library(fc4_ngx_hybrid_pre STATIC EXCLUDE_FROM_ALL hybrid_pre_backend.cpp)
+    target_compile_features(fc4_ngx_hybrid_pre PRIVATE cxx_std_17)
+    target_compile_options(fc4_ngx_hybrid_pre PRIVATE /analyze /we6011 /we6001)
+    target_compile_definitions(fc4_ngx_hybrid_pre PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_include_directories(fc4_ngx_hybrid_pre PRIVATE "${FC4_NGX_SDK_ROOT}/include")
+    target_link_libraries(fc4_ngx_hybrid_pre PRIVATE fc4_streamline_loader d3d11 d3d12 dxgi d3dcompiler bcrypt "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+  endif()
   # Direct DLAA route (docs/direct-dlaa-route.md): standalone d3d11.dll proxy
   # with the NGX backend. Exclusive with the historical private proxy.
   option(FC4_DIRECT_DLAA "Build the direct DLAA d3d11.dll proxy (private, not distributable)" OFF)

@@ -23,6 +23,10 @@ HRESULT copy(void*,ID3D12GraphicsCommandList* l,const HybridTransport::Resources
     return S_OK;
 }
 HRESULT refused(void*,ID3D12GraphicsCommandList*,const HybridTransport::Resources&) noexcept{return E_FAIL;}
+HRESULT setup(void* owner,ID3D12GraphicsCommandList*,const HybridTransport::Resources& r) noexcept {
+    if(!owner||!r.color||!r.depth||!r.motion||!r.output)return E_FAIL;
+    ++*static_cast<unsigned*>(owner);return S_OK;
+}
 }
 int main() {
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
@@ -31,6 +35,8 @@ int main() {
     struct Owner{HybridTransport*& p;~Owner(){HybridTransport::destroy(p);}} guard{p};
     const auto hr=p->open(c.Get(),64,64,64,64);
     if(FAILED(hr)){std::printf("WARP transport preflight refused 0x%08lx\n",static_cast<unsigned long>(hr));return 77;}
+    unsigned creates=0;
+    if(FAILED(p->setup(setup,&creates))||FAILED(p->setup(setup,&creates))||creates!=2||!p->retired())return 1;
     constexpr DXGI_FORMAT formats[]{DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT};
     std::array<ComPtr<ID3D11Texture2D>,4> t;
     D3D11_TEXTURE2D_DESC desc{};desc.Width=desc.Height=64;desc.MipLevels=desc.ArraySize=1;
@@ -56,6 +62,7 @@ int main() {
         for(UINT y=0;y<64;++y)same&=std::memcmp(static_cast<unsigned char*>(m.pData)+y*m.RowPitch,pixels.data()+y*64*4,64*8)==0;
         c->Unmap(stage.Get(),0);if(!same)return 1;
     }
+    if(p->setup(setup,&creates)!=E_INVALIDARG||creates!=2)return 1;
     if(SUCCEEDED(p->run(c.Get(),in,refused,nullptr))||!p->terminal()||SUCCEEDED(p->run(c.Get(),in,copy,nullptr)))return 1;
     std::puts("Hybrid BackendInputs: three pixel-exact roundtrips, admission and terminal refusal passed; no NGX.");
     return 0;

@@ -58,12 +58,33 @@ public:
         for(unsigned i=0;i<4;++i)
             if(FAILED(hr=share(d5.Get(),surfaces_[i],formats[i],i==3?ow:w,i==3?oh:h,i==3)))return hr;
         if(FAILED(hr=makeFence(d5.Get(),from11_))||FAILED(hr=makeFence(d5.Get(),from12_)))return hr;
+        if(FAILED(hr=device12_->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(controlFence_.GetAddressOf()))))return hr;
         event_=CreateEventW(nullptr,FALSE,FALSE,nullptr);if(!event_)return E_FAIL;
         w_=w;h_=h;ow_=ow;oh_=oh;thread_=GetCurrentThreadId();
         opened_=true;terminal_=false;return S_OK;
     }
     ID3D12Device* device12() const noexcept {return opened_&&!terminal_?device12_.Get():nullptr;}
     bool terminal() const noexcept {return terminal_;}
+    bool retired() const noexcept {return !inFlight_;}
+    // Feature creation can record GPU commands. Retire each creation on
+    // a separate private fence before any frame is recorded. No D3D11 work.
+    HRESULT setup(Recorder record,void* owner) noexcept {
+        if(!opened_||terminal_||inFlight_||serial_||!record||GetCurrentThreadId()!=thread_||controlTick_==UINT64_MAX-1)return E_INVALIDARG;
+        if(controlFence_->GetCompletedValue()!=controlTick_||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
+        HRESULT hr=allocator_->Reset();if(FAILED(hr))return fail(hr);
+        hr=list_->Reset(allocator_.Get(),nullptr);if(FAILED(hr))return fail(hr);
+        const Resources resources{surfaces_[0].twelve.Get(),surfaces_[1].twelve.Get(),surfaces_[2].twelve.Get(),surfaces_[3].twelve.Get()};
+        // Shared resources remain COMMON: setup must not read/write them.
+        hr=record(owner,list_.Get(),resources);
+        if(hr!=S_OK){list_->Close();return fail(FAILED(hr)?hr:E_FAIL);}
+        hr=list_->Close();if(FAILED(hr))return fail(hr);
+        inFlight_=true;
+        ID3D12CommandList* lists[]{list_.Get()};queue_->ExecuteCommandLists(1,lists);
+        const UINT64 target=controlTick_+1;
+        if(FAILED(hr=queue_->Signal(controlFence_.Get(),target)))return fail(hr);
+        if(!bounded(controlFence_.Get(),target)||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
+        controlTick_=target;inFlight_=false;return S_OK;
+    }
     HRESULT run(ID3D11DeviceContext* context,const BackendInputs& in,Recorder record,void* owner) noexcept {
         if(!opened_||terminal_||inFlight_||GetCurrentThreadId()!=thread_||!record||
            !fc4nr::sameObject(context,context_.Get())||!admit(in))return E_INVALIDARG;
@@ -174,7 +195,7 @@ private:
     Ptr<ID3D12Device> device12_;Ptr<ID3D12CommandQueue> queue_;Ptr<ID3D12CommandAllocator> allocator_;
     Ptr<ID3D12GraphicsCommandList> list_;
     std::array<Shared,4> surfaces_{};std::array<Ptr<T11>,4> held_{};
-    Fence from11_,from12_;HANDLE event_{};
+    Fence from11_,from12_;Ptr<ID3D12Fence> controlFence_;UINT64 controlTick_{};HANDLE event_{};
     UINT w_{},h_{},ow_{},oh_{};DWORD thread_{};UINT64 serial_{};
     bool opened_{},terminal_{},inFlight_{};
 };
