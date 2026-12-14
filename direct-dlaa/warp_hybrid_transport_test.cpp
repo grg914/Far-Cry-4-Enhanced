@@ -63,7 +63,14 @@ int main() {
         c->Unmap(stage.Get(),0);if(!same)return 1;
     }
     if(FAILED(p->setup(setup,&creates))||creates!=3||!p->retired())return 1;
-    if(SUCCEEDED(p->run(c.Get(),in,refused,nullptr))||!p->terminal()||SUCCEEDED(p->run(c.Get(),in,copy,nullptr)))return 1;
-    std::puts("Hybrid BackendInputs: three pixel-exact roundtrips, admission and terminal refusal passed; no NGX.");
+    auto* originalDevice=p->device12();
+    if(p->resize(c.Get(),0,64,64,64)!=E_INVALIDARG||!p->retired())return 1;
+    if(FAILED(p->resize(c.Get(),65,67,65,67))||p->device12()!=originalDevice||!p->retired())return 1;
+    if(p->run(c.Get(),in,copy,nullptr)!=E_INVALIDARG||p->terminal())return 1;
+    if(FAILED(p->resize(c.Get(),64,64,64,64))||p->device12()!=originalDevice||!p->retired())return 1;
+    if(FAILED(p->setup(setup,&creates))||creates!=4||FAILED(p->run(c.Get(),in,copy,nullptr)))return 1;
+    if(SUCCEEDED(p->run(c.Get(),in,refused,nullptr))||!p->terminal()||
+       SUCCEEDED(p->resize(c.Get(),65,67,65,67))||SUCCEEDED(p->run(c.Get(),in,copy,nullptr)))return 1;
+    std::puts("Hybrid BackendInputs: three pixel-exact roundtrips, resize/recreate, admission and terminal refusal passed; no NGX.");
     return 0;
 }

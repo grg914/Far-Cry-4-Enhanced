@@ -146,6 +146,13 @@ if(FC4_NGX_FRAME_BACKEND)
     target_compile_definitions(fc4_ngx_hybrid_pre PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_include_directories(fc4_ngx_hybrid_pre PRIVATE "${FC4_NGX_SDK_ROOT}/include")
     target_link_libraries(fc4_ngx_hybrid_pre PRIVATE fc4_streamline_loader d3d11 d3d12 dxgi d3dcompiler bcrypt "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+    add_executable(fc4_ngx_hybrid_link_check EXCLUDE_FROM_ALL hybrid_backend_link_check.cpp)
+    target_compile_features(fc4_ngx_hybrid_link_check PRIVATE cxx_std_17)
+    target_compile_definitions(fc4_ngx_hybrid_link_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(fc4_ngx_hybrid_link_check PRIVATE fc4_ngx_hybrid_pre)
+    add_custom_target(FC4HybridPrivateChecks
+      COMMAND "$<TARGET_FILE:fc4_ngx_hybrid_link_check>"
+      DEPENDS fc4_ngx_hybrid_link_check VERBATIM USES_TERMINAL)
   endif()
   # Direct DLAA route (docs/direct-dlaa-route.md): standalone d3d11.dll proxy
   # with the NGX backend. Exclusive with the historical private proxy.

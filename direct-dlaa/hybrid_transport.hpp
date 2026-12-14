@@ -65,7 +65,27 @@ public:
     }
     ID3D12Device* device12() const noexcept {return opened_&&!terminal_?device12_.Get():nullptr;}
     bool terminal() const noexcept {return terminal_;}
-    bool retired() const noexcept {return !inFlight_;}
+    bool retired() const noexcept {
+        return opened_&&!terminal_&&!inFlight_&&GetCurrentThreadId()==thread_&&
+            controlFence_->GetCompletedValue()==controlTick_&&
+            from11_.eleven->GetCompletedValue()==2*serial_&&from12_.twelve->GetCompletedValue()==serial_&&
+            SUCCEEDED(device11_->GetDeviceRemovedReason())&&SUCCEEDED(device12_->GetDeviceRemovedReason());
+    }
+    // Caller has released all vendor features and all descriptors referring
+    // to the old resources. Keep device, queue, fences and serials unchanged.
+    HRESULT resize(ID3D11DeviceContext* context,UINT w,UINT h,UINT ow,UINT oh) noexcept {
+        if(!retired()||!fc4nr::sameObject(context,context_.Get())||!w||!h||ow<w||oh<h||ow>16384||oh>16384)
+            return E_INVALIDARG;
+        if(w==w_&&h==h_&&ow==ow_&&oh==oh_)return S_OK;
+        Ptr<ID3D11Device5> d5;
+        HRESULT hr=device11_.As(&d5);if(FAILED(hr))return fail(hr);
+        std::array<Shared,4> replacement{};
+        constexpr DXGI_FORMAT formats[]{DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT};
+        for(unsigned i=0;i<4;++i)
+            if(FAILED(hr=share(d5.Get(),replacement[i],formats[i],i==3?ow:w,i==3?oh:h,i==3)))return fail(hr);
+        surfaces_.swap(replacement);
+        w_=w;h_=h;ow_=ow;oh_=oh;return S_OK;
+    }
     // Feature creation can record GPU commands. Retire each creation on
     // a separate private fence before any frame is recorded. No D3D11 work.
     HRESULT setup(Recorder record,void* owner) noexcept {

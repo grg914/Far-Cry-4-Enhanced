@@ -2,6 +2,7 @@
 // target; never selected by createBackend() or the live menu. Reuses T24
 // Reserved18 recipe, not an official NR ABI or temporal-quality guarantee.
 #include "../direct-dlaa/hybrid_transport.hpp"
+#include "../direct-dlaa/hybrid_backend_factory.hpp"
 #include "../direct-dlaa/hybrid_guide_policy.hpp"
 #include "../src/streamline_loader.hpp"
 #include <nvsdk_ngx_helpers.h>
@@ -219,20 +220,27 @@ public:
     // another NGX session after uncertain create/evaluate/retirement.
     HRESULT prepare(ID3D11DeviceContext* c,UINT w,UINT h,UINT ow,UINT oh) noexcept override {
         if(broken_||!c||w<64||h<36||ow<=w||oh<=h)return E_INVALIDARG;
-        if(ready_) {
-            if(w!=w_||h!=h_||ow!=ow_||oh!=oh_||!fc4nr::sameObject(c,context_.Get()))return stop(E_FAIL);
-            return changePreset();
-        }
         try {
-            if(attempted_)return stop(E_FAIL);
-            attempted_=true;context_=c;w_=w;h_=h;ow_=ow;oh_=oh;
-            transport_=HybridTransport::create();if(!transport_)return stop(E_OUTOFMEMORY);
-            auto hr=transport_->open(c,w,h,ow,oh);if(FAILED(hr))return stop(hr);
-            if(!init(c))return stop(E_FAIL);
-            hr=transport_->setup(&createNR,this);if(FAILED(hr))return stop(hr);
+            if(attempted_) {
+                if(!session_||!transport_||!transport_->retired()||!fc4nr::sameObject(c,context_.Get())||!modules(true))
+                    return stop(E_FAIL);
+                if(ready_&&w==w_&&h==h_&&ow==ow_&&oh==oh_)return changePreset();
+                if(ready_&&!releaseFeatures())return stop(E_FAIL);
+                const auto resized=transport_->resize(c,w,h,ow,oh);
+                if(FAILED(resized))return stop(resized);
+            } else {
+                attempted_=true;context_=c;
+                transport_=HybridTransport::create();if(!transport_)return stop(E_OUTOFMEMORY);
+                const auto opened=transport_->open(c,w,h,ow,oh);if(FAILED(opened))return stop(opened);
+                if(!init(c))return stop(E_FAIL);
+                session_=true;
+            }
+            w_=w;h_=h;ow_=ow;oh_=oh;
+            if(!allocateFeatures())return stop(E_FAIL);
+            auto hr=transport_->setup(&createNR,this);if(FAILED(hr))return stop(hr);
             hr=transport_->setup(&createSR,this);if(FAILED(hr))return stop(hr);
             if(!modules(true))return stop(E_FAIL);
-            ready_=true;return S_OK;
+            first_=true;ready_=true;return S_OK;
         }catch(...){return stop(E_FAIL);}
     }
     HRESULT evaluate(ID3D11DeviceContext* c,const BackendInputs& in) noexcept override {
@@ -248,21 +256,35 @@ public:
         }catch(...){current_=nullptr;return stop(E_FAIL);}
     }
     void release(ID3D11DeviceContext* c) noexcept override {
-        // No teardown while GPU retirement is unproven or vendor state
-        // has failed. Process lifetime quarantine, not a retry mechanism.
-        if(broken_||!ready_||!transport_||!transport_->retired()||!fc4nr::sameObject(c,context_.Get())){stop(E_FAIL);return;}
-        ready_=false;broken_=true;
-        if(!ok(NVSDK_NGX_D3D12_ReleaseFeature(sr_)))return;
-        sr_=nullptr;
-        if(!ok(NVSDK_NGX_D3D12_ReleaseFeature(nr_)))return;
-        nr_=nullptr;
-        if(!ok(NVSDK_NGX_D3D12_DestroyParameters(srMap_)))return;
-        srMap_=nullptr;
-        if(!ok(NVSDK_NGX_D3D12_DestroyParameters(nrMap_)))return;
-        nrMap_=nullptr;
-        // No session shutdown/recreate in this first fixed-extent candidate.
+        // Runtime invokes this for scene invalidation and ResizeBuffers.
+        // Repeated release and pre-initialization release are benign.
+        if(broken_||!attempted_)return;
+        try {
+            if(!session_||!transport_||!transport_->retired()||
+               !fc4nr::sameObject(c,context_.Get())||!modules(true)){stop(E_FAIL);return;}
+            if(ready_&&!releaseFeatures())stop(E_FAIL);
+        }catch(...){stop(E_FAIL);}
     }
 private:
+    bool releaseFeatures() {
+        if(!ready_||!transport_||!transport_->retired()||!modules(true)||
+           !sr_||!nr_||!srMap_||!nrMap_||sr_==nr_||srMap_==nrMap_)return false;
+        ready_=false;
+        if(!ok(NVSDK_NGX_D3D12_ReleaseFeature(sr_)))return false;
+        sr_=nullptr;
+        if(!ok(NVSDK_NGX_D3D12_ReleaseFeature(nr_)))return false;
+        nr_=nullptr;
+        if(!ok(NVSDK_NGX_D3D12_DestroyParameters(srMap_)))return false;
+        srMap_=nullptr;
+        if(!ok(NVSDK_NGX_D3D12_DestroyParameters(nrMap_)))return false;
+        nrMap_=nullptr;
+        // Feature retirement precedes destruction of referenced resources
+        // and descriptor heaps. Same NGX session/device remains resident.
+        expansion_=NrMotionExpand12{};
+        postGuides_=PostGuides12{};
+        motion_.Reset();intermediate_.Reset();postDepth_.Reset();
+        first_=true;return modules(true);
+    }
     HRESULT stop(HRESULT hr) noexcept {ready_=false;broken_=true;return hr;}
     static char requestedPreset() {
         const auto value=env(L"FC4_DIRECT_DLAA_PRESET");
@@ -317,6 +339,11 @@ private:
         auto* d12=transport_->device12();if(!d12)return false;
         if(!ok(NVSDK_NGX_D3D12_Init_with_ProjectID(project_.c_str(),NVSDK_NGX_ENGINE_TYPE_CUSTOM,
             "FC4Enhanced-HybridPre",data_.c_str(),d12,&common_))||!modules(true))return false;
+        return true;
+    }
+    bool allocateFeatures() {
+        auto* d12=transport_->device12();
+        if(!d12||nrMap_||srMap_||nr_||sr_||motion_||intermediate_||postDepth_)return false;
         if(!ok(NVSDK_NGX_D3D12_GetCapabilityParameters(&nrMap_))||!nrMap_)return false;
         int srAvailable=0;
         if(!ok(NVSDK_NGX_Parameter_GetI(nrMap_,NVSDK_NGX_Parameter_SuperSampling_Available,&srAvailable))||srAvailable!=1)return false;
@@ -417,7 +444,7 @@ private:
     std::string project_;const wchar_t* paths_[1]{};NVSDK_NGX_FeatureCommonInfo common_{};
     NVSDK_NGX_Parameter* nrMap_{},*srMap_{};NVSDK_NGX_Handle* nr_{},*sr_{};
     const BackendInputs* current_{};UINT w_{},h_{},ow_{},oh_{};
-    char preset_{};bool ldr_{},post_{},attempted_{},ready_{},broken_{},first_{true};
+    char preset_{};bool ldr_{},post_{},attempted_{},session_{},ready_{},broken_{},first_{true};
 };
 }
 // Not used by the active proxy or menu. Ownership is process lifetime,
