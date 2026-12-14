@@ -69,8 +69,10 @@ public:
     // Feature creation can record GPU commands. Retire each creation on
     // a separate private fence before any frame is recorded. No D3D11 work.
     HRESULT setup(Recorder record,void* owner) noexcept {
-        if(!opened_||terminal_||inFlight_||serial_||!record||GetCurrentThreadId()!=thread_||controlTick_==UINT64_MAX-1)return E_INVALIDARG;
-        if(controlFence_->GetCompletedValue()!=controlTick_||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
+        if(!opened_||terminal_||inFlight_||!record||GetCurrentThreadId()!=thread_||controlTick_==UINT64_MAX-1)return E_INVALIDARG;
+        if(controlFence_->GetCompletedValue()!=controlTick_||from11_.eleven->GetCompletedValue()!=2*serial_||
+           from12_.twelve->GetCompletedValue()!=serial_||FAILED(device12_->GetDeviceRemovedReason())||
+           FAILED(device11_->GetDeviceRemovedReason()))return fail(E_FAIL);
         HRESULT hr=allocator_->Reset();if(FAILED(hr))return fail(hr);
         hr=list_->Reset(allocator_.Get(),nullptr);if(FAILED(hr))return fail(hr);
         const Resources resources{surfaces_[0].twelve.Get(),surfaces_[1].twelve.Get(),surfaces_[2].twelve.Get(),surfaces_[3].twelve.Get()};

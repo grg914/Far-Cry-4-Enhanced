@@ -62,7 +62,7 @@ int main() {
         for(UINT y=0;y<64;++y)same&=std::memcmp(static_cast<unsigned char*>(m.pData)+y*m.RowPitch,pixels.data()+y*64*4,64*8)==0;
         c->Unmap(stage.Get(),0);if(!same)return 1;
     }
-    if(p->setup(setup,&creates)!=E_INVALIDARG||creates!=2)return 1;
+    if(FAILED(p->setup(setup,&creates))||creates!=3||!p->retired())return 1;
     if(SUCCEEDED(p->run(c.Get(),in,refused,nullptr))||!p->terminal()||SUCCEEDED(p->run(c.Get(),in,copy,nullptr)))return 1;
     std::puts("Hybrid BackendInputs: three pixel-exact roundtrips, admission and terminal refusal passed; no NGX.");
     return 0;

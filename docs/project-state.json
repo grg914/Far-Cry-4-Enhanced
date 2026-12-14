@@ -537,7 +537,7 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur gpt-test (Claude Pass274 996fea6). Lis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/private-ngx-validation-gates.md et provenance. Vérifie HEAD/CI exactes. Ne modifie ni main, ni claude/* ni chatgpt/enhanced-features. Préserver les 36 réglages Claude, Enhanced/Moteur, DLAA suit Enhanced; bandes bleues bas/droite sans recadrage et persistance INI T01/T02/T06/T10/T14 non vérifiées en jeu. 16 branches Claude intégrées. T18 NR D3D12 isolé validé, T17 NR D3D11 NotInitialized après SR-first, T16 Latewarp D3D11 deux évaluations positives mais exit absent; pas jeu. T19 propriétaire accepte troisième méthode Hybride, NR off/pre/post par méthode, aucun FG. T24 exact cbba8e35a05e CI49183554072 5/5, archive propriétaire SHA256 beadc0b88ccfbda0c428463cea7174869645b30d6fcd6b398055b37b05535d48, compile/staging OK, 5/5 cas exit0 (roundtrip, Pre/Post HDR/LDR), 10 NR et 8 SR évaluations, 20736000 pixels retournés D3D11, divergences RGBA copie et RGB shader/poison/invalid/entrées modifiées=0, 20 Map succès sans retry, shutdown 5/5. RG16F partagé -> GPU RG32F privé NR, synchronisation et shader consommateur validés en synthétique. Ne pas répéter campagne T24, T18 ou Latewarp sans nouveau blocage. Pas preuve temporalité, HDR affichage, alpha, modèle, perf ou jeu. T25 reçu et audit des vrais points de raccordement onAnchor HDR Enhanced et subresRun LDR Moteur (direct_dlaa_runtime.cpp gBackend->evaluate), BackendInputs privés et publication conditionnelle existante. T26 pont réel HybridTransport pour BackendInputs, descripteur physique realDesc aux deux seams, validation identité/format/geometry, ressources partagées et fences bornées, copie vers output privé, quarantaine sur échec incertain, WARP fixture. T26 CI49184716630 3/5 observés. T27 backend privé Pre-SR NR+SR réel candidat, compile-only FC4_NGX_HYBRID_PRE_CANDIDATE, paire DLL épinglée/GUID propre, création NR puis SR retirées via fence dédiée, expansion GPU RG16F->RG32F, Reverse-Z/scale réels, jitter/reset/frame time SR, NR reset-only (ABI jitter inconnu), Quality optimal fixe, même liste NR/SR non qualifiée. Non relié proxy/menu, pas resize ni Post guides; CI/SDK privés pending. Prochain Post-SR guides sortie, lifecycle/rollback, build/link privé et validation groupée moteur; préserver D3D11 SR/options. Hybride et préférences NR indépendantes, Latewarp ensuite. Moteur 29770 publications médiane 11.41ms vs Enhanced 14.585ms non A/B, HDR DX12 demandé mais swap_chain non utilisé. Destination finale DLL SDK lib/Windows_x86_64/rel seulement après qualification. Aucun SDK privé, binaire, secret, identité empruntée, force-push, FG ou activation implicite. Une campagne privée groupée après contrôles, rollback; pas de diagnostic redondant. Actualiser registre, journal, prompts identiques et limites; tests SDK-free ne prouvent pas inférence RTX.",
+  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur gpt-test (Claude Pass274 996fea6). Lis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/private-ngx-validation-gates.md et provenance. Vérifie HEAD/CI exactes. Ne modifie ni main, ni claude/* ni chatgpt/enhanced-features. Préserver les 36 réglages Claude, Enhanced/Moteur, DLAA suit Enhanced; bandes bleues bas/droite sans recadrage et persistance INI T01/T02/T06/T10/T14 non vérifiées en jeu. 16 branches Claude intégrées. T18 NR D3D12 isolé validé, T17 NR D3D11 NotInitialized après SR-first, T16 Latewarp D3D11 deux évaluations positives mais exit absent; pas jeu. T19 propriétaire accepte troisième méthode Hybride, NR off/pre/post par méthode, aucun FG. T24 exact cbba8e35a05e CI49183554072 5/5, archive propriétaire SHA256 beadc0b88ccfbda0c428463cea7174869645b30d6fcd6b398055b37b05535d48, compile/staging OK, 5/5 cas exit0 (roundtrip, Pre/Post HDR/LDR), 10 NR et 8 SR évaluations, 20736000 pixels retournés D3D11, divergences RGBA copie et RGB shader/poison/invalid/entrées modifiées=0, 20 Map succès sans retry, shutdown 5/5. RG16F partagé -> GPU RG32F privé NR, synchronisation et shader consommateur validés en synthétique. Ne pas répéter campagne T24, T18 ou Latewarp sans nouveau blocage. Pas preuve temporalité, HDR affichage, alpha, modèle, perf ou jeu. T25 reçu et audit des vrais points de raccordement onAnchor HDR Enhanced et subresRun LDR Moteur (direct_dlaa_runtime.cpp gBackend->evaluate), BackendInputs privés et publication conditionnelle existante. T26 pont réel HybridTransport pour BackendInputs, descripteur physique realDesc aux deux seams, validation identité/format/geometry, ressources partagées et fences bornées, copie vers output privé, quarantaine sur échec incertain, WARP fixture. T26 CI49184716630 annulée après 4/5. T27 backend privé Pre-SR NR+SR réel candidat, compile-only FC4_NGX_HYBRID_PRE_CANDIDATE, paire DLL épinglée/GUID propre, création NR puis SR retirées via fence dédiée, expansion GPU RG16F->RG32F, Reverse-Z/scale réels, jitter/reset/frame time SR, NR reset-only (ABI jitter inconnu), Quality optimal fixe, même liste NR/SR non qualifiée. T27 CI49185156879 3/5 observés. T28 corrige constantes non définies, Post-SR guides réels GPU nearest-center même texel depth/motion, Reverse-Z et UV->pixels sortie, Auto(K)/K/L/M via préférence Claude et recréation SR seule après fences, reset SR. Test portable + WARP setup après frames. Post spatial non jitter-aware, NR reset-only, même liste non qualifiée, Quality fixe; non relié proxy/menu, CI/SDK T28 pending. Prochain fixture GPU guides, compile/link privé, lifecycle/resize, opt-in et validation groupée moteur; préserver D3D11 SR/options. Hybride et préférences NR indépendantes, Latewarp ensuite. Moteur 29770 publications médiane 11.41ms vs Enhanced 14.585ms non A/B, HDR DX12 demandé mais swap_chain non utilisé. Destination finale DLL SDK lib/Windows_x86_64/rel seulement après qualification. Aucun SDK privé, binaire, secret, identité empruntée, force-push, FG ou activation implicite. Une campagne privée groupée après contrôles, rollback; pas de diagnostic redondant. Actualiser registre, journal, prompts identiques et limites; tests SDK-free ne prouvent pas inférence RTX.",
   "last_work": {
     "scope": "Pass 93 — fix actual private VS parent-solution MSB1009. Owner actual 8d1bb53 private Windows MSVC19.52/VS18/CMake4.3.1-msvc1 log: 75 Python tests OK, SDK configure and all three DLLs linked, second build fails MSB1009 native_geometry_warmup_test.vcxproj. No receipt, no game launch established. Test-generated temporary base/group reports and crash warnings are fixtures, not actual game events. Root cause: parent Visual Studio solution does not expose direct excluded child target build names. Add parent FC4PrivatePrototypeChecks aggregate with explicit dependencies and exact TARGET_FILE commands for all four existing fixtures. Script invokes only parent aggregate, propagates nonzero exit, receipt remains after checks. SDK-free Windows CI reproduces excluded nested projects using same include and verifies child failure propagation. No renderer changes, no bypass, no reuse/relabel of previous binaries. CI796 exact 8d1bb53 5/5 verified, but private parent graph was not covered. New CI pending; actual private rebuild not yet executed. No original console log or private SDK/assets in Git.",
     "validation": "CI796 5/5; owner private SDK DLL compile/link succeeded, targeted fixture build failed MSB1009; corrected source CI pending.",
@@ -704,7 +704,7 @@
       "jobs": "5/5",
       "verified": true
     },
-    "source_checkpoint": "57255c2d54b88bee8a0e86e53e77144d6504d55e",
+    "source_checkpoint": "1883aa460b5b41d9b8919866a543789bddc4a2f5",
     "claude_branches_checked": 16,
     "t01": "a0c5e28783b9e99b7b19c4a2f7741b85db4d2053",
     "t02": "eebc57bab37d4efd0f54f5f406742a1c4e0b8985",
@@ -729,9 +729,9 @@
       "jobs": "5/5",
       "verified": true,
       "source_commit": "cbba8e35a05ecb294df3019cdb56153d69396b6f",
-      "new_ci": "T26 3/5 observed; T27 pending"
+      "new_ci": "T26 cancelled 4/5; T27 3/5 observed; T28 pending"
     },
-    "next": "Verify T26/T27 CI; Post-SR real guide mapping and lifecycle, private compile/link and grouped live qualification before exposing settings.",
+    "next": "GPU guide fixture, exact CI, private compile/link, lifecycle/resize then opt-in live qualification; preserve all native settings.",
     "owner_trial": {
       "archive_sha256": "63f45b8495ec94265f0668c9ade88e1c0172c45767f9dbf8750540f6a13dde8b",
       "runtime_exact_commit": null,
@@ -1049,6 +1049,24 @@
       "resize_supported": false,
       "active_proxy_linked": false,
       "private_compiled": false,
+      "game_verified": false
+    },
+    "t28": {
+      "source_commit": "1883aa460b5b41d9b8919866a543789bddc4a2f5",
+      "post_guide_candidate": true,
+      "guide_mapping": "nearest center same source texel",
+      "motion_scale_output": true,
+      "preset_choices": [
+        "Auto",
+        "K",
+        "L",
+        "M"
+      ],
+      "preset_recreate_sr_only": true,
+      "nr_reset_only": true,
+      "gpu_guide_fixture": false,
+      "private_compiled": false,
+      "active_proxy_linked": false,
       "game_verified": false
     }
   }

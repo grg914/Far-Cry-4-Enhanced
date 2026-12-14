@@ -59,6 +59,8 @@ add_executable(neural_rendering_routes_test ../neural-rendering/nr_routes_test.c
 add_test(NAME neural_rendering_routes COMMAND neural_rendering_routes_test)
 add_executable(neural_rendering_menu_test ../neural-rendering/nr_menu_selection_test.cpp)
 add_test(NAME neural_rendering_menu COMMAND neural_rendering_menu_test)
+add_executable(hybrid_guide_policy_test ../direct-dlaa/hybrid_guide_policy_test.cpp)
+add_test(NAME hybrid_guide_policy COMMAND hybrid_guide_policy_test)
 if(WIN32 AND MSVC)
   if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Build the native module for x64 only")
