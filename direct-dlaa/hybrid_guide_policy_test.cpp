@@ -43,16 +43,29 @@ int main(){
     if(guardedNrPixel(bright,wild)!=bright||guardedNrPixel(black,wild)!=black||
        guardedNrPixel(dark,dark)!=dark||
        guardedNrPixel(dark,P{std::numeric_limits<float>::quiet_NaN(),0,0,0})!=dark)return 2;
-    const auto adjusted=guardedNrPixel(dark,wild);
+    // A candidate that invents an HDR highlight in a dark pixel is
+    // rejected, not merely clipped independently into a new hue.
+    if(guardedNrPixel(dark,wild)!=dark)return 13;
+    const P moderate{.30f,.10f,-.10f,0.f};
+    const auto adjusted=guardedNrPixel(dark,moderate);
     if(adjusted[0]<=dark[0]||adjusted[1]>=dark[1]||adjusted[2]<=dark[2]||adjusted[3]!=dark[3])return 3;
     for(unsigned i=0;i<3;++i)if(std::abs(adjusted[i]-dark[i])>std::abs(dark[i])*.02501f)return 4;
+    const float factor=(adjusted[0]-dark[0])/(moderate[0]-dark[0]);
+    for(unsigned k=1;k<3;++k)if(std::abs((adjusted[k]-dark[k])-
+        factor*(moderate[k]-dark[k]))>1e-6f)return 14;
+    // Neutral multiplicative change stays neutral even when bounded.
+    const P neutral{.20f,.10f,.05f,.9f},scaled{.40f,.20f,.10f,0.f};
+    const auto corrected=guardedNrPixel(neutral,scaled);
+    if(corrected[0]<=neutral[0]||std::abs(corrected[0]-2*corrected[1])>1e-6f||
+       std::abs(corrected[1]-2*corrected[2])>1e-6f||corrected[3]!=neutral[3])return 15;
     const P near{.99f,.3f,.2f,1.f};
     if(std::abs(guardedNrPixel(near,wild)[0]-near[0])>.00051f)return 5;
     for(int a=0;a<=4;++a)for(int b=0;b<=3;++b)for(int c=0;c<=2;++c){
         const auto code=nrGuardPack(a,b,c);const auto p=nrGuardParameters(code);
         if(p.strength!=a*.25f||p.fadeEnd<=p.fadeStart)return 6;
         setNrGuardPreferences(a,b,c);if(nrGuardSnapshot()!=code)return 7;
-        const auto v=guardedNrPixel(dark,wild,p);
+        const auto v=guardedNrPixel(dark,moderate,p);
+        if(guardedNrPixel(dark,wild,p)!=dark)return 16;
         if(guardedNrPixel(dark,wild,p,p.fadeEnd)!=dark ||
            guardedNrPixel(dark,wild,p,4.f)!=dark)return 12;
         if(v[3]!=dark[3]||(!a&&v!=dark))return 8;

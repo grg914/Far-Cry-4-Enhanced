@@ -7,7 +7,8 @@
 namespace fc4direct {
 // Provisional HDR safety envelope, NOT a vendor encoding or temporal filter.
 // Protect already bright pixels, preserve signed values and alpha, limit
-// each channel relative to its own reference (no false chroma in black).
+// a common RGB correction vector by the strictest relative channel bound.
+// Protect unexpected candidate highlights too. This is not HDR ABI proof.
 struct NrGuardParameters {float strength,limit,fadeStart,fadeEnd;};
 constexpr std::uint32_t nrGuardPack(int strength,int limit,int highlights) noexcept {
     return strength>=0&&strength<=4&&limit>=0&&limit<=3&&highlights>=0&&highlights<=2?
@@ -28,13 +29,19 @@ constexpr NrGuardParameters nrGuardParameters(std::uint32_t packed=41u) noexcept
 static_assert(sizeof(NrGuardParameters)==16,"four D3D12 root constants");
 inline std::array<float,4> guardedNrPixel(std::array<float,4> ref,std::array<float,4> raw,NrGuardParameters p=nrGuardParameters(),float adjacentPeak=0.f) noexcept {
     for(unsigned k=0;k<3;++k)if(!std::isfinite(ref[k])||!std::isfinite(raw[k])||raw[k]==-65504.f)return ref;
-    const float peak=(std::max)({std::abs(ref[0]),std::abs(ref[1]),std::abs(ref[2]),adjacentPeak});
+    const float peak=(std::max)({std::abs(ref[0]),std::abs(ref[1]),std::abs(ref[2]),
+        std::abs(raw[0]),std::abs(raw[1]),std::abs(raw[2]),adjacentPeak});
+    if(peak>=p.fadeEnd||p.strength==0.f)return ref;
     const float fade=std::clamp((p.fadeEnd-peak)/(p.fadeEnd-p.fadeStart),0.f,1.f);
     const float weight=p.strength*fade*fade*(3.f-2.f*fade);
+    std::array<float,3> delta{};float gain=1.f;
     for(unsigned k=0;k<3;++k){
+        delta[k]=raw[k]-ref[k];
         const float limit=p.limit*std::abs(ref[k]);
-        ref[k]+=weight*std::clamp(raw[k]-ref[k],-limit,limit);
+        const float magnitude=std::abs(delta[k]);
+        if(magnitude>limit)gain=(std::min)(gain,limit/magnitude);
     }
+    for(unsigned k=0;k<3;++k)ref[k]+=weight*gain*delta[k];
     return ref;
 }
 inline constexpr char guardedNrShader[]=R"(
@@ -71,10 +78,16 @@ void main(uint3 id:SV_DispatchThreadID,uint3 local:SV_GroupThreadID,uint lane:SV
     if(peak>=FadeEnd||Strength==0){Result[id.xy]=r;return;}
     float4 n=Candidate.Load(int3(id.xy,0));
     if(!all(isfinite(n.rgb))||any(n.rgb==-65504.0)){Result[id.xy]=r;return;}
+    peak=max(peak,peakOf(n.rgb));
+    if(peak>=FadeEnd){Result[id.xy]=r;return;}
     float fade=saturate((FadeEnd-peak)/(FadeEnd-FadeStart));
     float weight=Strength*fade*fade*(3.0-2.0*fade);
-    float3 limit=Limit*abs(r.rgb);
-    Result[id.xy]=float4(r.rgb+weight*clamp(n.rgb-r.rgb,-limit,limit),r.a);
+    float3 limit=Limit*abs(r.rgb),delta=n.rgb-r.rgb;
+    float3 magnitude=abs(delta);
+    float gain=1.0;
+    [unroll] for(uint k=0;k<3;++k)
+        if(magnitude[k]>limit[k])gain=min(gain,limit[k]/magnitude[k]);
+    Result[id.xy]=float4(r.rgb+weight*gain*delta,r.a);
 }
 )";
 }

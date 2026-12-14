@@ -61,6 +61,8 @@ int main() {
         const bool wanted=mode!=5&&!diag&&(flags&(1<<active));
         CHECK(methodPreference(mode,route,settings)==placement);
         CHECK(latewarpRequested(mode,route,diag,warp)==wanted);
+        CHECK(latewarpCaptureAllowed(mode,route,diag,true)==(mode<5&&!diag));
+        CHECK(!latewarpCaptureAllowed(mode,route,diag,false));
         CHECK(reflexLevel(mode,route,diag,classic,warp)==(classic?classic:int(wanted)));
         const auto actual=menuHybridRequest(mode,route,methodPreference(mode,route,settings));
         const auto expected=mode!=1?HybridRequest::off:placement==1?HybridRequest::pre:

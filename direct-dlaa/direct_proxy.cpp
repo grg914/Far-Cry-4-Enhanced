@@ -218,7 +218,12 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
             int(nr.method), int(nr.requested), int(nr.effective), int(nr.reason), menu.nrEnhanced, menu.nrMotor);
         const bool latewarp = fc4nr::latewarpRequested(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
             {menu.latewarpEnhanced, menu.latewarpMotor, menu.latewarpHybrid});
-        cfg.latewarpCapture=latewarp&&flag(L"FC4_DIRECT_LATEWARP_CAPTURE");
+        // The launcher's capture-only consent is NOT a request to warp.
+        // Do not require saved Frame Warp On to collect read-only evidence.
+        cfg.latewarpCapture=fc4nr::latewarpCaptureAllowed(menu.mode,menu.route,
+            copyStage()||cfg.diag||cfg.keepMask!=0,flag(L"FC4_DIRECT_LATEWARP_CAPTURE"));
+        proxyNote("proxy_latewarp_capture explicit=%d effective=%d menu_requested=%d no_live_warp",
+            int(flag(L"FC4_DIRECT_LATEWARP_CAPTURE")),int(cfg.latewarpCapture),int(latewarp));
         proxyNote("proxy_latewarp method=%d requested=%d effective=0 backend_unavailable enhanced=%d motor=%d",
             int(nr.method), int(latewarp), menu.latewarpEnhanced, menu.latewarpMotor);
         static const float scales[] = {1.f, 2.f / 3.f, 0.58f, 0.52f, 1.f / 3.f};

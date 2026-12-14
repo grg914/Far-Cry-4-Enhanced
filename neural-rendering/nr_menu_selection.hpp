@@ -15,6 +15,12 @@ constexpr bool latewarpRequested(int mode, int route, bool diagnostic, Preferenc
     return !diagnostic && mode >= 0 && mode <= 4 && route >= 0 && route <= 2 &&
         methodPreference(mode,route,p) == 1;
 }
+// Read-only developer capture is explicit and independent of a live
+// Frame Warp preference. Native/final-only and diagnostic copy routes
+// do not expose the full temporal input hooks.
+constexpr bool latewarpCaptureAllowed(int mode,int route,bool incompatible,bool explicitCapture) noexcept {
+    return explicitCapture&&!incompatible&&mode>=0&&mode<=4&&route>=0&&route<=2;
+}
 // Frame Warp request raises the classic Reflex floor to Low Latency.
  // Retain the user's original classic preference, including Boost; removing
  // the Frame Warp request restores it. Native mode keeps classic Reflex only.

@@ -498,9 +498,9 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 42,L"DLSS NR - intensit\u00e9",
         L"M\u00e9lange du r\u00e9sultat NR avec l'image de r\u00e9f\u00e9rence. 0 % suspend l'inf\u00e9rence NR sans relancer le jeu. Commun aux trois m\u00e9thodes si NR actif.",kNrStrength,5,gShown.nrStrength);
     addSelector(kFirstIndex + 43,L"DLSS NR - limite de variation",
-        L"Variation maximale par canal avant intensit\u00e9 et protection lumineuse. 10 % recommand\u00e9. Appliqu\u00e9 tout de suite si NR actif.",kNrLimit,4,gShown.nrLimit);
+        L"Borne maximale de correction RGB, r\u00e9duite ensemble pour limiter les changements de teinte. 10 % recommand\u00e9. 40 % exp\u00e9rimental. Ind\u00e9pendant de la protection lumineuse.",kNrLimit,4,gShown.nrLimit);
     addSelector(kFirstIndex + 44,L"DLSS NR - protection lumineuse",
-        L"Att\u00e9nue les modifications NR des pixels lumineux. Forte, standard ou l\u00e9g\u00e8re. Protection toujours active. Appliqu\u00e9 tout de suite si NR actif.",kNrHighlights,3,gShown.nrHighlights);
+        L"Att\u00e9nue les corrections pr\u00e8s des hautes lumi\u00e8res natives et des hautes lumi\u00e8res produites par NR. Ne change pas la limite de variation. Protection toujours active.",kNrHighlights,3,gShown.nrHighlights);
     addSelector(kFirstIndex + 38, L"Reflex 2 - Enhanced (pr\u00e9f\u00e9rence)",
         L"Frame Warp pour la m\u00e9thode Enhanced. Active au minimum Reflex classique, conserve Boost. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpEnhanced);
     addSelector(kFirstIndex + 39, L"Reflex 2 - Moteur (pr\u00e9f\u00e9rence)",
@@ -704,19 +704,22 @@ PageFn oUnregisterPage{}, oUpdate{}, gSaveAction{};
 BuildFn oUser{};
 HandlerFn gUserHandler{};
 Apply3Fn oApply3{};
-std::atomic<bool> gTileRequest{false};
+// Both callbacks execute on the UI thread. A different page must not
+// consume the pending request during native nested event dispatch.
+void* gTileRequestPage{};
 struct Registered { void* page; void* dispatcher; };
 Registered gRegistered[16]{};  // UI thread only
 
 void __fastcall hkTile(void* page, void* a, void* b, void* c) {
-    if (*static_cast<void**>(page) != &gTable[0]) return;
+    if (!page || *static_cast<void**>(page) != &gTable[0] || gTileRequestPage) return;
     logLine("menu_tile_opened");
-    gTileRequest = true;
+    gTileRequestPage=page;
     gUserHandler(page, a, b, c);
-    gTileRequest = false;
+    gTileRequestPage=nullptr;
 }
 uint64_t __fastcall hkUser(void* self, uint64_t flag) {
-    if (!gTileRequest.exchange(false)) return oUser(self, flag);
+    if (gTileRequestPage!=self) return oUser(self, flag);
+    gTileRequestPage=nullptr;
     gSaveAction(self);
     // Mode 4 (Graphics), not 3: in mode 3 the Apply key did nothing (4678e8c
     // trial); mode 4 entries go to slot 0x100, where hkApply takes ours.
@@ -732,7 +735,29 @@ void __fastcall hkApply3(void* self, uint32_t index, uint32_t value, void* setti
     if (ourRow(index, &row)) applyOurs(row, value);
     else oApply3(self, index, value, settings);
 }
+void ensureTileRegistered(void* self) {
+    if (!self || *static_cast<void**>(self)!=&gTable[0] || gBroken.load())return;
+    void* dispatcher = *reinterpret_cast<void**>(static_cast<char*>(self) + 8);
+    if (!dispatcher) return;
+    Registered* free = nullptr;
+    for (auto& r : gRegistered) {
+        if (r.page == self && r.dispatcher == dispatcher) return;
+        if (!free && (!r.page || r.page == self)) free = &r;
+    }
+    if (!free) {
+        static unsigned refused=0;
+        if(refused<4){++refused;logLine("menu_tile_registration_refused capacity");}
+        return;
+    }
+    Delegate d{self, reinterpret_cast<void*>(&hkTile)};
+    gRegister(dispatcher, kTileEvent, &d);
+    *free = {self, dispatcher};
+    logLine("menu_tile_registered page=%p", self);
+}
 void __fastcall hkUpdate(void* self) {
+    // Register before the native update dispatches input; check again
+    // afterwards in case it constructed/replaced the dispatcher.
+    ensureTileRegistered(self);
     oUpdate(self);
     // The original update has finished dispatching Apply entries. Do not
     // terminate the process from the first changed row in a multi-row payload.
@@ -747,20 +772,10 @@ void __fastcall hkUpdate(void* self) {
             gShown.lighting != gLaunchLighting || gShown.waterColor != gLaunchWaterColor ||
             (gLaunchMenuHybrid && fc4nr::methodPreference(gLaunchMode,gLaunchRoute,{gShown.nrEnhanced,gShown.nrMotor,gShown.nrHybrid}) != gLaunchNr)) offerRestart();
     }
-    void* dispatcher = *reinterpret_cast<void**>(static_cast<char*>(self) + 8);
-    if (!dispatcher || gBroken.load()) return;
-    Registered* free = nullptr;
-    for (auto& r : gRegistered) {
-        if (r.page == self && r.dispatcher == dispatcher) return;
-        if (!free && (!r.page || r.page == self)) free = &r;
-    }
-    if (!free) return;
-    Delegate d{self, reinterpret_cast<void*>(&hkTile)};
-    gRegister(dispatcher, kTileEvent, &d);
-    *free = {self, dispatcher};
-    logLine("menu_tile_registered page=%p", self);
+    ensureTileRegistered(self);
 }
 void __fastcall hkUnregisterPage(void* self) {
+    if(gTileRequestPage==self)gTileRequestPage=nullptr;
     for (auto& r : gRegistered) {
         if (r.page != self) continue;
         void* dispatcher = *reinterpret_cast<void**>(static_cast<char*>(self) + 8);
