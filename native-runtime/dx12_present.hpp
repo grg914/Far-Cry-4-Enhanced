@@ -98,6 +98,9 @@ public:
     // of our Present. The decision to start is taken once.
     HRESULT present(IDXGISwapChain* game, ID3D11Device* device, ID3D11DeviceContext* context, UINT sync, UINT flags,
                     const DisplayOptions& options, const HdrSources* sources) noexcept;
+#ifdef FC4_TEST_HWND_DENIED
+    bool readHdrSample(float& red) noexcept;
+#endif
     bool running() const noexcept;
     bool hdrActive() const noexcept;
     // Detach only our own composition visual when alternate output is off.

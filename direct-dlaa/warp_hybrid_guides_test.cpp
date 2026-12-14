@@ -116,6 +116,10 @@ bool guardPixels(ID3D11Device* d,ID3D11DeviceContext* c,ID3DBlob* code) {
             if(x+1<w)include(i+1);
             if(y)include(i-w);
             if(y+1<h)include(i+w);
+            if(y&&x)include(i-w-1);
+            if(y&&x+1<w)include(i-w+1);
+            if(y+1<h&&x)include(i+w-1);
+            if(y+1<h&&x+1<w)include(i+w+1);
             const auto expected=guardedNrPixel(ref[i],raw[i],params,peak);
             Pixel actual{};
             std::memcpy(actual.data(),static_cast<const unsigned char*>(map.pData)+y*map.RowPitch+x*sizeof(Pixel),sizeof(Pixel));

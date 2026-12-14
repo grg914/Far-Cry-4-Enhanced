@@ -167,6 +167,16 @@ $pair=Compare-FC4NrTemporal $trials
 if (-not $pair.complete -or $pair.quality_approved -or $pair.differences.Count -ne 24 -or
     $pair.differences[10].bright_delta -ne -1 -or $pair.differences[22].mean_delta_micro -ne 1 -or
     $pair.differences[22].same_rgb -or $pair.differences[10].group -ne 'motion') { throw 'NR pair comparison broken.' }
+if (-not $pair.comparable -or -not $pair.regression_detected -or $pair.groups.Count -ne 8 -or
+    $pair.groups[3].max_abs_bright_delta -ne 1 -or $pair.groups[7].increased_error_frames[0] -ne 10) {
+    throw 'Motion regression missing.'
+}
+foreach ($i in 3,6,9) { $trials[1].grouped_evidence.frames[$i].output.rgb='0011223344556677' }
+$mixed=Compare-FC4NrTemporal $trials
+if ($mixed.comparable -or $mixed.groups[1].comparable -or $mixed.groups[2].comparable -or
+    $mixed.groups[3].increased_error_frames.Count -or -not $mixed.groups[7].comparable) {
+    throw 'Different reset baselines must not qualify a history comparison.'
+}
 if ((Compare-FC4NrTemporal @($trials[0],$trials[1],$trials[2],$trials[2])).complete -or
     (Compare-FC4NrTemporal @()).complete) { throw 'Partial or duplicate temporal comparison accepted.' }
 foreach ($bad in @($sample.Replace('eligible=2057400','eligible=2073600'),$sample.Replace('frame=0 eligible=0 bright=100 changed=0','frame=0 eligible=0 bright=100 changed=1'),$sample.Replace('rgb=abc','rgb=xyz'))) {

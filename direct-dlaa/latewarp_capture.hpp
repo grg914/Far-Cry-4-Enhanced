@@ -53,6 +53,8 @@ public:
     static constexpr unsigned MaxHudLayers=4;
     struct TailBlendEvidence {unsigned draws{},straight{},premultiplied{},other{};};
     void invalidate() noexcept {
+        foregroundSource_.Reset();foregroundCopy_.Reset();submitted_.Reset();
+        layersVerified_=foregroundPremultiplied_=false;
         identity_.Reset();owner_.Reset();state_=State::empty;tailDraws_=capturedLayers_=0;
         opaque_=published_=noHudQualified_=diagnosticOnly_=false;clearHudProducers();sourceRoles_=directRoles_=0;tailBlend_={};
         for(auto& l:layers_){l.hash.fill(0);l.premultiplied=false;}
@@ -72,7 +74,7 @@ public:
     // No runtime caller currently establishes those qualifications.
     bool publishQualified(ID3D11DeviceContext* c,Texture* target,Texture* output,
                           std::uint64_t frame,DescReader describe) noexcept {
-        if(!rgbaPublicationCandidate()||!exactTarget(c,target,frame)||!output||!describe||output==target||
+        if(!rgbaPublicationCandidate()||!exactTarget(c,target,frame)||!output||output!=submitted_.Get()||!describe||output==target||
            output==before_.Get()||output==after_.Get()||output==depth_.Get()||
            output==motion_.Get()||!hudReadyForWarp())return false;
         for(unsigned i=0;i<hudLayerCount();++i)if(output==layers_[i].texture.Get())return false;
@@ -125,7 +127,9 @@ public:
     }
     // Zero layers are accepted only after the exact same-capture RGBA witness.
     bool hudAbsentQualified()const noexcept {return hudAbsentCandidate()&&noHudQualified_;}
-    bool hudReadyForWarp()const noexcept {return hudLayerCount()!=0||hudAbsentQualified();}
+    bool hudReadyForWarp()const noexcept {
+        return hudAbsentQualified()||(layersVerified_&&(hudLayerCount()||(foregroundCopy_&&hudAbsentCandidate())));
+    }
     Texture* hudLayer(unsigned i)const noexcept{return i<hudLayerCount()?layers_[i].texture.Get():nullptr;}
     bool layerPremultiplied(unsigned i)const noexcept{return i<hudLayerCount()&&layers_[i].premultiplied;}
     const std::array<unsigned char,32>& layerShaderHash(unsigned i)const noexcept {
@@ -272,6 +276,11 @@ public:
     }
 private:
     friend class LatewarpHudWitness;
+    friend class LatewarpPresentPass;
+    // Pin both identity and pixels. The game may reuse a source texture
+    // between witness submission and the private dispatch.
+    Ptr foregroundSource_,foregroundCopy_,submitted_;
+    bool layersVerified_{},foregroundPremultiplied_{};
     // Only the completed pixel witness can mark this particular capture.
     void qualifyNoHud(ID3D11DeviceContext* c,std::uint64_t frame,std::uint64_t epoch)noexcept {
         if(ownsPairedFrame(c,frame)&&captureEpoch_==epoch&&hudAbsentCandidate())noHudQualified_=true;

@@ -1,5 +1,9 @@
 # Mandatory private NGX validation gates
 
+GPT T99 · 14 décembre 2026 · grg914/gpt-test. T98 73bf74d, CI 1219 vérifiée 5/5, 81 tests Windows. Filtre NR 3×3, comparaisons T92 par séquence, contrôle des pixels HDR DirectComposition et des matrices Dunia. La composition privée exige un témoin CPU/GPU commun au premier plan et au HUD. La sortie est liée à la capture. Aperçu hors ligne h_reticule.feu sur noms hypothétiques. Voir docs/evidence/t99-rendu.md. Aucun producteur tardif, isolement natif ou résultat RTX supplémentaire confirmé. Frame Warp inactif en jeu.
+
+Régressions T99. Refuser une couche non comparée, une source réutilisée sans copie, une matrice valide étrangère et une texture de publication substituée. Essais warp_latewarp_capture_test et latewarp_camera_policy_test. Vérifier la bordure des groupes NR partiels avec warp_hybrid_guides_test, la transition de gain HDR avec warp_dcomp_test et les références divergentes avec audit/test_neural_process.ps1. Aucun déploiement par reticule_preview.py.
+
 GPT T98 · grg914/gpt-test. T97 6999920, CI 49230051264 en échec sur Windows PowerShell 5.1. Out-String coupait la ligne de test entre la valeur et FPS. Vérifier les trois messages originaux avant mise en page. Aucune modification du rendu ni réduction des contrôles. Vérifier la CI du HEAD.
 
 Owner requirement, 2026-12-05: prevent repeatable software regressions before game trials. Do not use the owner's play session as a compiler or basic code-review substitute.

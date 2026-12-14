@@ -1,6 +1,6 @@
 #pragma once
 #include "latewarp_capture.hpp"
-#include "latewarp_hud_composite.hpp"
+#include "latewarp_fixed_layers.hpp"
 #include <array>
 #include <cstdint>
 namespace fc4direct {
@@ -17,21 +17,25 @@ public:
         std::array<unsigned char,32> shaderHash{};
         std::array<std::array<unsigned char,32>,LatewarpCapture::MaxHudLayers> layerHashes{};
         std::array<bool,LatewarpCapture::MaxHudLayers> layerPremultiplied{};
-        unsigned layers{};
-        bool premultiplied{},guidesPrepared{},guidesNative{},gpuSubmitted{},gpuCompared{};
+        unsigned layers{},contributingMask{};
+        bool foreground{},premultiplied{},guidesPrepared{},guidesNative{},gpuSubmitted{},gpuCompared{};
         unsigned guideWidth{},guideHeight{};
         std::uint64_t gpuExpectedMismatch{},gpuNativeMismatch{},gpuAlphaMismatch{};
     };
     bool pending()const noexcept{return bool(owner_);}
-    void invalidate() noexcept {owner_.Reset();for(auto& p:stage_)p.Reset();guides_={};report_={};width_=height_=0;capture_=nullptr;captureEpoch_=0;}
-    bool begin(ID3D11DeviceContext* c,const LatewarpCapture& cap,std::uint64_t frame) noexcept {
+    void invalidate() noexcept {foregroundSource_.Reset();foregroundCopy_.Reset();owner_.Reset();for(auto& p:stage_)p.Reset();guides_={};report_={};width_=height_=0;capture_=nullptr;captureEpoch_=0;}
+    bool begin(ID3D11DeviceContext* c,const LatewarpCapture& cap,std::uint64_t frame,const FixedWarpLayer* fixed=nullptr) noexcept {
         if(pending()||!c||!cap.ownsPairedFrame(c,frame)||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
         const auto layers=cap.hudLayerCount();
         if((!layers&&!cap.hudAbsentCandidate())||layers>LatewarpCapture::MaxHudLayers)return false;
-        const unsigned nativeIndex=layers+1,gpuIndex=layers+2;
-        std::array<ID3D11Texture2D*,LatewarpCapture::MaxHudLayers+2> src{};
+        if(fixed&&(!fixed->coverageVerified||!fixed->texture||fixed->frame!=frame||
+                   cap.exactTarget(c,fixed->texture,frame)))return false;
+        const unsigned offset=fixed?1u:0u,total=layers+offset;
+        const unsigned nativeIndex=total+1,gpuIndex=total+2;
+        std::array<ID3D11Texture2D*,LatewarpCapture::MaxHudLayers+3> src{};
         src[0]=cap.before();src[nativeIndex]=cap.after();
-        for(unsigned i=0;i<layers;++i)src[i+1]=cap.hudLayer(i);
+        if(fixed)src[1]=fixed->texture;
+        for(unsigned i=0;i<layers;++i)src[i+1+offset]=cap.hudLayer(i);
         for(unsigned i=0;i<=nativeIndex;++i){
             if(!src[i])return false;
             for(unsigned j=0;j<i;++j)if(src[i]==src[j])return false;
@@ -53,6 +57,15 @@ public:
             D3D11_TEXTURE2D_DESC b{};src[i]->GetDesc(&b);formats_[i]=st.Format=b.Format;
             if(FAILED(d->CreateTexture2D(&st,nullptr,stage_[i].ReleaseAndGetAddressOf()))){invalidate();return false;}
         }
+        if(fixed){
+            D3D11_TEXTURE2D_DESC desc{};fixed->texture->GetDesc(&desc);
+            if(!(desc.BindFlags&D3D11_BIND_SHADER_RESOURCE)){invalidate();return false;}
+            desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;desc.MiscFlags=0;
+            if(FAILED(d->CreateTexture2D(&desc,nullptr,foregroundCopy_.GetAddressOf()))){invalidate();return false;}
+            foregroundSource_=fixed->texture;foregroundPremultiplied_=fixed->premultiplied;
+            c->CopyResource(foregroundCopy_.Get(),fixed->texture);
+            src[1]=foregroundCopy_.Get();report_.foreground=true;
+        }
         report_.guidesPrepared=cap.prepareDisplayGuides(c,frame,guidePass_,guides_);
         if(report_.guidesPrepared){
             D3D11_TEXTURE2D_DESC gd{};guides_.depth->GetDesc(&gd);
@@ -60,10 +73,10 @@ public:
             report_.guidesNative=guides_.depth.Get()==cap.depth()&&guides_.motion.Get()==cap.motion();
         }
         Ptr composed=src[0];
-        formats_[gpuIndex]=st.Format=layers?DXGI_FORMAT_R8G8B8A8_UNORM:a.Format;
+        formats_[gpuIndex]=st.Format=total?DXGI_FORMAT_R8G8B8A8_UNORM:a.Format;
         bool good=SUCCEEDED(d->CreateTexture2D(&st,nullptr,stage_[gpuIndex].ReleaseAndGetAddressOf()));
-        for(unsigned i=0;i<layers&&good;++i){
-            Ptr next;good=compositePass_.submit(c,composed.Get(),src[i+1],cap.layerPremultiplied(i),next)&&bool(next);
+        for(unsigned i=0;i<total&&good;++i){
+            Ptr next;good=compositePass_.submit(c,composed.Get(),src[i+1],i<offset?foregroundPremultiplied_:cap.layerPremultiplied(i-offset),next)&&bool(next);
             if(good)composed=next;
         }
         if(good){
@@ -81,8 +94,9 @@ public:
     Status poll(ID3D11DeviceContext* c,Report& out,LatewarpCapture* qualify=nullptr) noexcept {
         if(!pending())return Status::none;
         if(c!=owner_.Get()){invalidate();return Status::invalid;}
-        D3D11_MAPPED_SUBRESOURCE maps[LatewarpCapture::MaxHudLayers+3]{};
-        const unsigned nativeIndex=report_.layers+1,gpuIndex=report_.layers+2;
+        D3D11_MAPPED_SUBRESOURCE maps[LatewarpCapture::MaxHudLayers+4]{};
+        const unsigned offset=report_.foreground?1u:0u,total=report_.layers+offset;
+        const unsigned nativeIndex=total+1,gpuIndex=total+2;
         const unsigned required=report_.gpuSubmitted?gpuIndex+1:nativeIndex+1;
         unsigned mapped=0;Status result=Status::pending;
         for(unsigned i=0;i<required;++i){
@@ -99,18 +113,24 @@ public:
                 const auto* actual=static_cast<const unsigned char*>(maps[nativeIndex].pData)+std::size_t(y)*maps[nativeIndex].RowPitch;
                 const auto* gpu=report_.gpuCompared?static_cast<const unsigned char*>(maps[gpuIndex].pData)+std::size_t(y)*maps[gpuIndex].RowPitch:nullptr;
                 for(unsigned x=0;x<width_;++x,scene+=4,actual+=4){
-                    ++report_.pixels;bool partial=false;
+                    ++report_.pixels;bool partial=false;unsigned contributors=0;
                     unsigned rgb[]{scene[channel(0,formats_[0])],scene[1],scene[channel(2,formats_[0])]};
                     // Quantize each intermediate to the native UNORM8
                     // destination before the next layer, not just once.
-                    for(unsigned i=0;i<report_.layers;++i){
+                    for(unsigned i=0;i<total;++i){
                         const auto* ui=static_cast<const unsigned char*>(maps[i+1].pData)+std::size_t(y)*maps[i+1].RowPitch+std::size_t(x)*4;
-                        const unsigned a=ui[3];partial|=a&&a<255;
+                        const unsigned a=ui[3];partial|=i>=offset&&a&&a<255;
+                        if(a==255)contributors=0; // fully occluded by a later layer
+                        const bool premult=i<offset?foregroundPremultiplied_:report_.layerPremultiplied[i-offset];
                         for(unsigned k=0;k<3;++k){
-                            const unsigned numerator=unsigned(ui[channel(k,formats_[i+1])])*(report_.layerPremultiplied[i]?255u:a)+rgb[k]*(255u-a);
-                            rgb[k]=(numerator+127u)/255u;if(rgb[k]>255)rgb[k]=255;
+                            const unsigned numerator=unsigned(ui[channel(k,formats_[i+1])])*(premult?255u:a)+rgb[k]*(255u-a);
+                            const unsigned value=(numerator+127u)/255u;
+                            const unsigned clipped=value>255?255:value;
+                            if(a&&clipped!=rgb[k])contributors|=1u<<i;
+                            rgb[k]=clipped;
                         }
                     }
+                    report_.contributingMask|=contributors;
                     if(partial)++report_.partialAlpha;
                     bool mismatch=false,visible=false,gpuExpectedBad=false,gpuNativeBad=false;
                     for(unsigned k=0;k<3;++k){
@@ -121,7 +141,7 @@ public:
                         if(gpu){const int g=int(gpu[channel(k,formats_[gpuIndex])]);const int e=int(expected)-g,n=int(actual[nativeChannel])-g;gpuExpectedBad|=e<-1||e>1;gpuNativeBad|=n<-1||n>1;}
                         const int change=int(actual[nativeChannel])-int(scene[channel(k,formats_[0])]);visible|=change<-1||change>1;
                     }
-                    if(!report_.layers){
+                    if(!total){
                         // A no-HUD candidate has no blend/rounding tolerance:
                         // require exact RGBA equality at every native pixel.
                         for(unsigned k=0;k<4;++k){
@@ -133,29 +153,39 @@ public:
                     if(mismatch)++report_.mismatches;if(visible)++report_.visibleChange;
                     if(gpu){
                         report_.gpuExpectedMismatch+=gpuExpectedBad;report_.gpuNativeMismatch+=gpuNativeBad;
-                        report_.gpuAlphaMismatch+=gpu[3]!=(report_.layers?255:scene[3]);gpu+=4;
+                        report_.gpuAlphaMismatch+=gpu[3]!=(total?255:scene[3])||gpu[3]!=actual[3];gpu+=4;
                     }
                 }
             }
-            if(!report_.layers){
+            if(!total){
                 result=report_.mismatches||report_.gpuExpectedMismatch||report_.gpuNativeMismatch||report_.gpuAlphaMismatch?
                     Status::mismatch:report_.gpuCompared?Status::noHudAgrees:Status::indeterminate;
-            }else result=report_.mismatches?Status::mismatch:(!report_.partialAlpha||!report_.visibleChange?Status::indeterminate:Status::agrees);
+            }else if(report_.mismatches||report_.gpuExpectedMismatch||report_.gpuNativeMismatch||report_.gpuAlphaMismatch)
+                result=Status::mismatch;
+            else result=report_.gpuCompared&&(!report_.layers||report_.partialAlpha)&&
+                report_.contributingMask==((1u<<total)-1)&&report_.visibleChange?Status::agrees:Status::indeterminate;
         }
         while(mapped){--mapped;c->Unmap(stage_[mapped].Get(),0);}
         if(result!=Status::pending){
-            if(result==Status::noHudAgrees&&qualify&&qualify==capture_)
+            if(result==Status::noHudAgrees&&report_.guidesPrepared&&qualify&&qualify==capture_)
                 qualify->qualifyNoHud(c,report_.frame,captureEpoch_);
+            if(result==Status::agrees&&report_.guidesPrepared&&qualify&&qualify==capture_&&
+               qualify->ownsPairedFrame(c,report_.frame)&&qualify->captureEpoch_==captureEpoch_&&
+               !qualify->layersVerified_&&qualify->hudLayerCount()==report_.layers){
+                qualify->foregroundSource_=foregroundSource_;qualify->foregroundCopy_=foregroundCopy_;
+                qualify->foregroundPremultiplied_=foregroundPremultiplied_;qualify->layersVerified_=true;
+            }
             out=report_;invalidate();
         }
         return result;
     }
 private:
     static constexpr unsigned channel(unsigned k,DXGI_FORMAT f)noexcept{return f==DXGI_FORMAT_B8G8R8A8_UNORM&&(k==0||k==2)?2-k:k;}
-    std::array<DXGI_FORMAT,LatewarpCapture::MaxHudLayers+3> formats_{};
-    std::array<Ptr,LatewarpCapture::MaxHudLayers+3> stage_;Microsoft::WRL::ComPtr<ID3D11DeviceContext> owner_;
+    std::array<DXGI_FORMAT,LatewarpCapture::MaxHudLayers+4> formats_{};
+    std::array<Ptr,LatewarpCapture::MaxHudLayers+4> stage_;Microsoft::WRL::ComPtr<ID3D11DeviceContext> owner_;
     LatewarpDisplayGuides guidePass_;LatewarpDisplayGuidePair guides_;
     LatewarpHudComposite compositePass_;
+    Ptr foregroundSource_,foregroundCopy_;bool foregroundPremultiplied_{};
     Report report_{};unsigned width_{},height_{};
     const LatewarpCapture* capture_{};std::uint64_t captureEpoch_{};
 };

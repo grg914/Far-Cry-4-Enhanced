@@ -171,7 +171,7 @@ function Get-FC4NrTemporalEvidence([string]$Text,[string]$Route,[string]$Policy)
 # Positive errors mean more temporal change with continuous history.
 # Different RGB fingerprints on reset frames flag non-identical baselines.
 function Compare-FC4NrTemporal([object[]]$Tests) {
-    $report=[ordered]@{complete=$false;quality_approved=$false;differences=@()}
+    $report=[ordered]@{complete=$false;quality_approved=$false;differences=@();groups=@();comparable=$false;regression_detected=$false}
     if ($Tests.Count -ne 4) { return $report }
     $pairs=@{}
     foreach ($test in $Tests) {
@@ -193,6 +193,27 @@ function Compare-FC4NrTemporal([object[]]$Tests) {
                 same_rgb=($a.rgb -ceq $b.rgb);bright_delta=($b.bright-$a.bright);changed_delta=($b.changed-$a.changed);
                 mean_delta_micro=($b.mean_micro-$a.mean_micro);max_delta_micro=($b.max_micro-$a.max_micro)}
         }
+    }
+    # Each first frame is independently reset. Do not attribute an
+    # unmatched starting image to history, even on the post-cut sequence.
+    $report.comparable=$true
+    foreach ($start in 0,3,6,9,12,15,18,21) {
+        $base=$report.differences[$start]
+        $same=$base.same_rgb -and $base.bright_delta -eq 0
+        $worse=@()
+        $drift=0
+        foreach ($index in ($start+1),($start+2)) {
+            $d=$report.differences[$index]
+            if ($d.mean_delta_micro -gt 0 -or $d.max_delta_micro -gt 0 -or $d.changed_delta -gt 0) {
+                $worse+=$d.frame
+            }
+            $drift=[Math]::Max([long]$drift,[Math]::Abs([long]$d.bright_delta))
+        }
+        if (-not $same) { $report.comparable=$false }
+        elseif ($worse.Count) { $report.regression_detected=$true }
+        $report.groups+=[ordered]@{route=$base.route;group=$base.group;comparable=$same
+            increased_error_frames=@($worse | Where-Object { $same })
+            max_abs_bright_delta=$drift}
     }
     $report.complete=$true
     return $report

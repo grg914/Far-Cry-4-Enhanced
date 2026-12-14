@@ -42,22 +42,35 @@ Texture2D<float4> Reference : register(t0);
 Texture2D<float4> Candidate : register(t1);
 RWTexture2D<float4> Result : register(u0);
 cbuffer Guard : register(b0) {float Strength;float Limit;float FadeStart;float FadeEnd;};
+// Each 8x8 group reads its 64 centres and a one-pixel border once.
+// All lanes participate in the barrier, including partial edge groups.
+groupshared float Peaks[100];
+float peakOf(float3 v) {
+    return all(isfinite(v)) ? max(abs(v.r),max(abs(v.g),abs(v.b))) : FadeEnd;
+}
 [numthreads(8,8,1)]
-void main(uint3 id:SV_DispatchThreadID) {
+void main(uint3 id:SV_DispatchThreadID,uint3 local:SV_GroupThreadID,uint lane:SV_GroupIndex) {
     uint w,h;Result.GetDimensions(w,h);
+    float4 r=Reference.Load(int3(id.xy,0));
+    uint center=11+local.y*10+local.x;
+    Peaks[center]=peakOf(r.rgb);
+    if(lane<36){
+        // Top and bottom include corners. Left and right exclude them.
+        uint x=lane<20 ? lane%10 : ((lane-20)%2)*9;
+        uint y=lane<20 ? (lane/10)*9 : 1+(lane-20)/2;
+        int2 q=int2(id.xy-local.xy)+int2(x,y)-1;
+        Peaks[y*10+x]=peakOf(Reference.Load(int3(q,0)).rgb);
+    }
+    GroupMemoryBarrierWithGroupSync();
     if(id.x>=w||id.y>=h)return;
-    float4 r=Reference.Load(int3(id.xy,0)), n=Candidate.Load(int3(id.xy,0));
-    if(!all(isfinite(r.rgb))||!all(isfinite(n.rgb))||any(n.rgb==-65504.0)) {Result[id.xy]=r;return;}
-    float peak=max(abs(r.r),max(abs(r.g),abs(r.b)));
-    // Also protect the dark side of a one-pixel bright edge. Use only
-    // current reference samples, never feed the NR output back into itself.
-    if(peak>=FadeEnd){Result[id.xy]=r;return;}
-    int2 p=int2(id.xy);
-    float3 edge=max(abs(Reference.Load(int3(p+int2(1,0),0)).rgb),
-                    abs(Reference.Load(int3(p-int2(1,0),0)).rgb));
-    edge=max(edge,abs(Reference.Load(int3(p+int2(0,1),0)).rgb));
-    edge=max(edge,abs(Reference.Load(int3(p-int2(0,1),0)).rgb));
-    peak=max(peak,max(edge.r,max(edge.g,edge.b)));
+    float peak=Peaks[center];
+    [unroll] for(uint j=0;j<3;++j){
+        uint base=center-11+j*10;
+        peak=max(peak,max(Peaks[base],max(Peaks[base+1],Peaks[base+2])));
+    }
+    if(peak>=FadeEnd||Strength==0){Result[id.xy]=r;return;}
+    float4 n=Candidate.Load(int3(id.xy,0));
+    if(!all(isfinite(n.rgb))||any(n.rgb==-65504.0)){Result[id.xy]=r;return;}
     float fade=saturate((FadeEnd-peak)/(FadeEnd-FadeStart));
     float weight=Strength*fade*fade*(3.0-2.0*fade);
     float3 limit=Limit*abs(r.rgb);

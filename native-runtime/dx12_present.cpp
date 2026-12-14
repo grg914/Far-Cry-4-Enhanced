@@ -62,28 +62,46 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     float3 lin = toLinear(f);
     if (Expand) {
         float3 s = Sdr.Load(int3(p, 0)).rgb;
-        if (all(abs(f - s) <= HudTol)) {
+        float3 delta = abs(f - s);
+        float distanceToScene = max(delta.r, max(delta.g, delta.b));
+        if (distanceToScene < HudTol) {
             float2 uv = (float2(p) + 0.5) * InvSize;
             float3 sc = Scene.SampleLevel(Lin, uv, 0).rgb;
             if (HasBloom) sc += Bloom.SampleLevel(Lin, uv, 0).rgb;
             float y = max(dot(sc, float3(0.2126, 0.7152, 0.0722)), 0);
             float t = T(y);
-            if (y > Knee && t > 1e-4) lin *= H(y) / t;
+            // Fade at antialiased UI boundaries instead of toggling the
+            // entire highlight gain on a single UNORM step. Keep hue.
+            if (all(isfinite(sc)) && y > Knee && t > 1e-4) {
+                float weight = 1 - smoothstep(0.5 / 255.0, HudTol, distanceToScene);
+                float upper = MaxRatio / max(max(lin.r, max(lin.g, lin.b)), 1e-4);
+                lin *= lerp(1.0, clamp(H(y) / t, 1.0, upper), weight);
+            }
         }
     }
     return float4(lin * Scale, 1);
 }
 )";
 
-bool exactReferenceGrid(ID3D11ShaderResourceView* srv, UINT w, UINT h) noexcept {
-    if (!srv || !w || !h) return false;
+bool hdrSource(ID3D11Device* device, ID3D11ShaderResourceView* srv, UINT w=0, UINT h=0) noexcept {
+    if (!srv) return false;
+    ComPtr<ID3D11Device> owner; srv->GetDevice(owner.GetAddressOf());
+    if (owner.Get()!=device) return false;
     D3D11_SHADER_RESOURCE_VIEW_DESC vd{}; srv->GetDesc(&vd);
     if (vd.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || vd.Texture2D.MostDetailedMip != 0) return false;
+    if (vd.Texture2D.MipLevels!=1) return false;
+    if (w) {
+        // Sdr.Load must read encoded values. An sRGB view decodes twice.
+        if (vd.Format!=DXGI_FORMAT_R8G8B8A8_UNORM && vd.Format!=DXGI_FORMAT_B8G8R8A8_UNORM &&
+            vd.Format!=DXGI_FORMAT_R10G10B10A2_UNORM) return false;
+    } else if (vd.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT && vd.Format!=DXGI_FORMAT_R11G11B10_FLOAT &&
+               vd.Format!=DXGI_FORMAT_R32G32B32A32_FLOAT) return false;
     ComPtr<ID3D11Resource> resource; srv->GetResource(resource.GetAddressOf());
     ComPtr<ID3D11Texture2D> texture;
     if (!resource || FAILED(resource.As(&texture))) return false;
     D3D11_TEXTURE2D_DESC td{}; texture->GetDesc(&td);
-    return td.Width == w && td.Height == h && td.SampleDesc.Count == 1;
+    return (!w || (td.Width == w && td.Height == h)) && td.SampleDesc.Count == 1 &&
+        td.ArraySize==1 && td.MipLevels==1;
 }
 
 struct SharedTexture {
@@ -386,7 +404,8 @@ struct Dx12Presenter::Impl {
         (void)o;
         // Sdr.Load uses output pixel coordinates. A smaller reference is not
         // a HUD mask; keep paper-white conversion without highlight expansion.
-        const bool expand = s && s->scene && exactReferenceGrid(s->sdr, td.Width, td.Height) && peak > paper * 1.05f;
+        const bool expand = s && peak > paper * 1.05f && hdrSource(d11.Get(),s->sdr,td.Width,td.Height) &&
+            hdrSource(d11.Get(),s->scene) && (!s->bloom || hdrSource(d11.Get(),s->bloom));
         struct alignas(16) Params { float scale, knee, maxRatio, hudTol; float invW, invH; UINT expand, hasBloom; } p{
             paper / 80.f, 1.0f, peak / paper, 3.5f / 255.f, 1.f / float(td.Width), 1.f / float(td.Height), expand ? 1u : 0u, expand && s->bloom ? 1u : 0u};
         ComPtr<ID3D11DeviceContext1> ctx; if (FAILED(c11.As(&ctx))) return false;
@@ -520,6 +539,26 @@ PresenterStats Dx12Presenter::stats() noexcept {
     impl_->copyN=0;
     return s;
 }
+#ifdef FC4_TEST_HWND_DENIED
+// WARP test only. Never read back shared textures in the production presenter.
+bool Dx12Presenter::readHdrSample(float& red) noexcept {
+    auto* p=impl_;
+    if(!p||!p->frame||p->shared.f!=DXGI_FORMAT_R16G16B16A16_FLOAT||
+       FAILED(p->c11->Wait(p->d12Done.d11.Get(),p->frame)))return false;
+    D3D11_TEXTURE2D_DESC td{};p->shared.d11->GetDesc(&td);
+    td.BindFlags=td.MiscFlags=0;td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> stage;
+    if(FAILED(p->d11->CreateTexture2D(&td,nullptr,stage.GetAddressOf())))return false;
+    p->c11->CopyResource(stage.Get(),p->shared.d11.Get());
+    D3D11_MAPPED_SUBRESOURCE map{};
+    if(FAILED(p->c11->Map(stage.Get(),0,D3D11_MAP_READ,0,&map)))return false;
+    const auto bits=*static_cast<const unsigned short*>(map.pData);
+    p->c11->Unmap(stage.Get(),0);
+    if(bits<1024||bits>=0x7c00)return false;
+    red=std::ldexp(float(1024+(bits&1023)),int(bits>>10)-25);
+    return true;
+}
+#endif
 HRESULT Dx12Presenter::present(IDXGISwapChain* game, ID3D11Device* device, ID3D11DeviceContext* context, UINT sync, UINT flags,
                                const DisplayOptions& options, const HdrSources* sources) noexcept {
     if (!game || !device || !context || (flags & DXGI_PRESENT_TEST)) return S_FALSE;

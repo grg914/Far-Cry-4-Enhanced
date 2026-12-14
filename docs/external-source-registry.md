@@ -1,5 +1,7 @@
 # Registre des références externes — 2026-12-10
 
+T99 · Open-Source-Modding/FarCry4-File-Lists, 8a39b1cf2ef5cd430ca72d0728a3e06efd64ed64. common.filelist et patch_chn.filelist contiennent h_reticule.feu. Nom et CRC uniquement, aucun élément graphique importé. Voir docs/evidence/t99-rendu.md.
+
 Owner-supplied source index. Consult before changing the relevant subsystem;
 record new upstream revisions only after targeted comparison. Pinned reference
 revisions are not build dependencies. No third-party binaries, SDK redistribution,

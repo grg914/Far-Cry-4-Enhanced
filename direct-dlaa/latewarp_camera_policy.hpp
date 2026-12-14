@@ -87,6 +87,19 @@ inline bool warpCameraCandidate(const WarpCameraWords& w,unsigned width,unsigned
     }
     return true;
 }
+// A valid rigid matrix can still belong to a different camera or FOV.
+// Match the two current column-major Dunia fields to the exact row-major
+// SDK inputs. Never substitute the previous, jittered raster projection.
+inline bool warpMatricesMatchSources(const QualifiedWarpMatrices& m,const WarpCameraWords& rendered,
+                                     const WarpCameraWords& late,unsigned w,unsigned h) noexcept {
+    if(!validWarpMatrices(m,w,h)||!warpCameraCandidate(rendered,w,h)||!warpCameraCandidate(late,w,h))return false;
+    for(unsigned i=0;i<16;++i){
+        const unsigned j=(i%4)*4+i/4;
+        if(m.renderedView[i]!=rendered[140+j]||m.targetView[i]!=late[140+j]||
+           m.renderedProjection[i]!=rendered[120+j]||m.targetProjection[i]!=late[120+j])return false;
+    }
+    return true;
+}
 inline WarpCameraResult compareWarpCamera(const WarpCameraWords& rendered,const WarpCameraWords& late,
                                          unsigned width,unsigned height) noexcept {
     if(!warpCameraCandidate(rendered,width,height)||!warpCameraCandidate(late,width,height))return WarpCameraResult::invalid;

@@ -6,6 +6,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cmath>
+#include <initializer_list>
 #include <cstdio>
 #include <cstring>
 using Microsoft::WRL::ComPtr;
@@ -114,7 +115,16 @@ int run(ID3D11Device* d, ID3D11DeviceContext* c, HWND window) {
     if (!scene || !bloom || !sdrRef) return 10;
     fc4native::DisplayOptions hdr{}; hdr.hdr = true; hdr.assumeHdrDisplay = true; hdr.paperNits = 200.f; hdr.peakNits = 400.f;
     fc4native::HdrSources src{scene.Get(), bloom.Get(), sdrRef.Get()};
-    if (FAILED(presenter.present(game.Get(), d, c, 0, 0, hdr, &src)) || FAILED(presenter.present(game.Get(), d, c, 0, 0, hdr, nullptr))) return 11;
+    if (presenter.present(game.Get(), d, c, 0, 0, hdr, &src)!=S_OK) return 11;
+#ifdef FC4_TEST_HWND_DENIED
+    float expanded{},paper{};
+    if(!presenter.readHdrSample(expanded))return 49;
+#endif
+    if (presenter.present(game.Get(), d, c, 0, 0, hdr, nullptr)!=S_OK) return 11;
+#ifdef FC4_TEST_HWND_DENIED
+    if(!presenter.readHdrSample(paper)||std::abs(paper-0.54f)>0.015f||
+       std::abs(expanded-paper*fc4native::hdrGain(4.f,1.f,2.f))>0.005f)return 50;
+#endif
     st = presenter.stats();
     if (!presenter.hdrActive() || st.format != DXGI_FORMAT_R16G16B16A16_FLOAT || st.hdrFrames != 2 || st.expandedFrames != 1 || st.paperNits != 200.f || st.peakNits != 400.f) return 12;
     c->IAGetPrimitiveTopology(&topology); restored.Reset(); c->OMGetRenderTargets(1, restored.GetAddressOf(), nullptr);
@@ -126,13 +136,30 @@ int run(ID3D11Device* d, ID3D11DeviceContext* c, HWND window) {
     if (presenter.present(game.Get(), d, c, 0, 0, hdr, &invalid) != S_OK) return 27;
     st = presenter.stats();
     if (st.hdrFrames != 3 || st.expandedFrames != 1) return 28;
+    unsigned expectedFrames=8;
+#ifdef FC4_TEST_HWND_DENIED
+    float sample{};
+    if(!presenter.readHdrSample(sample)||sample!=paper)return 51;
+    // Two code values blend half the gain. Four are fully protected.
+    for(unsigned i:{2u,4u}){
+        const float level=(128.f+i)/255.f,edge[]{level,level,level,1.f};
+        auto reference=view(d,DXGI_FORMAT_B8G8R8A8_UNORM,64,32,edge);
+        src.sdr=reference.Get();
+        if(!reference||presenter.present(game.Get(),d,c,0,0,hdr,&src)!=S_OK||
+           !presenter.readHdrSample(sample)||std::abs(sample-(i==2?(expanded+paper)*.5f:paper))>.005f)return 52;
+        ++expectedFrames;
+    }
+    src.sdr=sdrRef.Get();src.scene=sdrRef.Get(); // invalid linear source
+    if(presenter.present(game.Get(),d,c,0,0,hdr,&src)!=S_OK||!presenter.readHdrSample(sample)||sample!=paper)return 53;
+    ++expectedFrames;
+#endif
     // Game resize: our chain follows; back to SDR.
     c->ClearState(); rt = nullptr; target.Reset(); back.Reset(); restored.Reset();
     if(!SetWindowPos(window,nullptr,0,0,96,48,SWP_NOMOVE|SWP_NOZORDER))return 48;
     if (FAILED(game->ResizeBuffers(1, 96, 48, DXGI_FORMAT_UNKNOWN, 0))) return 14;
     if (FAILED(presenter.present(game.Get(), d, c, 0, 0, sdr, nullptr))) return 15;
     st = presenter.stats();
-    if (st.width != 96 || st.height != 48 || st.format != DXGI_FORMAT_B8G8R8A8_UNORM || st.frames != 8) return 16;
+    if (st.width != 96 || st.height != 48 || st.format != DXGI_FORMAT_B8G8R8A8_UNORM || st.frames != expectedFrames) return 16;
     std::printf("warp_dx12_present_test passed (tearing=%d)\n", st.tearing ? 1 : 0);
     return 0;
 }

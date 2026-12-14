@@ -31,6 +31,10 @@ int main(){
     if(validWarpMatrices(invalid,64,36))return 15;
     auto a=fixture(),b=a;
     if(compareWarpCamera(a,b,64,36)!=WarpCameraResult::same)return 1;
+    if(warpMatricesMatchSources(m,a,b,64,36))return 16;
+    b[143]=-7;b[107]=7;
+    if(!warpMatricesMatchSources(m,a,b,64,36)||warpMatricesMatchSources(m,b,a,64,36))return 17;
+    b=a;
     // Column-major inverse pair, independently translated.
     b[143]=2;b[107]=-2;
     if(compareWarpCamera(a,b,64,36)!=WarpCameraResult::viewChanged)return 2;
