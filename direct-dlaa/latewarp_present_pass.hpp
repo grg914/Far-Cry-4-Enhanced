@@ -20,7 +20,8 @@ class LatewarpPresentPass final {
 public:
     bool submit(ID3D11DeviceContext* c,Backend& backend,const LatewarpCapture& cap,
                 const WarpLiveBoundary& boundary,QualifiedWarpMatrices& m,Ptr& composed) noexcept {
-        if(composed||!boundary.verified()||boundary.nativeWithoutSr||!cap.pairedFrame(boundary.frame)||
+        if(composed||!boundary.verified()||boundary.nativeWithoutSr||boundary.fp16Qualification||
+           boundary.poisonQualification||boundary.synchronousQualification||!cap.pairedFrame(boundary.frame)||
            !cap.hudLayerCount()||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
         for(auto* a:{&m.targetView,&m.targetProjection,&m.renderedView,&m.renderedProjection})
             for(float x:*a)if(!std::isfinite(x))return false;

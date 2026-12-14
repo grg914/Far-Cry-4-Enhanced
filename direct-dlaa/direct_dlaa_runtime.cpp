@@ -402,7 +402,8 @@ struct Render {
     // frame
     bool motionSeen{}, anchorSeen{}, published{}, backendFailed{};
     LatewarpCapture warpCapture;
-    LatewarpHudWitness warpHud;unsigned warpHudAttempts{};
+    LatewarpHudWitness warpHud;unsigned warpHudAttempts{},warpColorAttempts{};
+    std::uint64_t warpColorAttemptFrame{UINT64_MAX};
     LatewarpCameraCapture warpCamera;
     unsigned warpCameraLogs{},warpCameraAttempts{},warpConsumerRefusalLogs{};
     unsigned warpCaptureLogs{},warpHudProducerFrames{};std::uint64_t warpHudProducerFrame{};
@@ -2577,6 +2578,12 @@ void captureWarpCandidate(ID3D11Texture2D* scene,LatewarpCapture::Seam seam) noe
     if(!gCfg.latewarpCapture||!gR->published||!gR->motionSeen||!gR->lastChainOurs||!gR->lastChain||!scene)return;
     const auto route=warpPresentationRoute();
     if(!route.sdrCandidate())return;
+    // This is a bounded diagnostic, not a permanent per-frame capture.
+    // Allow same-frame duplicate calls to retain ambiguity detection.
+    if(gR->warpColorAttemptFrame!=gR->frameNo){
+        if(gR->warpColorAttempts>=32)return;
+        gR->warpColorAttemptFrame=gR->frameNo;++gR->warpColorAttempts;
+    }
     Inside inside;
     std::uint64_t epoch=0;
     if(!warpQueryReady(epoch)){rejectWarpBoundary();return;}
@@ -2586,7 +2593,8 @@ void captureWarpCandidate(ID3D11Texture2D* scene,LatewarpCapture::Seam seam) noe
     if(!gWarpQueries.clearSince(epoch))rejectWarpBoundary();
 }
 void observeWarpCamera(const void* caller) noexcept {
-    if(!gCfg.latewarpCapture||gR->warpCamera.pending()||(!gR->warpCamera.observing()&&gR->warpCameraAttempts>=24)||!gR->mainBound||
+    if(!gCfg.latewarpCapture||gR->warpCamera.pending()||
+       (!gR->warpCamera.observing()&&(gR->warpCameraAttempts>=24||gR->warpColorAttempts>=32))||!gR->mainBound||
        !gR->mainDepth||gR->postAnchor||!gR->ctx1||!gR->width||!gR->height)return;
     auto* c=gR->ctx.Get();
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
@@ -2686,7 +2694,8 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     // At most two attempts per process: actual captured guides and private
     // T41 GPU recomposition, asynchronous comparison to native final. No
     // waits, NGX call or game writes. Query epoch remains mandatory.
-    if(paired&&gWarpQueries.clearSince(epoch)&&gR->warpCapture.hudLayerCount()&&!gR->warpHud.pending()&&gR->warpHudAttempts<2){
+    if(paired&&gWarpQueries.clearSince(epoch)&&(gR->warpCapture.hudLayerCount()||gR->warpCapture.hudAbsentCandidate())&&
+       !gR->warpHud.pending()&&gR->warpHudAttempts<2){
         ++gR->warpHudAttempts;gR->warpHud.begin(gR->ctx.Get(),gR->warpCapture,gR->frameNo);
     }
     // Synchronous CPU candidate uses only uploads completed before this
@@ -2702,7 +2711,8 @@ void finishWarpCandidate(IDXGISwapChain* chain) noexcept {
     gR->warpCamera.seal(gR->ctx.Get(),gR->frameNo,cameraPaired);
     if(!gWarpQueries.clearSince(epoch)){gR->warpCamera.invalidate();gR->warpHud.invalidate();}
     // No warp evaluation or publication until real late camera and HUD contract.
-    gR->warpCapture.invalidate();gR->warpComposePending=false;gR->warpBoundaryRefused=false;
+    if(gR->warpColorAttempts>=32)gR->warpCapture.release();else gR->warpCapture.invalidate();
+    gR->warpComposePending=false;gR->warpBoundaryRefused=false;
 }
 void subresPrepare() noexcept; // Pass 271
 // Engine motion pass: capture depth SRV + reprojection constants (GPU copy).
@@ -3326,7 +3336,7 @@ HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT 
         }
     }
     vtAfterMap(r, sub, type, m, hr);
-    if(gCfg.latewarpCapture&&onRender(c)&&SUCCEEDED(hr))gR->warpCamera.noteMap(c,r,sub,type,FC4_CALLER(),gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);
+    if(gCfg.latewarpCapture&&onRender(c)&&SUCCEEDED(hr))gR->warpCamera.noteMap(c,r,sub,type,FC4_CALLER(),gR->warpCameraAttempts<24&&gR->warpColorAttempts<32&&!gR->warpBoundaryRefused?gR->frameNo:0);
     return hr;
 }
 void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub) {
@@ -3342,20 +3352,20 @@ void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s
                 std::memcpy(it->second.real, it->second.data, it->second.width); // the game's data reaches the driver first
                 if(gCfg.latewarpCapture&&onRender(c))
                     gR->warpCamera.noteShadowBeforeUnmap(c,r,sub,it->second.data,it->second.width,
-                        gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);
+                        gR->warpCameraAttempts<24&&gR->warpColorAttempts<32&&!gR->warpBoundaryRefused?gR->frameNo:0);
             }
             if (onRender(c)) noteConstants(static_cast<ID3D11Buffer*>(r), it->second.data, it->second.width);
             gCbMapped.erase(it);
         }
     }
     { CpuOrig o; oUnmap(c, r, sub); }
-    if(gCfg.latewarpCapture&&onRender(c))gR->warpCamera.noteUnmap(c,r,sub,FC4_CALLER(),gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);
+    if(gCfg.latewarpCapture&&onRender(c))gR->warpCamera.noteUnmap(c,r,sub,FC4_CALLER(),gR->warpCameraAttempts<24&&gR->warpColorAttempts<32&&!gR->warpBoundaryRefused?gR->frameNo:0);
 }
 void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub, const D3D11_BOX* box, const void* data, UINT pitch, UINT depth) {
     CpuHook cpu(cpuConst);
     data = vtUpdateData(r, sub, box, data);
     { CpuOrig o; oUpdateSubresource(c, r, sub, box, data, pitch, depth); }
-    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r,FC4_CALLER(),data,gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);else gR->warpCamera.noteOpaqueWrite(c,r);}
+    if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r,FC4_CALLER(),data,gR->warpCameraAttempts<24&&gR->warpColorAttempts<32&&!gR->warpBoundaryRefused?gR->frameNo:0);else gR->warpCamera.noteOpaqueWrite(c,r);}
     if (!box && data && gCfg.quality && onRender(c)) {
         UINT w = 0;
         if (auto* b = constantBuffer(r, &w)) noteConstants(b, data, w);
@@ -3785,6 +3795,7 @@ void restoreConstants() noexcept;
 void observeWarpTail() noexcept {
     if(!gCfg.latewarpCapture)return;
     const bool tail=gR->warpCapture.state()==LatewarpCapture::State::candidate;
+    if(!tail&&gR->warpColorAttempts>=32)return;
     if((gR->mainBound||gR->published||tail)&&gR->warpHudProducerFrames<24&&gR->warpHudProducerFrame!=gR->frameNo){
         gR->warpHudProducerFrame=gR->frameNo;++gR->warpHudProducerFrames;
     }

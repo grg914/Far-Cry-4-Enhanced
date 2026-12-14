@@ -317,8 +317,8 @@ public:
         try {
             if(!warpModules())return false;
             warpPendingFrame_=in.frame;
-            const auto hr=b.synchronousQualification?transport_->runWarp(c,in,&recordWarp,this):
-                transport_->submitWarp(c,in,&recordWarp,this);
+            const auto hr=b.synchronousQualification?transport_->runWarp(c,in,&recordWarp,this,b.poisonQualification):
+                transport_->submitWarp(c,in,&recordWarp,this,b.poisonQualification);
             warpPendingFrame_=0;
             if((hr==E_INVALIDARG||hr==DXGI_ERROR_WAS_STILL_DRAWING)&&!transport_->terminal())return false;
             if(FAILED(hr)||!warpModules()){stop(E_FAIL);return false;}

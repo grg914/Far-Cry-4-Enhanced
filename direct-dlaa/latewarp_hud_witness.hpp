@@ -11,7 +11,7 @@ namespace fc4direct {
 class LatewarpHudWitness final {
     using Ptr=Microsoft::WRL::ComPtr<ID3D11Texture2D>;
 public:
-    enum class Status {none,pending,invalid,indeterminate,mismatch,agrees};
+    enum class Status {none,pending,invalid,indeterminate,mismatch,agrees,noHudAgrees};
     struct Report {
         std::uint64_t frame{},pixels{},mismatches{},partialAlpha{},visibleChange{};
         std::array<unsigned char,32> shaderHash{};
@@ -27,7 +27,7 @@ public:
     bool begin(ID3D11DeviceContext* c,const LatewarpCapture& cap,std::uint64_t frame) noexcept {
         if(pending()||!c||!cap.pairedFrame(frame)||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
         const auto layers=cap.hudLayerCount();
-        if(!layers||layers>LatewarpCapture::MaxHudLayers)return false;
+        if((!layers&&!cap.hudAbsentCandidate())||layers>LatewarpCapture::MaxHudLayers)return false;
         const unsigned nativeIndex=layers+1,gpuIndex=layers+2;
         std::array<ID3D11Texture2D*,LatewarpCapture::MaxHudLayers+2> src{};
         src[0]=cap.before();src[nativeIndex]=cap.after();
@@ -113,11 +113,26 @@ public:
                         if(gpu){const int e=int(expected)-int(gpu[k]),n=int(actual[k])-int(gpu[k]);gpuExpectedBad|=e<-1||e>1;gpuNativeBad|=n<-1||n>1;}
                         const int change=int(actual[k])-int(scene[k]);visible|=change<-1||change>1;
                     }
+                    if(!report_.layers){
+                        // A no-HUD candidate has no blend/rounding tolerance:
+                        // require exact RGBA equality at every native pixel.
+                        for(unsigned k=0;k<4;++k){
+                            mismatch|=scene[k]!=actual[k];
+                            visible|=scene[k]!=actual[k];
+                            if(gpu){gpuExpectedBad|=scene[k]!=gpu[k];gpuNativeBad|=actual[k]!=gpu[k];}
+                        }
+                    }
                     if(mismatch)++report_.mismatches;if(visible)++report_.visibleChange;
-                    if(gpu){report_.gpuExpectedMismatch+=gpuExpectedBad;report_.gpuNativeMismatch+=gpuNativeBad;report_.gpuAlphaMismatch+=gpu[3]!=255;gpu+=4;}
+                    if(gpu){
+                        report_.gpuExpectedMismatch+=gpuExpectedBad;report_.gpuNativeMismatch+=gpuNativeBad;
+                        report_.gpuAlphaMismatch+=gpu[3]!=(report_.layers?255:scene[3]);gpu+=4;
+                    }
                 }
             }
-            result=report_.mismatches?Status::mismatch:(!report_.partialAlpha||!report_.visibleChange?Status::indeterminate:Status::agrees);
+            if(!report_.layers){
+                result=report_.mismatches||report_.gpuExpectedMismatch||report_.gpuNativeMismatch||report_.gpuAlphaMismatch?
+                    Status::mismatch:report_.gpuCompared?Status::noHudAgrees:Status::indeterminate;
+            }else result=report_.mismatches?Status::mismatch:(!report_.partialAlpha||!report_.visibleChange?Status::indeterminate:Status::agrees);
         }
         while(mapped){--mapped;c->Unmap(stage_[mapped].Get(),0);}
         if(result!=Status::pending){out=report_;invalidate();}

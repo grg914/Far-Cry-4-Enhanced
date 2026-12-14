@@ -30,6 +30,7 @@ HRESULT warpCopy(void* owner,ID3D12GraphicsCommandList* l,const HybridTransport:
        r.output->GetDesc().Format!=format)return E_FAIL;
     return copy(nullptr,l,{r.scene,r.depth,r.motion,r.output});
 }
+HRESULT warpNoWrite(void*,ID3D12GraphicsCommandList*,const HybridTransport::WarpResources&) noexcept{return S_OK;}
 HRESULT refused(void*,ID3D12GraphicsCommandList*,const HybridTransport::Resources&) noexcept{return E_FAIL;}
 HRESULT noWrite(void*,ID3D12GraphicsCommandList*,const HybridTransport::Resources&) noexcept{return S_OK;}
 HRESULT setup(void* owner,ID3D12GraphicsCommandList*,const HybridTransport::Resources& r) noexcept {
@@ -120,6 +121,16 @@ int main() {
         bool same=true;for(unsigned y=0;y<64;++y)same&=std::memcmp(static_cast<unsigned char*>(m.pData)+y*m.RowPitch,rgba.data()+y*64,64*4)==0;
         c->Unmap(warpRead.Get(),0);if(!same)return 1;
     }
+    // A recorder claiming success without writing must return the NEW
+    // seeded poison, not the previous frame's valid shared output.
+    rgba.assign(64*64,0x13579bdfu);wi.frame=6;
+    c->UpdateSubresource(wi.output,0,nullptr,rgba.data(),64*4,0);
+    if(FAILED(p->submitWarp(c.Get(),wi,warpNoWrite,nullptr,true))||
+       FAILED(p->run(c.Get(),in,copy,nullptr))||p->pollWarp()!=S_OK)return 1;
+    c->CopyResource(warpRead.Get(),wi.output);D3D11_MAPPED_SUBRESOURCE seedMap{};
+    if(FAILED(c->Map(warpRead.Get(),0,D3D11_MAP_READ,0,&seedMap)))return 1;
+    bool seedMatch=true;for(unsigned y=0;y<64;++y)seedMatch&=std::memcmp(static_cast<unsigned char*>(seedMap.pData)+y*seedMap.RowPitch,rgba.data()+y*64,64*4)==0;
+    c->Unmap(warpRead.Get(),0);if(!seedMatch)return 1;
     if(!p->releaseWarp()||!p->retired())return 1;
     // New isolated FP16 transport: preserve positive highlights above 1
     // and signed scRGB-like values bit-for-bit, not an NGX inference test.

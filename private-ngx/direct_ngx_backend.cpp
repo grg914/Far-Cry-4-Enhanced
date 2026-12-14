@@ -135,7 +135,7 @@ public:
         return fc4::deriveDuniaLatewarpPair(observation.rendered,observation.target,observation.width,observation.height,pair);
     }
     bool prepareLatewarp(ID3D11DeviceContext* c,UINT w,UINT h,const WarpLiveBoundary& boundary) noexcept override {
-        if(!boundary.verified()||broken_||!fc4warp::validExtent(w,h)||!healthy(c))return false;
+        if(!boundary.verified()||boundary.fp16Qualification||boundary.poisonQualification||broken_||!fc4warp::validExtent(w,h)||!healthy(c))return false;
         if(session_==fc4warp::SessionState::fresh){
             // Do not initialize a missing SR session implicitly. Only a
             // qualified native-render caller may request a warp-only startup.
@@ -165,7 +165,7 @@ public:
     }
     bool evaluateLatewarp(ID3D11DeviceContext* c,const fc4warp::D3D11Feature::Input& in,
                           const WarpLiveBoundary& boundary) noexcept override {
-        if(!boundary.verified()||boundary.frame!=in.frame||broken_||
+        if(!boundary.verified()||boundary.fp16Qualification||boundary.poisonQualification||boundary.frame!=in.frame||broken_||
            fc4warp::sessionAction(session_,boundary.nativeWithoutSr,sessionOwner(c))!=fc4warp::SessionAction::reuse||
            in.depthConvention!=fc4warp::DepthConvention::reverseZ||
            !latewarp_.readyFor(c,in.width,in.height)||!latewarp_.updateOther(c,params_,feature_,caps_))return false;

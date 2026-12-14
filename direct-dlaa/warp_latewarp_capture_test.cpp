@@ -215,6 +215,13 @@ int main(){
     proof.independentLatePose=false;
     if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls||composed)return 27;
     proof.independentLatePose=true;
+    proof.fp16Qualification=true;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls||composed)return 49;
+    proof.fp16Qualification=false;proof.poisonQualification=true;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls||composed)return 50;
+    proof.poisonQualification=false;proof.synchronousQualification=true;
+    if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls||composed)return 51;
+    proof.synchronousQualification=false;
     matrices.targetProjection[0]=2.f;
     if(pass.submit(c.Get(),mock,cap,proof,matrices,composed)||mock.calls||composed)return 45;
     // Identical non-default focal scales are allowed; do not reset FOV.
@@ -307,6 +314,25 @@ int main(){
     for(Route hdr:{Route{true,true,false,false},Route{false,false,false,true}}){
         cap.invalidate();
         if(cap.capture(c.Get(),t[0].Get(),t[0].Get(),t[2].Get(),t[3].Get(),57,Seam::compose,desc,hdr))return 48;
+    }
+    // A hidden native HUD is not a malformed HUD layer. Exact RGBA
+    // equality is required for the diagnostic; no publication is enabled.
+    for(unsigned mode=0;mode<3;++mode){
+        c->ClearState();cap.invalidate();const unsigned f=60+mode;
+        std::array<unsigned,64> plain{},changed{};plain.fill(0x80141414);changed=plain;
+        if(mode==1)changed[3]^=0x01000000u; // alpha-only difference
+        c->UpdateSubresource(t[0].Get(),0,nullptr,plain.data(),32,0);
+        if(!capture(f))return 52;
+        c->UpdateSubresource(t[0].Get(),0,nullptr,changed.data(),32,0);
+        if(mode==2)cap.noteOpaque();
+        if(!cap.finish(c.Get(),t[0].Get(),f,desc)||cap.hudAbsentCandidate()!=(mode!=2))return 53;
+        if(mode==2){if(witness.begin(c.Get(),cap,f))return 54;continue;}
+        if(!witness.begin(c.Get(),cap,f))return 55;
+        c->Flush();fc4direct::LatewarpHudWitness::Report emptyReport{};
+        auto emptyStatus=Status::pending;const auto started=GetTickCount64();
+        while(emptyStatus==Status::pending&&GetTickCount64()-started<2000){emptyStatus=witness.poll(c.Get(),emptyReport);if(emptyStatus==Status::pending)Sleep(1);}
+        if(emptyStatus!=(mode?Status::mismatch:Status::noHudAgrees)||emptyReport.layers||
+           emptyReport.pixels!=64||emptyReport.mismatches!=(mode?1u:0u)||!emptyReport.gpuCompared)return 56;
     }
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
     if(!compositeTest(d.Get(),c.Get()))return 15;

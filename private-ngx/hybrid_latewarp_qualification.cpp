@@ -193,7 +193,7 @@ int wmain(int argc,wchar_t** argv) {
     XMStoreFloat4x4(&rendered,XMMatrixIdentity());
     XMStoreFloat4x4(&projection,XMMatrixPerspectiveFovRH(XMConvertToRadians(65.f),float(ow)/float(oh),100.f,.1f));
     WarpLiveBoundary b{1,true,true,true,true,true,true,true,false,true};
-    b.fp16Qualification=hdr;
+    b.fp16Qualification=hdr;b.poisonQualification=true;
     fc4warp::Inputs<Texture> in{w[0].Get(),w[1].Get(),w[2].Get(),w[3].Get(),w[4].Get(),
         &target,&projection,&rendered,&projection,ow,oh,1,fc4warp::DepthConvention::reverseZ};
     if(!backend->prepareLatewarp(c.Get(),ow,oh,b))fail("warp_prepare");

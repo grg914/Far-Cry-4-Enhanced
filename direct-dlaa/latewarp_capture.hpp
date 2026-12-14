@@ -107,6 +107,11 @@ public:
     unsigned hudLayerCount()const noexcept {
         return state_==State::paired&&!opaque_&&tailDraws_&&tailDraws_==capturedLayers_?capturedLayers_:0;
     }
+    // Distinguish no observed writes from a rejected/incomplete layer list.
+    // Only the exact pixel witness can establish unchanged native pixels.
+    bool hudAbsentCandidate()const noexcept {
+        return state_==State::paired&&!opaque_&&!tailDraws_&&!capturedLayers_;
+    }
     Texture* hudLayer(unsigned i)const noexcept{return i<hudLayerCount()?layers_[i].texture.Get():nullptr;}
     bool layerPremultiplied(unsigned i)const noexcept{return i<hudLayerCount()&&layers_[i].premultiplied;}
     const std::array<unsigned char,32>& layerShaderHash(unsigned i)const noexcept {

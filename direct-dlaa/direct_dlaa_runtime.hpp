@@ -38,6 +38,8 @@ struct WarpLiveBoundary {
     // Private synthetic FP16 capability test only. Never selected by a
     // game/menu HDR request; the live pass remains RGBA8-only.
     bool fp16Qualification{};
+    // Explicit synthetic output-initialization check, never a live flag.
+    bool poisonQualification{};
     bool verified()const noexcept {
         return frame&&querySafe&&isolatedState&&privateResources&&independentLatePose&&
             hudSemantics&&guideAbi&&previousWorkRetired;

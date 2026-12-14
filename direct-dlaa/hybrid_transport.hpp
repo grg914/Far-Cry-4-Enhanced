@@ -81,7 +81,7 @@ public:
     // Never claim low-latency suitability or publish directly to swapchain.
     // Four inputs D3D11 -> D3D12; private output returns D3D11 after fence.
     HRESULT runWarp(ID3D11DeviceContext* c,const fc4warp::Inputs<T11>& in,
-                    WarpRecorder record,void* owner) noexcept {
+                    WarpRecorder record,void* owner,bool seedOutput=false) noexcept {
         if(!record||!retired()||!fc4nr::sameObject(c,context_.Get())||!admitWarp(in))return E_INVALIDARG;
         if(serial_>=(UINT64_MAX-2)/2)return fail(E_FAIL);
         HRESULT hr=allocator_->Reset();if(FAILED(hr))return fail(hr);
@@ -100,9 +100,9 @@ public:
             i==4?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);
         hr=list_->Close();if(FAILED(hr))return fail(hr);
         for(unsigned i=0;i<4;++i)context_->CopyResource(warpSurfaces_[i].eleven.Get(),textures[i]);
-        // FP16 qualification: seed the real vendor destination from the
-        // caller's NaN poison, not just its eventual D3D11 return texture.
-        if(warpColorFormat_==DXGI_FORMAT_R16G16B16A16_FLOAT)
+        // Qualification only: seed the actual D3D12 shared output, not
+        // merely the D3D11 return, so previous output cannot pass a test.
+        if(seedOutput||warpColorFormat_==DXGI_FORMAT_R16G16B16A16_FLOAT)
             context_->CopyResource(warpSurfaces_[4].eleven.Get(),textures[4]);
         const UINT64 input=2*serial_+1,result=serial_+1,retiredValue=input+1;
         if(FAILED(hr=context4_->Signal(from11_.eleven.Get(),input)))return fail(hr);
@@ -128,7 +128,7 @@ public:
     // the caller may enqueue private HUD composition on it, not consume
     // the image on CPU or another context before retirement.
     HRESULT submitWarp(ID3D11DeviceContext* c,const fc4warp::Inputs<T11>& in,
-                        WarpRecorder record,void* owner) noexcept {
+                        WarpRecorder record,void* owner,bool seedOutput=false) noexcept {
         if(!record||!fc4nr::sameObject(c,context_.Get())||!srRetired()||!admitWarp(in)||
            !warpAllocator_||!warpList_)return E_INVALIDARG;
         const auto poll=pollWarp();
@@ -154,9 +154,9 @@ public:
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);
         hr=warpList_->Close();if(FAILED(hr))return fail(hr);
         for(unsigned i=0;i<4;++i)context_->CopyResource(warpSurfaces_[i].eleven.Get(),textures[i]);
-        // FP16 qualification: seed the real vendor destination from the
-        // caller's NaN poison, not just its eventual D3D11 return texture.
-        if(warpColorFormat_==DXGI_FORMAT_R16G16B16A16_FLOAT)
+        // Qualification only: seed the actual D3D12 shared output, not
+        // merely the D3D11 return, so previous output cannot pass a test.
+        if(seedOutput||warpColorFormat_==DXGI_FORMAT_R16G16B16A16_FLOAT)
             context_->CopyResource(warpSurfaces_[4].eleven.Get(),textures[4]);
         const UINT64 input=2*warpSerial_+1,result=warpSerial_+1,returned=input+1;
         if(FAILED(hr=context4_->Signal(warpFrom11_.eleven.Get(),input)))return fail(hr);
