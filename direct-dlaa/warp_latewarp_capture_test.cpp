@@ -6,6 +6,7 @@
 #include "latewarp_present_pass.hpp"
 #include "latewarp_fixed_layers.hpp"
 #include "latewarp_hdr_range.hpp"
+#include "latewarp_historical_join.hpp"
 #include <vector>
 #include <array>
 #include <cstdio>
@@ -466,6 +467,20 @@ int main(){
     if(!compositeTest(d.Get(),c.Get()))return 15;
     if(!hdrCompositeTest(d.Get(),c.Get()))return 66;
     if(!hdrRangeTest(d.Get(),c.Get()))return 68;
+    {
+        using namespace fc4direct;
+        HistoricalComposeJoin join;
+        auto* source=t[0].Get();auto* target=t[1].Get();
+        if(historicalTailRole(kHistoricalTailHashes[1])!=HistoricalTailRole::finalBlit||
+           historicalTailRole(kHistoricalTailHashes[4])!=HistoricalTailRole::dxgiLut)return 69;
+        join.begin(source,1,10,3);
+        if(!join.consume(source,target,target,1,11,3)||join.pending())return 70;
+        join.begin(source,1,10,3);if(join.consume(source,target,target,1,12,3))return 71;
+        join.begin(source,1,10,3);join.noteWrite(source);if(join.consume(source,target,target,1,11,3))return 72;
+        join.begin(source,1,10,3);if(join.consume(source,target,target,2,11,3))return 73;
+        join.begin(source,1,10,3);if(join.consume(source,target,target,1,11,4))return 74;
+        join.begin(source,1,10,3);if(join.consume(source,target,source,1,11,3))return 75;
+    }
     if(!queryBoundaryTest(d.Get(),c.Get()))return 18;
     // The exact live-backend event helper: no SDK, real WARP event and
     // owned copies of all four matrices. Flush/wait only in this fixture.

@@ -45,7 +45,7 @@ class LatewarpCapture final {
 public:
     using DescReader=void(*)(Texture*,D3D11_TEXTURE2D_DESC*) noexcept;
     enum class State {empty,candidate,ambiguous,paired};
-    enum class Seam {compose,engineEnlarge};
+    enum class Seam {compose,engineEnlarge,finalBlit};
     static constexpr unsigned MaxHudLayers=4;
     void invalidate() noexcept {
         identity_.Reset();owner_.Reset();state_=State::empty;tailDraws_=capturedLayers_=0;
