@@ -1,11 +1,70 @@
 #include "latewarp_capture.hpp"
 #include "latewarp_hud_witness.hpp"
+#include "latewarp_hud_composite.hpp"
+#include <vector>
 #include <array>
 #include <cstdio>
 #include <cstring>
 using Microsoft::WRL::ComPtr;
 using fc4direct::LatewarpCapture;
 void desc(ID3D11Texture2D* t,D3D11_TEXTURE2D_DESC* d) noexcept {t->GetDesc(d);}
+// Different scene translations, identical display-space HUD. Odd sizes test
+// the compute group edges; check every output byte and both original inputs.
+bool compositeTest(ID3D11Device* d,ID3D11DeviceContext* c) {
+    fc4direct::LatewarpHudComposite pass;
+    constexpr unsigned w=17,h=11;
+    using Bytes=std::array<unsigned char,4>;
+    std::vector<Bytes> scene(w*h),ui(w*h),expected(w*h);
+    D3D11_TEXTURE2D_DESC td{};td.Width=w;td.Height=h;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+    td.Format=DXGI_FORMAT_R8G8B8A8_UNORM;td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    auto make=[&](const std::vector<Bytes>& pixels,ComPtr<ID3D11Texture2D>& tex,UINT extra=0){
+        auto a=td;a.BindFlags|=extra;D3D11_SUBRESOURCE_DATA init{};init.pSysMem=pixels.data();init.SysMemPitch=w*4;
+        return SUCCEEDED(d->CreateTexture2D(&a,&init,tex.GetAddressOf()));
+    };
+    auto read=[&](ID3D11Texture2D* tex,const std::vector<Bytes>& pixels,unsigned tolerance){
+        auto a=td;a.Usage=D3D11_USAGE_STAGING;a.BindFlags=0;a.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> st;if(FAILED(d->CreateTexture2D(&a,nullptr,st.GetAddressOf())))return false;
+        c->CopyResource(st.Get(),tex);D3D11_MAPPED_SUBRESOURCE m{};
+        if(FAILED(c->Map(st.Get(),0,D3D11_MAP_READ,0,&m)))return false;
+        bool good=m.pData&&m.RowPitch>=w*4;
+        for(unsigned y=0;good&&y<h;++y)for(unsigned x=0;x<w;++x){
+            const auto* actual=static_cast<const unsigned char*>(m.pData)+size_t(y)*m.RowPitch+x*4;
+            for(unsigned k=0;k<4;++k){int delta=int(actual[k])-int(pixels[y*w+x][k]);good&=delta>=-int(tolerance)&&delta<=int(tolerance);}
+        }
+        c->Unmap(st.Get(),0);return good;
+    };
+    for(unsigned mode=0;mode<2;++mode)for(unsigned shift:{0u,5u}){
+        c->ClearState();
+        for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+            const unsigned i=y*w+x,sx=(x+shift)%w;
+            scene[i]={static_cast<unsigned char>(sx*13),static_cast<unsigned char>(y*17),static_cast<unsigned char>(sx+y),255};
+            const unsigned a=(x==4&&y==6)?255u:((x>=9&&y<=3)?128u:0u);
+            ui[i]={static_cast<unsigned char>(mode?(240*a+127)/255:240),static_cast<unsigned char>(mode?(120*a+127)/255:120),0,static_cast<unsigned char>(a)};
+            for(unsigned k=0;k<3;++k){
+                unsigned v=(unsigned(ui[i][k])*(mode?255:a)+unsigned(scene[i][k])*(255-a)+127)/255;
+                expected[i][k]=static_cast<unsigned char>(v>255?255:v);
+            }expected[i][3]=255;
+        }
+        ComPtr<ID3D11Texture2D> s,u,oldOut,result;
+        if(!make(scene,s)||!make(ui,u)||!make(scene,oldOut,D3D11_BIND_UNORDERED_ACCESS))return false;
+        ComPtr<ID3D11ShaderResourceView> saved[2];ComPtr<ID3D11UnorderedAccessView> savedUav;
+        if(FAILED(d->CreateShaderResourceView(u.Get(),nullptr,saved[0].GetAddressOf()))||
+           FAILED(d->CreateShaderResourceView(s.Get(),nullptr,saved[1].GetAddressOf()))||
+           FAILED(d->CreateUnorderedAccessView(oldOut.Get(),nullptr,savedUav.GetAddressOf())))return false;
+        ID3D11ShaderResourceView* prior[]{saved[0].Get(),saved[1].Get()};
+        c->CSSetShaderResources(0,2,prior);c->CSSetUnorderedAccessViews(0,1,savedUav.GetAddressOf(),nullptr);
+        if(pass.submit(c,s.Get(),s.Get(),mode!=0,result)||result)return false;
+        if(pass.submit(c,s.Get(),oldOut.Get(),mode!=0,result)||result)return false;
+        if(!pass.submit(c,s.Get(),u.Get(),mode!=0,result)||!result||result.Get()==s.Get()||result.Get()==u.Get())return false;
+        ComPtr<ID3D11ShaderResourceView> actual[2];ComPtr<ID3D11UnorderedAccessView> actualUav;
+        c->CSGetShaderResources(0,1,actual[0].GetAddressOf());c->CSGetShaderResources(1,1,actual[1].GetAddressOf());
+        c->CSGetUnorderedAccessViews(0,1,actualUav.GetAddressOf());
+        if(actual[0].Get()!=prior[0]||actual[1].Get()!=prior[1]||actualUav.Get()!=savedUav.Get())return false;
+        c->ClearState();
+        if(!read(result.Get(),expected,1)||!read(s.Get(),scene,0)||!read(u.Get(),ui,0)||!read(oldOut.Get(),scene,0))return false;
+    }
+    return true;
+}
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
@@ -82,5 +141,6 @@ int main(){
            report.visibleChange!=64||report.mismatches!=(mode==2?1u:0u)||report.frame!=10+mode)return 14;
     }
     c->ClearState();cap.release();if(cap.before()||cap.after()||cap.depth()||cap.motion())return 1;
+    if(!compositeTest(d.Get(),c.Get()))return 15;
     std::puts("Latewarp same-frame private capture: identity, stale, ambiguous and pixel checks passed.");return 0;
 }
