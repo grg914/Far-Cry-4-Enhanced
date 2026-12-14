@@ -14,7 +14,7 @@ int main() {
     using fc4menu::detail::Group;
     // Exercise every pair of persisted controls, including nonzero defaults.
     constexpr int maxValue[]{5,3,2,3,1,2,1,2,2,2,2,2,2,2,4,1,1,1,2,2,2,1,5,
-                             5,3,1,1,1,5,2,3,3,4,1,1,1,2,2,1,1,2,1,4,3,2};
+                             5,3,1,1,1,5,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,2};
     static_assert(sizeof(maxValue)/sizeof(int)==kRows && kRows<=64);
     for(int a=0;a<kRows;++a) for(int b=a+1;b<kRows;++b) {
         for(int x=0;x<=maxValue[a];++x) for(int y=0;y<=maxValue[b];++y) {
