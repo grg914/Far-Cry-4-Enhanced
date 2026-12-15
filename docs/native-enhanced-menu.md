@@ -1461,3 +1461,26 @@ stand-in 0.39 ms per frame (3 SV_Depth passes at 4K).
 DLAA (no render-scale textures) is not affected. To check in game: no
 flashing or misplaced shading in DLSS modes; compare `cpu_split` const and
 `gpu_split depth=` with the 19:49 trial.
+
+## Pass 292 — menu in English unless the game is in French (2026-12-15)
+
+Owner request: every mod option in English when the game is in English, and
+kept in French when the game is in French. Rule: French for a French game,
+English for every other language.
+
+- Language: Ubisoft Connect's `UPLAY_INSTALLER_GetLanguageUtf8` (from the
+  loaded `uplay_r1_loader64.dll` / `uplay_r164.dll`, called under SEH), else
+  Windows' display language. Read once, at the first row added. Log
+  `menu_language source=uplay|windows value=<tag> english=0|1`.
+- `direct-dlaa/enhanced_menu_text.hpp`: 212 French → English lines (row
+  names, descriptions, values, lock reasons, restart prompt). The French
+  source text stays the key; strings without a line (DLAA, K, 90°, 100 nits)
+  are shown as they are. Locked rows read `[UNAVAILABLE] ...` /
+  `Unavailable: <reason>. ...` in English.
+- Lock reasons now use `\u` escapes like the rest of the file (they were raw
+  UTF-8, read differently by MSVC without `/utf-8`).
+- `enhanced_menu_test`: every lock reason of every settings combination has
+  its English line, one line per French string, French kept for French.
+
+To check in game: game in English → all Enhanced rows in English; game in
+French → unchanged.

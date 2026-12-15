@@ -1,5 +1,6 @@
 // Far Cry Enhanced rows: entry indexes and value clamping.
 #include "enhanced_menu.hpp"
+#include "enhanced_menu_text.hpp"
 #include "karma_meter_policy.hpp"
 #include <cmath>
 #include <cstdio>
@@ -256,6 +257,33 @@ int main() {
         for (int r : {0, 2, 3, 12, 13, 14, 26, 30}) check(!lockReason(off, r, true), "mode off keeps the others");
         for (int r = 0; r < kRows; ++r) { const auto* w = lockReason(off, r, false); check(!w || (w[0] && std::wcslen(w) < 120), "short reasons"); }
         check(aimDotSize(0, 2160) == 0 && aimDotSize(1, 2160) == 3 && aimDotSize(2, 1080) == 5 && aimDotSize(3, 2160) == 0, "aim dot sizes");
+    }
+    {   // Pass 292: English menu. Every lock reason has its English line, the
+        // table has one line per French string, French stays French.
+        bool all = true;
+        for (int mode = 0; mode <= 5; ++mode) for (int route = 0; route <= 2; ++route)
+        for (int screen = 0; screen < 4; ++screen) for (int nr = 0; nr < 27; ++nr) for (int ph = 0; ph <= 1; ++ph) {
+            fc4menu::Settings s{}; s.mode = mode; s.route = route; s.dx12 = screen & 1; s.hdr = screen >> 1;
+            s.nrEnhanced = nr % 3; s.nrMotor = nr / 3 % 3; s.nrHybrid = nr / 9; s.nrPhotometric = ph;
+            for (int r = 0; r < kRows; ++r) for (bool build : {false, true}) {
+                const wchar_t* w = lockReason(s, r, build);
+                if (w && translate(w, true) == w) { all = false; std::printf("untranslated reason row %d\n", r); }
+            }
+        }
+        check(all, "every lock reason translated");
+        bool unique = true, ascii = true;
+        for (unsigned i = 0; i < kTextCount; ++i) {
+            for (unsigned j = i + 1; j < kTextCount; ++j) if (std::wcscmp(kText[i].fr, kText[j].fr) == 0) unique = false;
+            for (const wchar_t* c = kText[i].en; *c; ++c) if (*c > 0x7e && *c != 0xb0) ascii = false;
+            if (!kText[i].en[0] || std::wcscmp(kText[i].fr, kText[i].en) == 0) ascii = false;
+        }
+        check(unique, "one english line per french string");
+        check(ascii, "english lines are plain and differ from french");
+        const wchar_t* fr = L"D\u00e9sactiv\u00e9";
+        check(translate(fr, false) == fr && std::wcscmp(translate(fr, true), L"Off") == 0, "french kept, english shown");
+        check(std::wcscmp(translate(L"DLAA", true), L"DLAA") == 0 && translate(nullptr, true) == nullptr, "names unchanged");
+        check(!englishFor("fr-FR") && !englishFor("FR") && !englishFor("French") && !englishFor("fr-0x040c") && !englishFor(""), "french game");
+        check(englishFor("en-US") && englishFor("de-DE") && englishFor("xx-0x0409") && englishFor("English"), "other languages in english");
     }
     {   // Pass 288: karma meter rank loop (FC64 0x12c2b10), owner's table from the 19:49 dump.
         using namespace fc4karma;
