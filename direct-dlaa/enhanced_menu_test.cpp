@@ -16,7 +16,7 @@ int main() {
     using fc4menu::detail::Group;
     // Exercise every pair of persisted controls, including nonzero defaults.
     constexpr int maxValue[]{5,3,2,3,1,2,1,2,2,2,2,2,2,2,4,1,1,1,2,2,2,1,5,
-                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,3,1,4,4,4,5,4,4,4,1,2,1,1,2,1,1};
+                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,3,1,4,4,4,5,4,4,4,1,2,1,1,2,1,1,1};
     static_assert(sizeof(maxValue)/sizeof(int)==kRows && kRows<=64);
     for(int a=0;a<kRows;++a) for(int b=a+1;b<kRows;++b) {
         for(int x=0;x<=maxValue[a];++x) for(int y=0;y<=maxValue[b];++y) {
@@ -59,8 +59,9 @@ int main() {
     check(ourRow(0x7E27, &row) && row == 38, "Latewarp Enhanced");
     check(ourRow(0x7E28, &row) && row == 39, "Latewarp Motor");
     check(ourRow(0x7E3A, &row) && row == 57, "aim dot row");
-    check(ourRow(0x7E3B, &row) && row == 58 && ourRow(0x7E3C, &row) && row == 59 && !ourRow(0x7E3D, &row), "Pass 283 exposure and sparks rows");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E3D, &row) && !ourRow(0x48, &row), "game rows");
+    check(ourRow(0x7E3B, &row) && row == 58 && ourRow(0x7E3C, &row) && row == 59, "Pass 283 exposure and sparks rows");
+    check(ourRow(0x7E3D, &row) && row == 60 && !ourRow(0x7E3E, &row), "Pass 285 mouse fix row");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E3E, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -145,6 +146,7 @@ int main() {
     s = withValue(s, 34, 1); check(s.lighting == 1 && s.vignette == 1, "lighting");
     s = withValue(s, 35, 1); check(s.waterColor == 1 && s.lighting == 1, "water color");
     s = withValue(s, 35, 2); check(s.waterColor == 1, "water color range");
+    { fc4menu::Settings m{}; m = withValue(m, 60, 1); check(m.mouseFix == 1 && m.waterColor == 0, "mouse fix"); m = withValue(m, 60, 2); check(m.mouseFix == 1, "mouse fix range"); }
     s = withValue(s, 57, 0); check(s.waterColor == 1 && s.lighting == 1 && s.vignette == 1 && s.exposure == 4 && s.saturation == 3 && s.contrast == 2 && s.route == 1 && s.hdrWhite == 5 && s.hdr == 1 && s.dx12 == 1 && s.water == 1 && s.adsZoom == 3 && s.adsSens == 1 && s.weaponFov == 5 && s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
     check(groupFactor(Group::Lod, 0, 0) == 1.f && groupFactor(Group::Lod, 1, 0) == 0.7f && groupFactor(Group::Lod, 2, 0) == 0.5f &&
         groupFactor(Group::Lod, 2, 1) == 1.f && groupFactor(Group::Lod, 1, 1) == 1.f, "lod factor (kill scale kept)");

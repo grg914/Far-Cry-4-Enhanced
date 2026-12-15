@@ -24,6 +24,9 @@
 # pinned files are taken, each checked against its hash and its archive key
 # (CRC-64 of the lower-case path). -Apply imports a chosen source that is
 # not there yet, so the row also works from the in-game restart.
+# Pass 285: a third one, "souris corrigee" (ini mouse_fix=1: Mouse Fix,
+# actionmaps\inputactionmapcommon.xml, mouse settings from Far Cry 3). The
+# player's own key bindings (%APPDATA% InputUserActionMap.xml) stay imported.
 #
 # Same merge rules as native-builder/build.py (FAT2 version 9): the stock
 # entries are kept, then the mod's entries that are new or differ from stock.
@@ -238,9 +241,9 @@ function Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA
 function Game-Running { [bool](Get-Process -Name 'FarCry4' -ErrorAction SilentlyContinue) }
 
 # ------------------------------------------------------------------ choice
-$goldenIds = @('lighting', 'water_color')
+$goldenIds = @('lighting', 'water_color', 'mouse_fix')
 function Read-Choice {
-    $c = [ordered]@{ graphics = 0; lighting = 0; water_color = 0 }
+    $c = [ordered]@{ graphics = 0; lighting = 0; water_color = 0; mouse_fix = 0 }
     if (Test-Path -LiteralPath $ini -PathType Leaf) {
         # Same byte limits, BOM, case, whitespace, duplicate and numeric
         # rules as fc4menu::detail::parseSettings. Never activate a package
@@ -252,7 +255,7 @@ function Read-Choice {
         if ($bytes.Length -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191) { $offset=3 }
         $text=[Text.Encoding]::ASCII.GetString($bytes,$offset,$bytes.Length-$offset)
         foreach ($line in ($text -split '[\r\n]+')) {
-            if ($line -cmatch '^[ \t]*(hd_textures|lighting|water_color)[ \t]*=[ \t]*0*([01])[ \t]*$') {
+            if ($line -cmatch '^[ \t]*(hd_textures|lighting|water_color|mouse_fix)[ \t]*=[ \t]*0*([01])[ \t]*$') {
                 $key=if ($Matches[1] -ceq 'hd_textures') {'graphics'} else {$Matches[1]}
                 $c[$key]=[int]$Matches[2]
             }
@@ -260,7 +263,7 @@ function Read-Choice {
     }
     $c
 }
-function Choice-Text($c) { "hd_textures=$($c.graphics) lighting=$($c.lighting) water_color=$($c.water_color)" }
+function Choice-Text($c) { "hd_textures=$($c.graphics) lighting=$($c.lighting) water_color=$($c.water_color) mouse_fix=$($c.mouse_fix)" }
 
 # ------------------------------------------------------------------ sources
 function Source-Dir([string]$Id) { Join-Path $sources $Id }

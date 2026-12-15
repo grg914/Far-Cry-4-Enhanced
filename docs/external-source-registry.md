@@ -107,6 +107,14 @@ repository or in any build output: `private-ngx/mod-sources.json` holds only
 offsets, sizes and SHA-256 pins. Credit: those authors and the Golden Path
 compilers.
 
+Pass 285 (2026-12-15), same terms: the row "souris corrigée" adds the Mouse
+Fix package (LowPolyOWG, from the Far Cry 3 fix by Kronos and DoerOfThings
+on PCGamingWiki): `actionmaps\inputactionmapcommon.xml`, pinned the same way.
+Better Reflections was looked at again and NOT taken as a file: it is a whole
+`defaultrenderconfig.xml` (older shadow, LOD, terrain and post settings, shore
+effect off at ultra) whose only reflection change, Ultra water reflections
+1024 -> 2048, is already our row "reflets de l'eau" (Pass 268).
+
 ## FC4 Golden Path 1.48 — inspiration for Pass 268 (2026-12-13)
 
 Rows weapon FOV, aiming zoom and water reflections take only the idea of the

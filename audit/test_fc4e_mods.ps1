@@ -74,6 +74,7 @@ try {
     $golden = [ordered]@{
         lighting = [ordered]@{ $lightPath = (Bytes 'E3 lighting'); 'info.xml' = (Bytes '<PackageInfo/>'); '01.jpeg' = (Bytes 'jpeg') }
         water_color = [ordered]@{ 'graphics/_materials/a.material.bin' = (Bytes 'water a'); 'graphics/_materials/b.material.bin' = (Bytes 'water b'); 'above.jpg' = (Bytes 'jpg') }
+        mouse_fix = [ordered]@{ 'actionmaps/' = (Bytes ''); 'actionmaps/inputactionmapcommon.xml' = (Bytes '<Root><MouseFilter fixed="1"/></Root>'); 'info.xml' = (Bytes '<PackageInfo/>') }
     }
     $gp = New-Object IO.MemoryStream
     $gp.Write((Bytes 'IMCF test header'), 0, 16)
@@ -81,7 +82,7 @@ try {
     foreach ($id in $golden.Keys) {
         $gp.Write((New-Object byte[] 5000), 0, 5000)
         $z = Zip-Bytes $golden[$id]
-        $files = @(foreach ($k in $golden[$id].Keys) { if ($k -like 'generated/*' -or $k -like 'graphics/*') {
+        $files = @(foreach ($k in $golden[$id].Keys) { if ($k -like 'generated/*' -or $k -like 'graphics/*' -or $k -like 'actionmaps/?*') {
             [ordered]@{ path = $k; key = [Fc4Fat]::KeyText([Fc4Fat]::PathKey($k)); size = $golden[$id][$k].Length; sha256 = (Sha $golden[$id][$k]) } } })
         $goldenPins[$id] = [ordered]@{ title = "test $id"; package = "$id.a3"; offset = $gp.Position; size = $z.Length; sha256 = (Sha $z); files = $files }
         $gp.Write($z, 0, $z.Length)
@@ -116,7 +117,7 @@ try {
     function Run([string[]]$More) { $out = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script @More -GameBin $bin 2>&1 | Out-String; Write-Host $out; @{ Code = $LASTEXITCODE; Text = $out } }
 
     $r = Run @('-Import', '-SearchRoot', $search)
-    Check ($r.Code -eq 0 -and $r.Text -match 'import graphics extrait' -and $r.Text -match 'import lighting extrait' -and $r.Text -match '3/3 sources') 'import finds the zips'
+    Check ($r.Code -eq 0 -and $r.Text -match 'import graphics extrait' -and $r.Text -match 'import lighting extrait' -and $r.Text -match 'import mouse_fix extrait' -and $r.Text -match '4/4 sources') 'import finds the zips'
     $ini = Join-Path $local 'FarCry4Enhanced\fc4-enhanced-menu.ini'
     [IO.File]::WriteAllText($ini, "dlss_mode=1`r`nhd_textures=1`r`n")
     $r = Run @('-Apply')
@@ -150,7 +151,17 @@ try {
     $r = Run @('-Apply')
     Check ($r.Code -eq 0 -and $r.Text -match 'mods=lighting entrees=3' -and $r.Text -notmatch 'extrait') 'lighting alone, sources kept'
     $r = Run @('-Status')
-    Check ($r.Text -match 'source lighting : presente' -and $r.Text -match 'source water_color : presente') 'status shows the golden sources'
+    Check ($r.Text -match 'source lighting : presente' -and $r.Text -match 'source water_color : presente' -and $r.Text -match 'source mouse_fix : presente') 'status shows the golden sources'
+    # Pass 285: Mouse Fix is an XML action map: taken as is (only archive XML is left out).
+    [IO.File]::WriteAllText($ini, "mouse_fix=1`r`n")
+    $r = Run @('-Apply')
+    Check ($r.Code -eq 0 -and $r.Text -match 'mods=mouse_fix entrees=4' -and $r.Text -match 'mouse_fix \+1/~0' -and $r.Text -match 'mouse_fix=1') 'mouse fix alone'
+    $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($datPath))
+    Check ($text -match 'MouseFilter fixed' -and $text -notmatch 'PackageInfo' -and
+        (Read-Keys $fatPath) -contains [Fc4Fat]::KeyText([Fc4Fat]::PathKey('actionmaps\inputactionmapcommon.xml'))) 'action map under its archive key'
+    Check ([Fc4Fat]::KeyText([Fc4Fat]::PathKey('actionmaps/inputactionmapcommon.xml')) -eq '36a67ce0d3c22326') 'real action map key'
+    [IO.File]::WriteAllText($ini, "hd_textures=0`r`nlighting=1`r`nwater_color=0`r`n")
+    $r = Run @('-Apply')
     Set-Content -LiteralPath (Join-Path $local "FarCry4Enhanced\mods\sources\lighting\$([Fc4Fat]::KeyText($lightKey)).bin") -Value 'E3 lightinX' -NoNewline
     $r = Run @('-Apply')
     Check ($r.Code -eq 0 -and $r.Text -match 'sources absentes \(lighting\)' -and "$(ShaFile $fatPath) $(ShaFile $datPath)" -eq $stockHash) 'altered golden source is refused'

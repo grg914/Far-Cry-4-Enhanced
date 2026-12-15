@@ -1257,3 +1257,15 @@ saturation made some lights (red candle glows) far too bright.
 - NR rows need the NR build (`-HybridExperiment`, launched with `-Hybrid Menu
   -ConfirmExperimentalHybrid`); with NR off it runs the native route. Test
   blocks now always use it.
+
+## Pass 285 — Golden Path Mouse Fix row (2026-12-15)
+
+- Row 60 (0x7E3D, ini `mouse_fix`: 0 game, 1 on), next launch: the Mouse Fix
+  package of the owner's own Golden Path file
+  (`actionmaps\inputactionmapcommon.xml`, key 36a67ce0d3c22326, not in the
+  stock patch_hd) is merged into patch_hd by `fc4e_mods.ps1` like the
+  lighting and water rows. The file still imports the player's own bindings
+  (`%APPDATA%InputUserActionMap.xml`). Log `menu_apply_golden mouse_fix=`,
+  `mods_menu ... mouse_fix=`.
+- Better Reflections not taken: whole render config, its only reflection
+  change (Ultra 2048) is already row "reflets de l'eau".
