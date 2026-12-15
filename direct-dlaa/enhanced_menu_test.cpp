@@ -1,5 +1,6 @@
 // Far Cry Enhanced rows: entry indexes and value clamping.
 #include "enhanced_menu.hpp"
+#include "karma_meter_policy.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -248,6 +249,38 @@ int main() {
         for (int r : {0, 2, 3, 12, 13, 14, 26, 30}) check(!lockReason(off, r, true), "mode off keeps the others");
         for (int r = 0; r < kRows; ++r) { const auto* w = lockReason(off, r, false); check(!w || (w[0] && std::wcslen(w) < 120), "short reasons"); }
         check(aimDotSize(0, 2160) == 0 && aimDotSize(1, 2160) == 3 && aimDotSize(2, 1080) == 5 && aimDotSize(3, 2160) == 0, "aim dot sizes");
+    }
+    {   // Pass 288: karma meter rank loop (FC64 0x12c2b10), owner's table from the 19:49 dump.
+        using namespace fc4karma;
+        const int32_t t[8] = {1000, 2200, 3600, 5200, 7000, 9000, 12000, 16000};
+        check(step(t, 8, 0) == 1000 && step(t, 8, 7) == 4000 && step(t, 8, 8) == 0 && remaining(t, 8, 0) == 16000 && remaining(t, 8, 7) == 4000, "karma steps");
+        // The dump: popup off, loss 50, points below 50: the game's own loop never ends.
+        check(!simulate(30, -50, 2, t, 8), "karma: unguarded loss above the points hangs");
+        check(!simulate(3990, 50, 7, t, 8), "karma: unguarded gain past the last rank hangs");
+        Decision d = decide(300, -50, 2, t, 8); check(d.action == Action::none, "karma: loss below the points unchanged");
+        d = decide(50, -50, 2, t, 8); check(d.action == Action::none && d.target == 0, "karma: loss equal to the points unchanged");
+        d = decide(30, -50, 2, t, 8); check(d.action == Action::setPoints && d.target == 0 && uint32_t(d.points - 50u) == 0u, "karma: loss above the points empties the bar");
+        uint32_t p = 0, r = 0;
+        check(simulate(d.points, -50, 2, t, 8, &p, &r) && p == 0 && r == 2, "karma: guarded loss keeps the rank");
+        d = decide(900, 500, 0, t, 8); check(d.action == Action::none && simulate(900, 500, 0, t, 8, &p, &r) && r == 1 && p == 400, "karma: gain crosses a rank");
+        d = decide(3990, 50, 7, t, 8); check(d.action == Action::setPoints && d.target == 3999 && simulate(d.points, 50, 7, t, 8, &p, &r) && r == 7 && p == 3999, "karma: gain past the last rank fills the bar");
+        check(decide(0xfffe88ceu, -50, 2, t, 8).target == 0, "karma: already broken points count as 0");
+        check(decide(10, -50, 8, t, 8).action == Action::none && simulate(10, -50, 8, t, 8), "karma: past the last rank the game skips");
+        const int32_t flat[3] = {0, 0, 0};
+        check(decide(0, 0, 0, flat, 3).action == Action::skip && !simulate(0, 0, 0, flat, 3), "karma: table without steps is skipped");
+        // Every rank, points and change: guarded never hangs, never changes a finite case.
+        bool all = true, kept = true;
+        for (uint32_t rank = 0; rank <= 8; ++rank)
+            for (uint32_t pts = 0; pts < 4200; pts += 37)
+                for (int32_t delta = -20000; delta <= 20000; delta += 173) {
+                    const Decision g = decide(pts, delta, rank, t, 8);
+                    const uint32_t start = g.action == Action::setPoints ? g.points : pts;
+                    if (!simulate(start, delta, rank, t, 8)) all = false;
+                    const int64_t after = int64_t(pts) + delta;
+                    if (rank < 8 && after >= 0 && after < remaining(t, 8, rank) && g.action != Action::none) kept = false;
+                }
+        check(all, "karma: guarded loop always ends");
+        check(kept, "karma: guard leaves every finite case to the game");
     }
     std::printf(failures ? "enhanced_menu_test failed\n" : "enhanced_menu_test passed\n");
     return failures ? 1 : 0;
