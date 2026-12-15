@@ -15,6 +15,9 @@ int main(){
     }
     if(menuHybridRequest(1,2,0)!=HybridRequest::srOnly||menuHybridRequest(1,0,0)!=HybridRequest::off||
        menuHybridRequest(1,1,2)!=HybridRequest::post||menuHybridRequest(1,2,1)!=HybridRequest::pre||
-       menuHybridRequest(0,2,2)!=HybridRequest::off)return 1;
+       menuHybridRequest(0,2,2)!=HybridRequest::post||menuHybridRequest(4,0,1)!=HybridRequest::pre||
+       menuHybridRequest(3,1,2)!=HybridRequest::post||menuHybridRequest(2,2,0)!=HybridRequest::srOnly||
+       menuHybridRequest(5,2,2)!=HybridRequest::off||menuHybridRequest(-1,0,1)!=HybridRequest::off||
+       menuHybridRequest(0,3,1)!=HybridRequest::invalid)return 1;
     std::puts("Hybrid launch policy: 160 gate cases and menu choices passed.");return 0;
 }

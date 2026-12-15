@@ -275,7 +275,7 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     constexpr bool hybridCompiled=false;
 #endif
     const auto choice=admitHybrid(request,hybridCompiled,flag(L"FC4_DIRECT_HYBRID_CONSENT"),
-        menu.mode==1&&(cfg.quality||cfg.subres),cfg.jitter,copyStage()||cfg.diag||cfg.keepMask!=0);
+        menu.mode>=0&&menu.mode<=4,cfg.jitter,copyStage()||cfg.diag||cfg.keepMask!=0);
     setNrGuardPreferences(menu.nrStrength,menu.nrLimit,menu.nrHighlights);
     setNrModelPreferences(menu.nrModelIntensity,menu.nrModelStructure,menu.nrModelTone,menu.nrModelSkin);
     setNrPhotoPreferences(menu.nrWhitePoint,menu.nrDetailTransfer,menu.nrColorTransfer);
@@ -302,9 +302,9 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     } else
 #endif
     {
-        if(choice==HybridAdmission::refused||(menu.mode==1&&menu.route==2))
-            proxyNote("proxy_hybrid_refused compiled=%d quality=%d jitter=%d diagnostic=%d; native route retained",
-                int(hybridCompiled),int(menu.mode==1),int(cfg.jitter),int(copyStage()||cfg.diag||cfg.keepMask!=0));
+        if(choice==HybridAdmission::refused||(menu.mode>=0&&menu.mode<=4&&menu.route==2))
+            proxyNote("proxy_hybrid_refused compiled=%d dlss_mode=%d jitter=%d diagnostic=%d; native route retained",
+                int(hybridCompiled),menu.mode,int(cfg.jitter),int(copyStage()||cfg.diag||cfg.keepMask!=0));
         backend=copyStage()?static_cast<Backend*>(&copy):createBackend(cfg.subres);
     }
     if (!backend) { proxyNote("proxy_backend_alloc_failed"); return; }

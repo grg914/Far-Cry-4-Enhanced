@@ -437,7 +437,7 @@ void addRows() noexcept {
         L"Far Cry Enhanced. DLAA, DLSS Super Resolution ou D\u00e9sactiv\u00e9 (rendu d'origine, Reflex classique et compteur ind\u00e9pendants). Pris en compte au prochain lancement du jeu.", kModes, 6, gShown.mode);
     // Pass 271: second DLSS method, the engine's own lower resolution (idea from FarCry4-DLSS, MIT).
     addSelector(kFirstIndex + 29, L"Enhanced : m\u00e9thode DLSS",
-        L"Far Cry Enhanced. Enhanced : effets du jeu en pleine r\u00e9solution, qualit\u00e9 maximale. Moteur : le jeu dessine lui-m\u00eame en plus petit, effets compris ; plus rapide, interface nette. Hybride : backend D3D12 sur le rendu Enhanced, Qualit\u00e9 seulement, lancement priv\u00e9 autoris\u00e9. Sans effet en DLAA. Pris en compte au prochain lancement du jeu.", kRoute, 3, gShown.route);
+        L"Far Cry Enhanced. Enhanced : effets du jeu en pleine r\u00e9solution, qualit\u00e9 maximale. Moteur : le jeu dessine lui-m\u00eame en plus petit, effets compris ; plus rapide, interface nette. Hybride : backend D3D12 sur le rendu Enhanced, tous les modes DLSS et DLAA, lanceur Hybrid Menu requis. Pris en compte au prochain lancement du jeu.", kRoute, 3, gShown.route);
     addSelector(kFirstIndex + 1, L"Enhanced : preset DLSS",
         L"Far Cry Enhanced. Mod\u00e8le DLSS. Appliqu\u00e9 tout de suite.", kPresets, 4, gShown.preset);
     addSelector(kFirstIndex + 2, L"Enhanced : NVIDIA Reflex",
@@ -513,11 +513,11 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Eau des rivi\u00e8res et des lacs plus verte et plus vive (paquet de votre fichier Golden Path). Pris en compte au prochain lancement du jeu.", kHd, 2, gShown.waterColor);
     // New graphics options follow every Claude row, retaining all original IDs.
     addSelector(kFirstIndex + 36, L"DLSS NR - Enhanced",
-        L"Pre-SR ou Post-SR, exp\u00e9rimental en Qualit\u00e9 avec lanceur Hybrid Menu. D\u00e9sactiv\u00e9 conserve SR D3D11. Relance requise.", kNrRequest, 3, gShown.nrEnhanced);
+        L"Pre-SR ou Post-SR, exp\u00e9rimental, tous les modes DLSS et DLAA (en DLAA ce r\u00e9glage vaut pour toutes les m\u00e9thodes), lanceur Hybrid Menu requis. D\u00e9sactiv\u00e9 conserve SR D3D11. Relance requise.", kNrRequest, 3, gShown.nrEnhanced);
     addSelector(kFirstIndex + 37, L"DLSS NR - Moteur",
-        L"Pre-SR ou Post-SR, exp\u00e9rimental en Qualit\u00e9 avec lanceur Hybrid Menu. D\u00e9sactiv\u00e9 conserve SR D3D11. Relance requise.", kNrRequest, 3, gShown.nrMotor);
+        L"Pre-SR ou Post-SR, exp\u00e9rimental, tous les modes DLSS, lanceur Hybrid Menu requis. D\u00e9sactiv\u00e9 conserve SR D3D11. Relance requise.", kNrRequest, 3, gShown.nrMotor);
     addSelector(kFirstIndex + 40, L"DLSS NR - Hybride",
-        L"Ind\u00e9pendant : d\u00e9sactiv\u00e9 conserve SR D3D12, Pre-SR ou Post-SR ajoute NR. Qualit\u00e9 et lanceur Hybrid Menu requis. Relance requise.", kNrRequest, 3, gShown.nrHybrid);
+        L"Ind\u00e9pendant : d\u00e9sactiv\u00e9 conserve SR D3D12, Pre-SR ou Post-SR ajoute NR. Tous les modes DLSS, lanceur Hybrid Menu requis. Relance requise.", kNrRequest, 3, gShown.nrHybrid);
     addSelector(kFirstIndex + 42,L"DLSS NR - intensit\u00e9",
         L"M\u00e9lange du r\u00e9sultat NR avec l'image de r\u00e9f\u00e9rence. 0 % suspend l'inf\u00e9rence NR sans relancer le jeu. Commun aux trois m\u00e9thodes si NR actif.",kNrStrength,5,gShown.nrStrength);
     addSelector(kFirstIndex + 43,L"DLSS NR - limite de variation",
@@ -525,7 +525,7 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 44,L"DLSS NR - protection lumineuse",
         L"Att\u00e9nue les corrections pr\u00e8s des hautes lumi\u00e8res natives et des hautes lumi\u00e8res produites par NR. Ne change pas la limite de variation. Protection toujours active.",kNrHighlights,3,gShown.nrHighlights);
     addSelector(kFirstIndex + 45,L"DLSS NR - m\u00e9thode de rendu",
-        L"Classique ou nouveau proxy sRGB avec recomposition HDR. Exp\u00e9rimental, Enhanced/Hybride Qualit\u00e9, NR Pre/Post actif. Moteur conserve Classique. Relance requise.",kNrMethod,2,gShown.nrPhotometric);
+        L"Classique ou nouveau proxy sRGB avec recomposition HDR. Exp\u00e9rimental, Enhanced/Hybride, NR Pre/Post actif. Moteur conserve Classique. Relance requise.",kNrMethod,2,gShown.nrPhotometric);
     addSelector(kFirstIndex + 46,L"DLSS NR - intensit\u00e9 du mod\u00e8le",
         L"Intensit\u00e9 interne du r\u00e9seau en mode photom\u00e9trique. Distincte du m\u00e9lange final. Relance requise.",kNrStrength,5,gShown.nrModelIntensity);
     addSelector(kFirstIndex + 47,L"DLSS NR - structure locale",
@@ -1622,7 +1622,7 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
     gLaunchRoute = active.route;
     gLaunchNr = fc4nr::methodPreference(active.mode,active.route,{active.nrEnhanced,active.nrMotor,active.nrHybrid});
     wchar_t hybridMode[16]{};
-    gLaunchMenuHybrid = active.mode == 1 && !diagnostic && GetEnvironmentVariableW(L"FC4_DIRECT_HYBRID",hybridMode,16)==4 && !_wcsicmp(hybridMode,L"menu");
+    gLaunchMenuHybrid = active.mode >= 0 && active.mode <= 4 && !diagnostic && GetEnvironmentVariableW(L"FC4_DIRECT_HYBRID",hybridMode,16)==4 && !_wcsicmp(hybridMode,L"menu");
     gLaunchDiagnostic = diagnostic;
     gLaunchLighting = active.lighting;
     gLaunchWaterColor = active.waterColor;

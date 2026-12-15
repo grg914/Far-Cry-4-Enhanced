@@ -64,10 +64,10 @@ int main() {
         CHECK(!latewarpCaptureAllowed(mode,route,diag,false));
         CHECK(reflexLevel(mode,route,diag,classic,warp)==classic);
         const auto actual=menuHybridRequest(mode,route,methodPreference(mode,route,settings));
-        const auto expected=mode!=1?HybridRequest::off:placement==1?HybridRequest::pre:
+        const auto expected=mode==5?HybridRequest::off:placement==1?HybridRequest::pre:
             placement==2?HybridRequest::post:route==2?HybridRequest::srOnly:HybridRequest::off;
         CHECK(actual==expected);
-        CHECK((admitHybrid(actual,true,true,mode==1,true,diag)==HybridAdmission::refused)==
+        CHECK((admitHybrid(actual,true,true,mode<5,true,diag)==HybridAdmission::refused)==
               (diag && expected!=HybridRequest::off));
     }
     return failures?1:0;
