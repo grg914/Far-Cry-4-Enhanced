@@ -165,6 +165,8 @@ void setPostEffects(float sharpen, float vibrance) noexcept;
 void setImageGrade(float contrast, float saturation, float exposureEv) noexcept;
 // Pass 272: vignetting off (_VignetteNoiseParams.x of the compose pass set to 0).
 void setVignetteOff(bool off) noexcept;
+// Pass 283: sparks kept bright after DLSS (0 off .. 1 full), HDR scene only.
+void setSparks(float amount) noexcept;
 // Pass 262: true: on the final image (with the interface, at Present) instead of the DLSS/DLAA output.
 void setPostTargetFinal(bool final) noexcept;
 // Pass 269: our Direct3D 12 presentation ("affichage DX12", read at the first

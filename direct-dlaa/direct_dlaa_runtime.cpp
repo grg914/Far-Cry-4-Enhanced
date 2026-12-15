@@ -131,7 +131,12 @@ std::atomic<float> gPostSharpen{0.f}, gPostVibrance{0.f}; // Pass 259, menu rows
 // own shader and values): contrast and saturation (0 = game's, negative less),
 // exposure in EV. Same pass as the sharpening (DLSS output or final image).
 std::atomic<float> gPostContrast{0.f}, gPostSaturation{0.f}, gPostExposure{0.f};
-bool postActive() noexcept {
+// Pass 283 (idea from a DLSS mod for another game, our own pass): small bright
+// particles (sparks, embers) that DLSS dims are brought back from its input.
+std::atomic<float> gPostSparks{0.f};
+bool gradeActive() noexcept;
+bool postActive() noexcept { return gPostSparks.load(std::memory_order_relaxed) > 0.f || gradeActive(); }
+bool gradeActive() noexcept {
     return gPostSharpen.load(std::memory_order_relaxed) > 0.f || gPostVibrance.load(std::memory_order_relaxed) > 0.f ||
         gPostContrast.load(std::memory_order_relaxed) != 0.f || gPostSaturation.load(std::memory_order_relaxed) != 0.f ||
         gPostExposure.load(std::memory_order_relaxed) != 0.f;
@@ -562,6 +567,7 @@ struct Render {
     // Pass 259: our sharpening / vibrance pass on the DLSS output (copy -> CS -> output).
     ComPtr<ID3D11Texture2D> postCopy; ComPtr<ID3D11ShaderResourceView> postSrv; ComPtr<ID3D11UnorderedAccessView> outputUav;
     ComPtr<ID3D11ComputeShader> postCs; ComPtr<ID3D11Buffer> postCb; bool postFailed{}; unsigned postLogs{};
+    ComPtr<ID3D11ShaderResourceView> sparksSrv; bool sparksFailed{}; // Pass 283: DLSS input (colorCopy) for the sparks
     UINT sizedW{}, sizedH{}, sizedOutW{}, sizedOutH{};
     UINT prepareFailures{};
     // Pass 271: engine SubResolution route (gCfg.subres). Per frame: motion and
@@ -2451,17 +2457,34 @@ RWTexture2D<float> DepthOut : register(u1);
 // Pass 272: then our grade, on the linear scene before the game's tone
 // mapping: exposure (x 2^EV), contrast around mid grey (0.18) in log space on
 // the luminance (hues kept), saturation around the luminance.
+// Pass 283: first, "sparks": where the DLSS input (render size) holds a small
+// isolated highlight (brighter than 1.0 and than 3x its 4 neighbours) that the
+// output lost, the output goes back toward the input's colour (HDR scene only).
 constexpr char kPostShader[] = R"(
 Texture2D<float4> Src : register(t0);
+Texture2D<float4> Input : register(t1);
 RWTexture2D<float4> Dst : register(u0);
-cbuffer Post : register(b0) { float Sharpen, Vibrance; uint W, H; float Contrast, Saturation, Gain, Ldr; };
+cbuffer Post : register(b0) { float Sharpen, Vibrance; uint W, H; float Contrast, Saturation, Gain, Ldr; float Sparks; uint InW, InH, Pad; };
 float3 squash(float3 x) { x = max(x, 0); return Ldr != 0 ? saturate(x) : x / (1 + x); }
 float3 expand(float3 r) { if (Ldr != 0) return saturate(r); r = min(r, 0.9995); return r / (1 - r); }
+float luma(float3 x) { return dot(x, float3(0.2126, 0.7152, 0.0722)); }
+float3 sparks(int2 p, float3 o) {
+    int2 q = min(int2((float2(p) + 0.5) * float2(InW, InH) / float2(W, H)), int2(InW - 1, InH - 1));
+    float3 a = max(Input[q].rgb, 0);
+    float la = luma(a);
+    if (!(la > 1.0) || isinf(la)) return o;
+    int2 mi = int2(InW - 1, InH - 1);
+    float ln = 0.25 * (luma(max(Input[clamp(q + int2(1, 0), 0, mi)].rgb, 0)) + luma(max(Input[clamp(q - int2(1, 0), 0, mi)].rgb, 0)) +
+                       luma(max(Input[clamp(q + int2(0, 1), 0, mi)].rgb, 0)) + luma(max(Input[clamp(q - int2(0, 1), 0, mi)].rgb, 0)));
+    if (la < 3.0 * ln + 0.25 || luma(o) >= la) return o;
+    return lerp(o, max(o, a), Sparks);
+}
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     if (id.x >= W || id.y >= H) return;
     int2 p = int2(id.xy), m = int2(W - 1, H - 1);
     float4 c4 = Src[p];
+    if (Sparks > 0 && Ldr == 0) c4.rgb = sparks(p, max(c4.rgb, 0));
     float3 c = squash(c4.rgb);
     if (Sharpen > 0) {
         float3 n = squash(Src[clamp(p + int2(0, -1), 0, m)].rgb), s = squash(Src[clamp(p + int2(0, 1), 0, m)].rgb);
@@ -2493,7 +2516,7 @@ bool ensurePost() noexcept {
     if (gR->postFailed) return false;
     if (!gR->postCs) {
         ComPtr<ID3DBlob> blob;
-        D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 32; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 48; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         if (FAILED(D3DCompile(kPostShader, sizeof(kPostShader) - 1, "fc4_direct_post", nullptr, nullptr, "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
                 blob.GetAddressOf(), nullptr)) ||
             FAILED(gR->device->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, gR->postCs.ReleaseAndGetAddressOf())) ||
@@ -2516,19 +2539,31 @@ void applyPost(ID3D11DeviceContext* c) noexcept {
     const float sharpen = gPostSharpen.load(std::memory_order_relaxed), vibrance = gPostVibrance.load(std::memory_order_relaxed);
     const float contrast = gPostContrast.load(std::memory_order_relaxed), saturation = gPostSaturation.load(std::memory_order_relaxed);
     const float exposure = gPostExposure.load(std::memory_order_relaxed);
-    if (!postActive() || (gPostFinal.load(std::memory_order_relaxed) && !gHdrCapture) || !gR->output || !ensurePost()) return;
+    // Pass 283: sparks need the DLSS input, so they stay here even when the
+    // other effects run on the final image instead (post_final).
+    const bool finalOnly = gPostFinal.load(std::memory_order_relaxed) && !gHdrCapture;
+    float sparkAmount = gCfg.subres ? 0.f : gPostSparks.load(std::memory_order_relaxed);
+    if (sparkAmount > 0.f && gR->colorCopy && !gR->sparksSrv && !gR->sparksFailed &&
+        FAILED(gR->device->CreateShaderResourceView(gR->colorCopy.Get(), nullptr, gR->sparksSrv.GetAddressOf()))) {
+        gR->sparksFailed = true; logRaw("post_sparks_failed srv\r\n");
+    }
+    if (!gR->sparksSrv) sparkAmount = 0.f;
+    if (!postActive() || (finalOnly && sparkAmount <= 0.f) || !gR->output || !ensurePost()) return;
     D3D11_TEXTURE2D_DESC d{}; gR->output->GetDesc(&d);
-    struct alignas(16) Params { float sharpen, vibrance; UINT w, h; float contrast, saturation, gain, pad; } p{sharpen, vibrance, d.Width, d.Height,
-        contrast, saturation, std::exp2(exposure), gCfg.subres ? 1.f : 0.f};
+    D3D11_TEXTURE2D_DESC in{}; if (gR->colorCopy) gR->colorCopy->GetDesc(&in);
+    struct alignas(16) Params { float sharpen, vibrance; UINT w, h; float contrast, saturation, gain, ldr; float sparks; UINT inW, inH, pad; } p{
+        finalOnly ? 0.f : sharpen, finalOnly ? 0.f : vibrance, d.Width, d.Height,
+        finalOnly ? 0.f : contrast, finalOnly ? 0.f : saturation, finalOnly ? 1.f : std::exp2(exposure), gCfg.subres ? 1.f : 0.f,
+        sparkAmount, in.Width ? in.Width : 1u, in.Height ? in.Height : 1u, 0u};
     c->UpdateSubresource(gR->postCb.Get(), 0, nullptr, &p, 0, 0);
     c->CopyResource(gR->postCopy.Get(), gR->output.Get());
     {
         ComputeScope scope(c);
-        ID3D11ShaderResourceView* srvs[]{gR->postSrv.Get()};
+        ID3D11ShaderResourceView* srvs[]{gR->postSrv.Get(), sparkAmount > 0.f ? gR->sparksSrv.Get() : nullptr};
         ID3D11Buffer* cbs[]{gR->postCb.Get(), nullptr};
         ID3D11UnorderedAccessView* uavs[]{gR->outputUav.Get(), nullptr};
         c->CSSetShader(gR->postCs.Get(), nullptr, 0);
-        c->CSSetShaderResources(0, 1, srvs);
+        c->CSSetShaderResources(0, 2, srvs);
         c->CSSetConstantBuffers(0, 2, cbs);
         c->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
         c->Dispatch((d.Width + 7) / 8, (d.Height + 7) / 8, 1);
@@ -2536,8 +2571,8 @@ void applyPost(ID3D11DeviceContext* c) noexcept {
     ++gR->st.postPasses;
     if (gR->postLogs < 4) {
         ++gR->postLogs;
-        char line[192]; std::snprintf(line, sizeof(line), "post_apply sharpen=%.2f vibrance=%.2f contrast=%.2f saturation=%.2f exposure=%.2f size=%ux%u\r\n",
-            double(sharpen), double(vibrance), double(contrast), double(saturation), double(exposure), d.Width, d.Height);
+        char line[224]; std::snprintf(line, sizeof(line), "post_apply sharpen=%.2f vibrance=%.2f contrast=%.2f saturation=%.2f exposure=%.2f sparks=%.2f final_only=%d size=%ux%u input=%ux%u\r\n",
+            double(p.sharpen), double(p.vibrance), double(p.contrast), double(p.saturation), double(finalOnly ? 0.f : exposure), double(sparkAmount), int(finalOnly), d.Width, d.Height, p.inW, p.inH);
         logRaw(line);
     }
 }
@@ -2557,7 +2592,7 @@ HRESULT ensureProgram() noexcept {
 void releaseSized() noexcept {
     gR->motion.Reset(); gR->depth.Reset(); gR->output.Reset(); gR->colorCopy.Reset(); gR->outputSrv.Reset();
     gR->motionUav.Reset(); gR->depthUav.Reset(); gR->sizedW = gR->sizedH = gR->sizedOutW = gR->sizedOutH = 0;
-    gR->postCopy.Reset(); gR->postSrv.Reset(); gR->outputUav.Reset();
+    gR->postCopy.Reset(); gR->postSrv.Reset(); gR->outputUav.Reset(); gR->sparksSrv.Reset();
     gR->colorUav.Reset();
 }
 
@@ -4600,17 +4635,35 @@ std::atomic<unsigned> gAimDot{0};
 unsigned gAimDotSince = 1000;
 uint64_t gAimDotDraws = 0;
 // Pass 282: the dot also showed in the main menu (its 3D background is a
-// published DLSS frame). The menus show the mouse cursor, gameplay hides it.
+// published DLSS frame). Pass 283 (trial 2026-12-15 18:26): the game hides the
+// Windows cursor everywhere and draws its own menu cursor (MouseCursor.feu) at
+// the Windows cursor position, so "cursor shown" never saw the menus. FC64
+// imports neither ClipCursor nor SetCursorPos: in play the mouse is read through
+// DirectInput and the Windows cursor stays put; in a menu it moves with the
+// mouse. The dot is hidden while the Windows cursor is visible with a shape,
+// or moved in the last 40 presents.
 unsigned gCursorLogs = 0;
-bool gCursorWas = false;
+unsigned gCursorStill = 1000;
+POINT gCursorPos{};
+bool gCursorInit = false;
+int gCursorWas = -1;
 bool cursorShown() noexcept {
     CURSORINFO ci{}; ci.cbSize = sizeof(ci);
-    const bool shown = GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor;
-    if (shown != gCursorWas && gCursorLogs < 40) {
-        ++gCursorLogs; char line[64]; std::snprintf(line, sizeof(line), "aim_dot_cursor shown=%d\r\n", int(shown)); logRaw(line);
+    if (!GetCursorInfo(&ci)) return false;
+    const bool shown = (ci.flags & CURSOR_SHOWING) && ci.hCursor;
+    const bool moved = gCursorInit && (ci.ptScreenPos.x != gCursorPos.x || ci.ptScreenPos.y != gCursorPos.y);
+    gCursorPos = ci.ptScreenPos; gCursorInit = true;
+    gCursorStill = moved ? 0 : gCursorStill < 1000 ? gCursorStill + 1 : 1000;
+    const bool menu = shown || gCursorStill < 40;
+    const int state = int(menu) | int(shown) << 1 | int((ci.flags & CURSOR_SHOWING) != 0) << 2 | int(ci.hCursor != nullptr) << 3;
+    if (state != gCursorWas && gCursorLogs < 80) {
+        ++gCursorLogs; char line[128];
+        std::snprintf(line, sizeof(line), "aim_dot_cursor menu=%d shown=%d flags=%lu shape=%d at=%ld,%ld\r\n",
+            int(menu), int(shown), static_cast<unsigned long>(ci.flags), int(ci.hCursor != nullptr), ci.ptScreenPos.x, ci.ptScreenPos.y);
+        logRaw(line);
     }
-    gCursorWas = shown;
-    return shown;
+    gCursorWas = state;
+    return menu;
 }
 bool dotFormat(DXGI_FORMAT f) noexcept {
     return f == DXGI_FORMAT_B8G8R8A8_UNORM || f == DXGI_FORMAT_R8G8B8A8_UNORM || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
@@ -4981,7 +5034,7 @@ void finish(HRESULT hr) noexcept {
 // "Desactive", where no DLSS/DLAA output exists).
 void finalPost(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c) noexcept {
     const float sharpen = gPostSharpen.load(std::memory_order_relaxed), vibrance = gPostVibrance.load(std::memory_order_relaxed);
-    if (!postActive()) return;
+    if (!gradeActive()) return; // Pass 283: the sparks pass runs on the DLSS output only
     if (!gFinalPost) gFinalPost = new (std::nothrow) fc4native::FinalPost();
     if (!gFinalPost) return;
     Inside inside;
@@ -5158,23 +5211,63 @@ void recordPacing(HRESULT hr,bool alternate,bool native) noexcept {
 }
 // Tag one native swapchain without retaining a COM reference or accepting
 // a different chain at a recycled address. Do not bind the full gR owner.
+// Pass 283 (trial 2026-12-15 18:34, mode Désactivé): the first chain to
+// present was not the game's picture (it kept presenting at ~1100 fps after
+// the intro), so the counter and the dot were drawn into a chain nobody sees.
+// The bound chain is now the best one of the device: visible window first,
+// then the foreground window, then the larger back buffer. A tag holds a
+// generation number, so a chain that loses the binding is passed through.
+std::atomic<unsigned> liteGen{};
 std::atomic<DWORD> liteThread{};
+HWND liteWindow{};
+UINT64 liteArea{};
+unsigned liteProbe{};
+unsigned liteBinds{};
+SRWLOCK liteLock = SRWLOCK_INIT; // our draws on the immediate context, one chain at a time
 constexpr GUID liteTag{0xabe7dd32,0xa177,0x46fe,{0x95,0xdb,0xb3,0xa1,0xf1,0x69,0xd1,0x20}};
+unsigned liteScore(HWND w) noexcept {
+    if(!w||!IsWindow(w))return 0;
+    return (IsWindowVisible(w)&&!IsIconic(w)?2u:0u)+(GetForegroundWindow()==w?1u:0u);
+}
 bool nativeChain(IDXGISwapChain* chain,bool bindFirst) noexcept {
     if(!chain||!gLiteDevice||gDead.load())return false;
-    const DWORD tid=GetCurrentThreadId();
-    DWORD thread=liteThread.load();
-    if(!thread&&bindFirst){
-        ComPtr<ID3D11Device> d;
-        DXGI_SWAP_CHAIN_DESC desc{};
-        if(!chainDevice(chain,d)||d.Get()!=gLiteDevice.Get()||FAILED(chain->GetDesc(&desc))||
-           !desc.OutputWindow||!desc.BufferDesc.Width||!desc.BufferDesc.Height||
-           !liteThread.compare_exchange_strong(thread,tid))return false;
-        if(SUCCEEDED(chain->SetPrivateData(liteTag,sizeof(tid),&tid)))return true;
-        liteThread.store(0);return false;
+    const unsigned gen=liteGen.load();
+    unsigned tag{};UINT bytes=sizeof(tag);
+    if(gen&&chain->GetPrivateData(liteTag,&bytes,&tag)==S_OK&&bytes==sizeof(tag)&&tag==gen){
+        liteThread.store(GetCurrentThreadId(),std::memory_order_relaxed);return true;
     }
-    DWORD tag{};UINT bytes=sizeof(tag);
-    return thread==tid&&chain->GetPrivateData(liteTag,&bytes,&tag)==S_OK&&bytes==sizeof(tag)&&tag==tid;
+    // Another chain of the device: look at it now and then, never every present.
+    if(!bindFirst||(gen&&(++liteProbe&31u)))return false;
+    ComPtr<ID3D11Device> d;
+    DXGI_SWAP_CHAIN_DESC desc{};
+    if(!chainDevice(chain,d)||d.Get()!=gLiteDevice.Get()||FAILED(chain->GetDesc(&desc))||
+       !desc.OutputWindow||!desc.BufferDesc.Width||!desc.BufferDesc.Height)return false;
+    const UINT64 area=UINT64(desc.BufferDesc.Width)*desc.BufferDesc.Height;
+    const unsigned mine=liteScore(desc.OutputWindow);
+    if(gen){
+        const unsigned bound=liteScore(liteWindow);
+        if(mine<bound||(mine==bound&&area<=liteArea))return false;
+    }
+    const unsigned next=gen+1u?gen+1u:1u;
+    if(FAILED(chain->SetPrivateData(liteTag,sizeof(next),&next)))return false;
+    AcquireSRWLockExclusive(&liteLock);
+    unsigned expected=gen;
+    const bool won=liteGen.compare_exchange_strong(expected,next);
+    if(won){
+        liteWindow=desc.OutputWindow;liteArea=area;liteThread.store(GetCurrentThreadId());
+        presentWindow.clear();
+        if(gFinalPost)gFinalPost->release();
+        gDisplayW=desc.BufferDesc.Width;gDisplayH=desc.BufferDesc.Height;
+    }
+    ReleaseSRWLockExclusive(&liteLock);
+    if(won&&liteBinds<16){
+        ++liteBinds;char line[192];
+        std::snprintf(line,sizeof(line),"lite_chain bind=%u size=%ux%u fmt=%d visible=%d foreground=%d windowed=%d swap=%d buffers=%u\r\n",
+            next,desc.BufferDesc.Width,desc.BufferDesc.Height,int(desc.BufferDesc.Format),int(mine>=2),int(mine&1u),
+            int(desc.Windowed),int(desc.SwapEffect),desc.BufferCount);
+        logRaw(line);
+    }
+    return won;
 }
 HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags) {
     const bool outer = !tInside;
@@ -5182,6 +5275,8 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
     if (gLite.load(std::memory_order_relaxed)) {
         Inside inside;
         if(!outer||!nativeChain(chain,true))return oPresent(chain,sync,flags);
+        AcquireSRWLockExclusive(&liteLock);
+        struct Unlock{~Unlock(){ReleaseSRWLockExclusive(&liteLock);}} unlock;
         ComPtr<ID3D11DeviceContext> c;
         gLiteDevice->GetImmediateContext(c.GetAddressOf());
         if(!c)return oPresent(chain,sync,flags);
@@ -5415,6 +5510,7 @@ void setImageGrade(float contrast, float saturation, float exposureEv) noexcept 
     gPostExposure = clampTo(exposureEv, -2.f, 2.f);
 }
 void setVignetteOff(bool off) noexcept { gVignetteOff = off; }
+void setSparks(float amount) noexcept { gPostSparks = amount < 0.f ? 0.f : amount > 1.f ? 1.f : amount; }
 void setTerrainMipBias(float levels) noexcept { gVtBias = levels < -4.f ? -4.f : levels > 0.f ? 0.f : levels; }
 
 RuntimeStats stats() noexcept {

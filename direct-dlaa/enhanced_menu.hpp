@@ -74,7 +74,9 @@ struct Settings {
     int nrDeferredPre{0}; // keep original SR input, apply NR residual after SR
     int nrPasses{0}; // one or two independent model instances
     int waterColor{0}; // Pass 273: vibrant water package of the owner's Golden Path file: 0 game, 1 on (next launch, fc4e_mods.ps1)
-    int aimDot{0};     // Pass 279: dot drawn by the mod at the screen centre in play: 0 off, 1 fine, 2 medium (live, DLAA/DLSS modes)
+    int aimDot{0};     // Pass 279: dot drawn by the mod at the screen centre in play: 0 off, 1 fine, 2 medium (live, all modes since Pass 283)
+    int sparks{0};      // Pass 283: small bright particles (sparks, embers) kept bright after DLSS: 0 off, 1 on (live, Enhanced/DLAA)
+    int dlssExposure{0}; // Pass 283: exposure given to DLSS: 0 the game's (1.0, the scene is already exposed for the tone curve), 1 DLSS auto (live, feature recreated)
 };
 
 #ifdef _WIN32
@@ -86,6 +88,8 @@ bool save(const Settings&) noexcept;
 bool workFolderPath(wchar_t* path, size_t cap) noexcept;
 // FC4_DIRECT_DLAA_PRESET for the NGX backend (Auto clears it).
 void applyPresetEnvironment(int preset) noexcept;
+// Pass 283: FC4_DIRECT_DLSS_EXPOSURE for the NGX backend ("auto", or unset = the game's 1.0).
+void applyExposureEnvironment(int exposure) noexcept;
 
 // Starts the page watcher (background thread). `active` = settings the runtime started with.
 // S_FALSE: unknown FC64.dll bytes, nothing done.
@@ -98,8 +102,8 @@ void setNrBuild(bool nr) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 58;
-// Row 0..57 of an entry index, false for the game's own entries.
+constexpr int kRows = 60;
+// Row 0..59 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
 Settings withValue(Settings s, int row, int value) noexcept;

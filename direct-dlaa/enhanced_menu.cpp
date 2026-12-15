@@ -102,7 +102,7 @@ constexpr SettingField kFields[] = {
     {"latewarp_motor", &Settings::latewarpMotor, 1},
     {"nr_hybrid", &Settings::nrHybrid, 2},
     {"latewarp_hybrid", &Settings::latewarpHybrid, 1},
-    {"nr_strength", &Settings::nrStrength, 5},
+    {"nr_strength", &Settings::nrStrength, 4},
     {"nr_limit", &Settings::nrLimit, 6},
     {"nr_highlights", &Settings::nrHighlights, 3},
     {"nr_photometric", &Settings::nrPhotometric, 1},
@@ -117,7 +117,9 @@ constexpr SettingField kFields[] = {
     {"nr_model_preset", &Settings::nrModelPreset, 2},
     {"nr_deferred_pre", &Settings::nrDeferredPre, 1},
     {"nr_passes", &Settings::nrPasses, 1},
-    {"aim_dot", &Settings::aimDot, 2}
+    {"aim_dot", &Settings::aimDot, 2},
+    {"dlss_exposure", &Settings::dlssExposure, 1},
+    {"sparks", &Settings::sparks, 1}
 };
 static_assert(sizeof(kFields)/sizeof(kFields[0]) == kRows, "every menu row must persist");
 }
@@ -246,7 +248,11 @@ const wchar_t* lockReason(const Settings& s, int row, bool nrBuild) noexcept {
     const bool off = s.mode == 5;
     const wchar_t* kOff = L"mode DLSS Désactivé (jeu d'origine)";
     switch (row) {
-    case 1: case 16: case 33: case 57: return off ? kOff : nullptr;
+    case 1: case 16: case 33: return off ? kOff : nullptr;
+    // Pass 283: exposure is only for the HDR scene of Enhanced and DLAA.
+    case 59: return off ? kOff : s.mode >= 1 && s.mode <= 4 && s.route == 1 ? L"Moteur : image déjà en SDR" : nullptr;
+    case 58: return off ? kOff : s.mode >= 1 && s.mode <= 4 && s.route == 1 ? L"Moteur : image déjà en SDR, sans exposition" :
+        s.mode >= 1 && s.mode <= 4 && s.route == 2 ? L"Hybride : exposition automatique de DLSS" : nullptr;
     case 17: return off ? L"sans DLSS ni DLAA, toujours sur l'image finale" : nullptr;
     case 29: return off ? kOff : s.mode == 0 ? L"en DLAA, la méthode ne change rien" : nullptr;
     case 27: return s.dx12 ? nullptr : L"activez d'abord l'affichage DX12";
@@ -503,8 +509,8 @@ const wchar_t* const kHdrWhite[] = {L"Comme Windows", L"100 nits", L"150 nits", 
 const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)", L"Hybride (exp\u00e9rimental)"};
 // Preferences only, deliberately not advertised as available inference.
 const wchar_t* const kNrRequest[] = {L"D\u00e9sactiv\u00e9", L"Pre-SR (exp\u00e9rimental)", L"Post-SR (exp\u00e9rimental)"};
+const wchar_t* const kDlssExposure[] = {L"Jeu (recommand\u00e9)", L"Auto DLSS (ancien)"};
 const wchar_t* const kNrStrength[]={L"0 %",L"25 %",L"50 %",L"75 %",L"100 %"};
-const wchar_t* const kNrMix[]={L"0 %",L"25 %",L"50 %",L"75 %",L"100 %",L"Comparaison : NR \u00e0 gauche, jeu \u00e0 droite"};
 const wchar_t* const kNrLimit[]={L"5 %",L"10 %",L"20 %",L"40 %",L"60 %",L"80 %",L"100 %"};
 const wchar_t* const kNrHighlights[]={L"Forte",L"Standard",L"L\u00e9g\u00e8re",L"Aucune"};
 const wchar_t* const kNrMethod[]={L"Auto (photom\u00e9trique en HDR)",L"Classique (ancien)"};
@@ -608,7 +614,7 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 40, L"DLSS NR - Hybride",
         L"Ind\u00e9pendant : d\u00e9sactiv\u00e9 conserve SR D3D12, Pre-SR ou Post-SR ajoute NR. Tous les modes DLSS, lanceur Hybrid Menu requis. Activer ou changer : relance. D\u00e9sactiver : imm\u00e9diat.", kNrRequest, 3, gShown.nrHybrid);
     addSelector(kFirstIndex + 42,L"DLSS NR - intensit\u00e9",
-        L"M\u00e9lange du r\u00e9sultat NR avec l'image de r\u00e9f\u00e9rence. 0 % suspend l'inf\u00e9rence NR sans relancer le jeu. Comparaison : moiti\u00e9 gauche avec NR, moiti\u00e9 droite sans. Commun aux trois m\u00e9thodes si NR actif.",kNrMix,6,gShown.nrStrength);
+        L"M\u00e9lange du r\u00e9sultat NR avec l'image de r\u00e9f\u00e9rence. 0 % suspend l'inf\u00e9rence NR sans relancer le jeu. Commun aux trois m\u00e9thodes si NR actif.",kNrStrength,5,gShown.nrStrength);
     addSelector(kFirstIndex + 43,L"DLSS NR - limite de variation",
         L"Borne maximale de correction RGB, r\u00e9duite ensemble pour limiter les changements de teinte. 100 % recommand\u00e9 (effet complet du mod\u00e8le). La protection lumineuse reste ind\u00e9pendante.",kNrLimit,7,gShown.nrLimit);
     addSelector(kFirstIndex + 44,L"DLSS NR - protection lumineuse",
@@ -645,7 +651,12 @@ void addRows() noexcept {
         L"Ind\u00e9pendant de NR. Ne modifie pas le r\u00e9glage Reflex classique. Frame Warp en attente du raccordement cam\u00e9ra et HUD.", kLatewarpRequest, 2, gShown.latewarpHybrid);
     // Pass 279: our own aim dot (the game's crosshair stays in the game's options).
     addSelector(kFirstIndex + 57, L"Enhanced : point de vis\u00e9e",
-        L"Far Cry Enhanced. Petit point blanc cercl\u00e9 de noir au centre de l'\u00e9cran, en jeu seulement (pas dans les menus ni en vis\u00e9e au clic droit). \u00c0 utiliser avec le viseur du jeu d\u00e9sactiv\u00e9 dans Options > Interface. Modes DLAA et DLSS. Appliqu\u00e9 tout de suite.", kAimDot, 3, gShown.aimDot);
+        L"Far Cry Enhanced. Petit point blanc cercl\u00e9 de noir au centre de l'\u00e9cran, en jeu seulement (pas dans les menus ni en vis\u00e9e au clic droit). \u00c0 utiliser avec le viseur du jeu d\u00e9sactiv\u00e9 dans Options > Interface. Tous les modes. Appliqu\u00e9 tout de suite.", kAimDot, 3, gShown.aimDot);
+    // Pass 283 (idea from a DLSS mod for another game): give DLSS the game's exposure.
+    addSelector(kFirstIndex + 58, L"Enhanced : exposition DLSS",
+        L"Far Cry Enhanced. Jeu : DLSS re\u00e7oit l'exposition r\u00e9elle du jeu (1,0 : l'image est d\u00e9j\u00e0 expos\u00e9e pour sa courbe de tons), image plus stable lors des passages sombre/clair. Auto : DLSS l'estime lui-m\u00eame (ancien r\u00e9glage). Enhanced et DLAA. Appliqu\u00e9 tout de suite.", kDlssExposure, 2, gShown.dlssExposure);
+    addSelector(kFirstIndex + 59, L"Enhanced : \u00e9tincelles vives",
+        L"Far Cry Enhanced. Les petites particules lumineuses (\u00e9tincelles, braises, flammes) que DLSS ternit retrouvent leur \u00e9clat d'avant DLSS. Enhanced et DLAA. Appliqu\u00e9 tout de suite.", kOnOff, 2, gShown.sparks);
 }
 
 // A wrong address must end the menu, never the game.
@@ -768,6 +779,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     }
     if (next.counter != gShown.counter) fc4direct::setCounterMode(next.counter);
     if (next.preset != gShown.preset) { applyPresetEnvironment(next.preset); fc4direct::requestFeatureRecreate(); }
+    if (next.dlssExposure != gShown.dlssExposure) { applyExposureEnvironment(next.dlssExposure); fc4direct::requestFeatureRecreate(); }
     if (next.sharp != gShown.sharp) fc4direct::setTerrainMipBias(sharpBias(next.sharp));
     if (next.dof != gShown.dof) fc4direct::setDepthOfFieldOff(next.dof != 0);
     if (next.postFinal != gShown.postFinal) fc4direct::setPostTargetFinal(next.postFinal != 0);
@@ -778,6 +790,7 @@ void applyOurs(int row, uint32_t value) noexcept {
         fc4direct::setImageGrade(contrastAmount(next.contrast), saturationAmount(next.saturation), exposureEv(next.exposure));
     if (next.vignette != gShown.vignette) fc4direct::setVignetteOff(next.vignette != 0);
     if (next.aimDot != gShown.aimDot) fc4direct::setAimDot(aimDotSize(next.aimDot, 2160));
+    if (next.sparks != gShown.sparks) fc4direct::setSparks(next.sparks ? 1.f : 0.f);
     if(next.nrStrength!=gShown.nrStrength||next.nrLimit!=gShown.nrLimit||next.nrHighlights!=gShown.nrHighlights||
        liveNrStrength(next)!=liveNrStrength(gShown))
         fc4direct::setNrGuardPreferences(liveNrStrength(next),next.nrLimit,next.nrHighlights);
@@ -801,6 +814,8 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
     else if (row == 38 || row == 39 || row == 41) logLine("menu_latewarp_preferences enhanced=%d motor=%d hybrid=%d effective=0 backend_unavailable", next.latewarpEnhanced, next.latewarpMotor, next.latewarpHybrid);
     else if (row == 36 || row == 37 || row == 40) logLine("menu_nr_preferences enhanced=%d motor=%d hybrid=%d pending_restart=%d", next.nrEnhanced, next.nrMotor, next.nrHybrid, int(gLaunchMenuHybrid));
+    else if (row == 59) logLine("menu_apply_sparks sparks=%d", next.sparks);
+    else if (row == 58) logLine("menu_apply_dlss_exposure exposure=%s", next.dlssExposure ? "auto" : "game");
     else if (row == 57) logLine("menu_apply_aim_dot dot=%d", next.aimDot);
     else if (row >= 55) logLine("menu_nr_execution deferred=%d passes=%d",next.nrDeferredPre,next.nrPasses+1);
     else if (row == 54) logLine("menu_nr_model_preset requested=%d",next.nrModelPreset);
@@ -1680,6 +1695,9 @@ void applyPresetEnvironment(int preset) noexcept {
     static const wchar_t* const names[] = {nullptr, L"K", L"L", L"M"};
     SetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", preset >= 1 && preset <= 3 ? names[preset] : nullptr);
 }
+void applyExposureEnvironment(int exposure) noexcept {
+    SetEnvironmentVariableW(L"FC4_DIRECT_DLSS_EXPOSURE", exposure == 1 ? L"auto" : nullptr);
+}
 
 // Pass 267: the HD textures choice and what fc4e_mods.ps1 last put in
 // data_win32 (<work>\mods\applied.txt, first line).
@@ -1735,6 +1753,7 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
     fc4direct::setImageGrade(contrastAmount(active.contrast), saturationAmount(active.saturation), exposureEv(active.exposure));
     fc4direct::setVignetteOff(active.vignette != 0);
     fc4direct::setAimDot(aimDotSize(active.aimDot, 2160));
+    fc4direct::setSparks(active.sparks ? 1.f : 0.f);
     HMODULE fc64 = GetModuleHandleW(L"FC64.dll");
     if (!fc64) { logLine("menu_skipped no_fc64"); return S_FALSE; }
     gBase = reinterpret_cast<unsigned char*>(fc64);

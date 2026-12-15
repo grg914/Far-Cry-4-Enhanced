@@ -81,10 +81,6 @@ int main(){
      if(none.strength!=1.f||none.limit!=1.f||none.fadeStart<1000.f||nrGuardPack(4,6,3)>255u)return 34;
      const P bright{3.f,2.5f,2.f,1.f},lifted{3.3f,2.7f,2.1f,0.f};
      if(guardedNrPixel(bright,lifted,none)[0]!=3.3f)return 35;}
-    {const auto split=nrGuardParameters(nrGuardPack(5,6,3));
-     if(split.strength!=-1.f||nrGuardPack(5,6,3)>255u||nrGuardPack(6,6,3)!=41u)return 36;
-     const P bright{3.f,2.5f,2.f,1.f},lifted{3.3f,2.7f,2.1f,0.f};
-     if(guardedNrPixel(bright,lifted,split)[0]!=3.3f)return 37;} // left half: full mix
     for(int i=0;i<5;++i)for(int j=0;j<5;++j)for(int t=0;t<5;++t)for(int k=0;k<6;++k){
         auto p=nrModelPack(i,j,t,k);setNrModelPreferences(i,j,t,k);
         auto v=nrModelTuning(nrModelSnapshot());

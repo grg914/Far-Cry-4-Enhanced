@@ -901,6 +901,44 @@ next frame only, so the first shot showed one 1440p frame.
 - `frame_miss` adds `anchor_rts`, `target_ambiguous`, `learned`;
   `anchor_adopted` adds `why` and `fs`.
 
+## Pass 283 — mode Désactivé chain, menu dot, DLSS exposure, sparks (2026-12-15)
+
+Trial 75ae97e (18:26 NR Post comparison, 18:34 mode Désactivé): no counter or
+dot in mode Désactivé, dot still in the options tiles, NR comparison not
+wanted by the owner.
+
+- Mode Désactivé: the lite path bound the first swap chain that presented. In
+  the trial it was not the game's picture (pacing ~1100 fps, GPU 0.6 ms after
+  the intro), so the counter and the dot were drawn where nobody sees them.
+  The bound chain is now the best chain of the game device: visible window,
+  then the foreground window, then the larger back buffer; another chain is
+  looked at every 32 presents. Tags carry a generation; draws on the immediate
+  context are serialised by an SRW lock. Log `lite_chain bind= size= fmt=
+  visible= foreground= windowed= swap= buffers=`.
+- Aim dot: the game hides the Windows cursor and draws its own
+  (`UI\Common\MouseCursor\MouseCursor.feu`) at the Windows cursor position.
+  FC64 imports neither ClipCursor nor SetCursorPos; play reads the mouse
+  through DirectInput. The dot is hidden while the Windows cursor is visible
+  with a shape or moved during the last 40 presents. Log `aim_dot_cursor
+  menu= shown= flags= shape= at=` on every change (80 lines). The dot row is
+  usable in mode Désactivé.
+- NR comparison (mix value 5) removed: `nr_strength` back to 0..4.
+- Row 58 (0x7E3B, ini `dlss_exposure`: 0 game, 1 DLSS auto). Idea from a DLSS
+  mod for another game, our own code. FC4's compose pass applies its tone
+  curve to the HDR scene as it is (no exposure texture or factor), so the
+  game's exposure for DLSS is 1.0: a 1x1 R32_FLOAT texture and no AutoExposure
+  flag (D3D11 backend, Enhanced and DLAA). Live: the feature is recreated.
+  Locked for Moteur (SDR) and Hybride (keeps DLSS auto). Log `ngx_exposure=`.
+- Row 59 (0x7E3C, ini `sparks`: 0 off, 1 on). Same source of the idea. In our
+  post pass on the DLSS output: where the DLSS input (render size) holds a
+  small isolated highlight (luminance above 1.0 and above 3x its 4
+  neighbours) that the output lost, the output goes back toward the input's
+  colour. HDR scene only (not Moteur); runs at the DLSS output even when the
+  other effects go to the final image. Log `post_apply ... sparks=`.
+- Extra jitter (third idea): the Halton phases already follow NVIDIA's
+  8 x (display/render)^2 (18 Quality, 24 Balanced, 32 Performance); nothing
+  changed.
+
 ## Pass 282 — trial fixes: NR rows, locked rows, aim dot, counter (2026-12-15)
 
 Trial 796d2b0: NR rows could not be changed, no row looked locked, the dot

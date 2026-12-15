@@ -94,7 +94,28 @@ public:
         // Enhanced/DLAA consumes the linear HDR scene; Moteur consumes the
         // game's already tone-mapped LDR picture. Match that real contract.
         create.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
-        if (!ldrScene_) create.InFeatureCreateFlags |= NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
+        // Pass 283: the game's exposure by default. The compose pass applies
+        // its tone curve to the HDR scene as it is (no exposure texture or
+        // factor), so the exposure that matches the game is 1.0: a 1x1 texture,
+        // no AutoExposure. FC4_DIRECT_DLSS_EXPOSURE=auto (menu row) keeps the
+        // old estimate by DLSS.
+        gameExposure_ = false;
+        if (!ldrScene_) {
+            create.InFeatureCreateFlags |= NVSDK_NGX_DLSS_Feature_Flags_IsHDR;
+            wchar_t mode[8]{};
+            const bool autoRequested = GetEnvironmentVariableW(L"FC4_DIRECT_DLSS_EXPOSURE", mode, 8) == 4 && !_wcsicmp(mode, L"auto");
+            if (!autoRequested && !exposure_) {
+                ComPtr<ID3D11Device> device; c->GetDevice(device.GetAddressOf());
+                const float one = 1.f;
+                D3D11_TEXTURE2D_DESC td{}; td.Width = td.Height = td.MipLevels = td.ArraySize = td.SampleDesc.Count = 1;
+                td.Format = DXGI_FORMAT_R32_FLOAT; td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                D3D11_SUBRESOURCE_DATA init{&one, sizeof(one), sizeof(one)};
+                if (device) device->CreateTexture2D(&td, &init, exposure_.GetAddressOf());
+            }
+            gameExposure_ = !autoRequested && exposure_;
+            if (!gameExposure_) create.InFeatureCreateFlags |= NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
+            note(gameExposure_ ? "ngx_exposure=game value=1.0\r\n" : autoRequested ? "ngx_exposure=auto requested\r\n" : "ngx_exposure=auto no_texture\r\n");
+        }
         note(ldrScene_ ? "ngx_scene_encoding=ldr\r\n" : "ngx_scene_encoding=hdr\r\n");
         const auto made = NGX_D3D11_CREATE_DLSS_EXT(c, &feature_, params_, &create);
         unsigned preset = 0;
@@ -120,6 +141,7 @@ public:
         eval.InMVScaleX = in.mvScaleX; eval.InMVScaleY = in.mvScaleY;
         eval.InReset = in.reset ? 1 : 0;
         eval.InPreExposure = 1.f; eval.InExposureScale = 1.f;
+        if (gameExposure_) eval.pInExposureTexture = exposure_.Get();
         eval.InFrameTimeDeltaInMsec = in.frameTimeMs;
         const auto r = NGX_D3D11_EVALUATE_DLSS_EXT(c, feature_, params_, &eval);
         if (!ok(r)) {
@@ -351,6 +373,8 @@ private:
     NVSDK_NGX_Parameter* caps_{}, *params_{};
     NVSDK_NGX_Handle* feature_{};
     const bool ldrScene_;
+    ComPtr<ID3D11Texture2D> exposure_; // Pass 283: 1x1 R32_FLOAT, 1.0
+    bool gameExposure_{};
     ComPtr<ID3D11DeviceContext> sessionContext_;
     DWORD sessionThread_{};
     fc4warp::SessionState session_{fc4warp::SessionState::fresh};

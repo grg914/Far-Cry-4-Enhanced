@@ -908,7 +908,7 @@ private:
         return copyRawNr(list,raw)&&nrGuard_.record(device,list,color,raw,out,settings,photometric_?nrWhite_.Get():nullptr,nrPhotoControls(photoSnapshot_));
     }
     bool runNr() const noexcept {
-        return nrEnabled_ && nrGuardParameters(guardSnapshot_).strength!=0.f&&nrTransferActive(photometric_,photoSnapshot_);
+        return nrEnabled_ && nrGuardParameters(guardSnapshot_).strength>0.f&&nrTransferActive(photometric_,photoSnapshot_);
     }
     static HRESULT recordFirst(void* self,ID3D12GraphicsCommandList* list,const HybridTransport::Resources& r) noexcept {
         auto& b=*static_cast<HybridPreBackend*>(self);
