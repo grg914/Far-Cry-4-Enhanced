@@ -1298,11 +1298,19 @@ Runtime: `fc4direct::inPlay(ms)` (time of the last published frame). Logs
 `menu_scan_catch_up_done`, and every ~5 min
 `menu_scan_cost ms= fast= slow= idle= catchups=`.
 
-Freeze of the 19:49 trial (owner's 7 GB dump, no exception: the game hung).
-The game's job thread was looping in FC64 0x12c2b10 (called from the HUD
-class slot 12, 0x12c6c60), on the player abilities component's level table
-(`CFCXPlayerAbilitiesComponent`): it adds the points just earned, then moves
-to the next level while the points cover the next level's step, and the step
-function 0x144ced0 returns 0 past the table's end, so once the points reach
-the last level the loop never ends. The game's own code; no Enhanced write
-touches this table. Values (level, points, table) to be read from the dump.
+Freeze of the 19:49 trial (owner's 7 GB dump, no exception: the game hung,
+main thread waiting for a job). The job thread looped in FC64 0x12c2b10, the
+HUD karma meter (object at HUD +0x878, vtables 0x287ff50 / base 0x287ff00):
+it adds the karma change to the points of the current rank (+0x144,
+unsigned), then moves up while the points cover the next rank's step
+(0x144ced0: steps of the 8 ranks 1000 / 2200 / 3600 / 5200 / 7000 / 9000 /
+12000 / 16000, 0 past the last). Dump values: change -50 (machete on a
+friendly), points 0xfffe88ce, rank 0x531b7951: a loss larger than the points
+wraps them, so the loop never ends. The game's own bug (no Enhanced write
+touches karma); FC64 code cannot be patched, so a watchdog thread (normal
+priority, every 50 ms, two reads per meter) finds the meters with the same
+scans and, when the points went negative or the rank ran past 64, sets the
+points to 0 and the rank to one below the last sane rank: the loop's next
+step ends it (a stall of at most ~50 ms). Only the meter's display state is
+touched. Logs `karma_meter n= at= rank= points=`, `karma_meter_repair`,
+`karma_meter_skipped`.

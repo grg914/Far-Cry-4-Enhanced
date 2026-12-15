@@ -1519,16 +1519,74 @@ void guardedApplyStream() noexcept {
 #endif
 }
 
+// Pass 286: guard against the game's own freeze of the 19:49 trial. The HUD
+// karma meter (object at HUD +0x878, vtables 0x287ff50 / base 0x287ff00,
+// constructors 0x12c8030 / 0x12c7e00) adds the karma change to the points
+// of its current rank (+0x144, unsigned) and then, in FC64 0x12c2b10, moves
+// up a rank while the points cover the next rank's step (0x144ced0, 0 past
+// the 8th rank). A loss (-50 for hitting a friendly with the machete in the
+// owner's dump) larger than the points made them "negative" (0xfffe88ce),
+// so the loop never ended (rank 0x531b7951 at the dump) and the main thread
+// waited for it forever. FC64 code cannot be patched (Pass 242), so a light
+// watchdog thread reads each meter every 50 ms and, when the points went
+// negative or the rank ran away, puts the points to 0 and the rank back
+// just below the last sane one, which ends the loop on its next step (the
+// karma itself lives elsewhere; only the meter's display state is touched).
+constexpr uint32_t kRvaKarmaVtable = 0x287ff50, kRvaKarmaVtableBase = 0x287ff00;
+constexpr size_t kKarmaPoints = 0x144, kKarmaRank = 0x154, kKarmaEnd = 0x1a8;
+struct KarmaMeter { unsigned char* at; uintptr_t vt; uint32_t lastRank; };
+constexpr unsigned kMaxMeters = 8;
+KarmaMeter gMeters[kMaxMeters]{};
+std::atomic<unsigned> gMeterCount{0};
+std::atomic<unsigned> gKarmaRepairs{0};
+void noteMeter(uintptr_t* p) noexcept {
+    auto* at = reinterpret_cast<unsigned char*>(p);
+    const unsigned n = gMeterCount.load();
+    for (unsigned i = 0; i < n; ++i) if (gMeters[i].at == at) return;
+    const uint32_t rank = *reinterpret_cast<const uint32_t*>(at + kKarmaRank);
+    if (n >= kMaxMeters || rank > 64) return;
+    gMeters[n] = {at, *p, rank};
+    gMeterCount = n + 1;
+    logLine("karma_meter n=%u at=%p rank=%u points=%u", n + 1, static_cast<void*>(at), rank, *reinterpret_cast<const uint32_t*>(at + kKarmaPoints));
+}
+void watchMeters() noexcept {
+    for (unsigned i = 0, n = gMeterCount.load(); i < n; ++i) {
+        KarmaMeter& m = gMeters[i];
+        if (!m.at) continue;
+        if (*reinterpret_cast<const volatile uintptr_t*>(m.at) != m.vt) { m.at = nullptr; continue; }
+        auto* points = reinterpret_cast<volatile uint32_t*>(m.at + kKarmaPoints);
+        auto* rank = reinterpret_cast<volatile uint32_t*>(m.at + kKarmaRank);
+        const uint32_t p = *points, r = *rank;
+        if (p < 0x80000000u && r <= 64) { m.lastRank = r; continue; }
+        *points = 0;
+        *rank = m.lastRank - 1;  // the loop's next step adds 1 back (0 - 1 wraps to the rank 0 step)
+        const unsigned k = gKarmaRepairs.fetch_add(1) + 1;
+        if (k <= 20) logLine("karma_meter_repair n=%u at=%p points=0x%x rank=%u back_to=%u", k, static_cast<void*>(m.at), p, r, m.lastRank);
+    }
+}
+DWORD WINAPI watchThread(void*) {
+    for (;;) {
+#ifdef _MSC_VER
+        __try { watchMeters(); } __except (EXCEPTION_EXECUTE_HANDLER) { gMeterCount = 0; logLine("karma_meter_failed exception"); }
+#else
+        watchMeters();
+#endif
+        Sleep(50);
+    }
+}
+
 unsigned scanRegion(uintptr_t* p, size_t n, uintptr_t vtable, uintptr_t vtable2, uintptr_t mine) noexcept {
     const uintptr_t cfgVtable = gStreamOk ? uintptr_t(gBase + kRvaConfigVtable) : 0, texRes = uintptr_t(gBase + kRvaTexResVtable);
     const uintptr_t engVtable = gStreamOk ? uintptr_t(gBase + kRvaEngineVtable) : 0, worldVt = uintptr_t(gBase + kRvaWorldVtable),
         zoneVt = uintptr_t(gBase + kRvaZoneVtable), decalVt = gStreamOk ? uintptr_t(gBase + kRvaDecalVtable) : 0,
         weaponVt = gStreamOk ? uintptr_t(gBase + kRvaWeaponVtable) : 0;
+    const uintptr_t karmaVt = gStreamOk ? uintptr_t(gBase + kRvaKarmaVtable) : 0, karmaBase = gStreamOk ? uintptr_t(gBase + kRvaKarmaVtableBase) : 0;
     unsigned hits = 0;
     for (size_t i = 0; i < n; ++i) {
         const uintptr_t v = p[i];
         if (v == cfgVtable && i + kCfgEnd / 8 < n && p[i + kCfgTexRes / 8] == texRes) { noteConfig(p + i); noteWater(reinterpret_cast<unsigned char*>(p + i)); continue; }
         if (v == weaponVt && i + kWeaponSize / 8 < n) { noteWeapon(p + i); continue; }
+        if ((v == karmaVt || v == karmaBase) && v && i + kKarmaEnd / 8 < n) { noteMeter(p + i); continue; }
         if (v == engVtable && i + kEngEnd / 8 < n && p[i + kEngWorld / 8] == worldVt && p[i + kEngZone / 8] == zoneVt) { noteEngine(p + i); continue; }
         if (v == decalVt && i + kDecalEnd / 8 < n && *reinterpret_cast<const uint32_t*>(p + i + kDecalKey / 8) == kBloodKey) { noteBlood(p + i); continue; }
         if (v != vtable || i + 0x128 / 8 >= n || p[i + 0x128 / 8] != vtable2) continue;
@@ -1892,6 +1950,14 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
         const auto* terrain = reinterpret_cast<void* const*>(gBase + kRvaTerrainVtable);
         gStreamOk = cfg[0] == gBase + 0x14ac70 && tex[3] == gBase + 0x129420 && terrain[3] == gBase + 0x130e30;
         if (!gStreamOk) logLine("stream_skipped vtable_differs");
+    }
+    if (gStreamOk) {
+        const auto* karma = reinterpret_cast<void* const*>(gBase + kRvaKarmaVtable);
+        const auto* karmaBase = reinterpret_cast<void* const*>(gBase + kRvaKarmaVtableBase);
+        const auto inImage = [](const void* f) { return f >= gBase && f < gBase + kImageSize; };
+        if (inImage(karma[9]) && inImage(karmaBase[9])) {
+            if (HANDLE w = CreateThread(nullptr, 0, &watchThread, nullptr, 0, nullptr)) CloseHandle(w);
+        } else logLine("karma_meter_skipped vtable_differs");
     }
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
