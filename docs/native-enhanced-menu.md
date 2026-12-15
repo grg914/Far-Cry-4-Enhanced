@@ -1437,3 +1437,27 @@ at once. Main and lite (mode Désactivé) paths, main chain only. Log
 
 Clean-up: `docs/archive/` (2.1 MB copy of the pre-direct main, unreferenced)
 and the unused `noteLoadTwins` removed.
+
+## Pass 291 — less mod cost per frame in DLSS modes (2026-12-15)
+
+From the 19:49 trial (Quality K, heavy zone): mod CPU 1.4 ms per frame, of
+which the constant updates (≈3000 Map/Unmap) 0.72-0.87 ms; mod GPU depth
+stand-in 0.39 ms per frame (3 SV_Depth passes at 4K).
+
+1. CPU, constants: a constant buffer whose WRITE_DISCARD updates never held a
+   screen size for 2048 updates in a row goes "cold": the game writes it
+   straight to the driver's mapping again (no copy, no scan), and one update
+   in 32 is still copied and scanned. A size seen on such a re-check pins the
+   buffer as watched for the session. Camera-sized buffers (928/960 bytes,
+   Frame Warp) never go cold. `cpu_split ... cb_cold= cb_cold_skips=
+   cb_pinned=`.
+2. GPU, depth: when a post-anchor depth twin is filled from the same depth
+   as the pre-anchor full-size stand-in, and nothing wrote that depth (or the
+   stand-in: a draw with depth/stencil writes, a command list) since the
+   stand-in was filled, the stand-in is copied (CopyResource) instead of a
+   new 4K SV_Depth pass; a lazy stencil still pending is queued for the twin.
+   Log `quality_depth_reuse` (first 4).
+
+DLAA (no render-scale textures) is not affected. To check in game: no
+flashing or misplaced shading in DLSS modes; compare `cpu_split` const and
+`gpu_split depth=` with the 19:49 trial.

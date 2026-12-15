@@ -558,6 +558,7 @@ struct Render {
     ID3D11Resource* fullDepthSource{}; // identity only
     ComPtr<ID3D11Texture2D> fullDepth; ComPtr<ID3D11DepthStencilView> fullDsv; DXGI_FORMAT fullDsvFormat{};
     bool fullDepthDirty{true}; unsigned bindLines{};
+    bool standInBound{}, fullDepthTouched{}; // Pass 291: stand-in bound now / written by a draw since its fill
     // DLSS Quality, after the anchor: the rest of the frame (compose, post,
     // interface) runs on full-size twins of the render-scale textures.
     struct Twin { ComPtr<ID3D11Resource> game; ComPtr<ID3D11Texture2D> tex; ComPtr<ID3D11DepthStencilView> fillDsv; uint64_t frame{~0ull}, preFrame{~0ull}, preGen{}; bool written{}, depth{}; };
@@ -1966,8 +1967,9 @@ ID3D11DepthStencilView* depthFor(ID3D11DeviceContext* c, UINT n, ID3D11RenderTar
     if (fd.Width != rw || fd.Height != rh) { gR->fullDepthSource = nullptr; return nullptr; } // target size changed: rebuilt next time
     if (gR->fullDepthDirty) {
         if (!upscaleDepth(c, dr.Get(), f.srv, gR->fullDsv.Get(), rw, rh)) return nullptr;
-        gR->fullDepthDirty = false;
+        gR->fullDepthDirty = false; gR->fullDepthTouched = false;
     }
+    gR->standInBound = true;
     return gR->fullDsv.Get();
 }
 // ---- DLSS Quality, after the anchor: full-size twins.
@@ -2022,6 +2024,37 @@ Render::Twin* twinOf(ID3D11Resource* r) noexcept {
     tw.game = r;
     return &(gR->twins[r] = std::move(tw));
 }
+// Pass 291: the full-size stand-in of the scene depth (depthFor) already holds
+// this depth scaled up when nothing wrote the depth since: copy it into the
+// twin instead of drawing the 4K SV_Depth pass again. A stencil still waiting
+// in the stand-in (lazy copy, Pass 237) is queued for the twin as well.
+unsigned gDepthReuse = 0, gDepthReuseLines = 0;
+bool reuseStandIn(ID3D11DeviceContext* c, Render::Twin& t, const D3D11_TEXTURE2D_DESC& d) noexcept {
+    if (gR->fullDepthDirty || gR->fullDepthTouched || !gR->fullDepth || gR->fullDepthSource != t.game.Get()) return false;
+    D3D11_TEXTURE2D_DESC fd{}; realDesc(gR->fullDepth.Get(), &fd);
+    if (fd.Format != d.Format || fd.Width != d.Width || fd.Height != d.Height || fd.SampleDesc.Count != d.SampleDesc.Count ||
+        fd.MipLevels != d.MipLevels || fd.ArraySize != d.ArraySize) return false;
+    Render::StencilPending carried{};
+    bool pending = false;
+    for (const auto& p : gR->stencilPending)
+        if (p.res == gR->fullDepth.Get()) { carried = p; pending = true; break; }
+    {
+        Inside inside;
+        SegScope seg(segDepth);
+        oCopyResource(c, t.tex.Get(), gR->fullDepth.Get()); // unhooked: our own copy
+    }
+    dropStencil(t.tex.Get());
+    if (pending) {
+        carried.res = t.tex.Get(); carried.dsv = t.fillDsv;
+        try { gR->stencilPending.push_back(std::move(carried)); } catch (...) {}
+    }
+    ++gDepthReuse;
+    if (gDepthReuseLines < 4) {
+        ++gDepthReuseLines;
+        char line[96]; std::snprintf(line, sizeof(line), "quality_depth_reuse %ux%u stencil_pending=%d n=%u\r\n", d.Width, d.Height, int(pending), gDepthReuse); logRaw(line);
+    }
+    return true;
+}
 // First use in this frame: scale the render-scale content up into the twin.
 void fillTwin(ID3D11DeviceContext* c, Render::Twin& t, bool force = false) noexcept {
     if (t.frame == gR->frameNo && !force) return;
@@ -2030,6 +2063,7 @@ void fillTwin(ID3D11DeviceContext* c, Render::Twin& t, bool force = false) noexc
     SegScope seg(gR->fullPhase ? segFillPost : segFillFull);
     if (t.depth) {
         D3D11_TEXTURE2D_DESC d{}; realDesc(t.tex.Get(), &d); DepthFormats f{};
+        if (reuseStandIn(c, t, d)) return;
         if (depthFromTexture(d.Format, f)) upscaleDepth(c, t.game.Get(), f.srv, t.fillDsv.Get(), d.Width, d.Height);
     } else {
         scaledCopy(c, t.tex.Get(), 0, 0, 0, t.game.Get(), 0, nullptr, false);
@@ -2155,6 +2189,7 @@ void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStenci
 void subresDraw() noexcept;
 void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) {
     CpuHook cpu(cpuBind);
+    if (gR && onRender(c)) gR->standInBound = false; // depthFor sets it again (Pass 291)
     if (gCfg.subres && onRender(c)) subresTargets(n, rtv, dsv);
     if (gCfg.quality && gR && gR->fullPhase && onRender(c) && n <= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) {
         ID3D11RenderTargetView* m[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{}; ID3D11DepthStencilView* md = nullptr;
@@ -2180,6 +2215,7 @@ void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT 
     ID3D11RenderTargetView* const* targets = rtv;
     if (gCfg.subres && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL && onRender(c)) subresTargets(n, rtv, dsv);
     if (gCfg.quality && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL && onRender(c)) {
+        gR->standInBound = false; // depthFor sets it again (Pass 291)
         if (gR->fullPhase && n <= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) { mapTargets(c, n, rtv, dsv, m, &bound); targets = m; }
         else bound = depthFor(c, n, rtv, dsv);
     }
@@ -2435,6 +2471,7 @@ void STDMETHODCALLTYPE hkExecuteCommandList(ID3D11DeviceContext* c, ID3D11Comman
     oExecuteCommandList(c, list, restore);
     if (!gR || c != gR->ctx.Get()) return;
     gCmdLists.fetch_add(1, std::memory_order_relaxed);
+    gR->fullDepthTouched = true; // Pass 291: recorded work may write the source depth, no stand-in reuse
     if (!restore) forgetBoundState(c);
 }
 void STDMETHODCALLTYPE hkPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
@@ -3460,12 +3497,22 @@ void swapFullViews() noexcept;
 struct CbShadow { std::vector<uint32_t> data; uint32_t gen{}; ComPtr<ID3D11Buffer> twin; uint32_t twinGen{}; UINT width{}; };
 std::unordered_map<ID3D11Buffer*, CbShadow> gCb; // identity only, render thread
 void frameWarpNoteUpload(ID3D11Resource* r, const void* data, UINT width) noexcept;
-struct CbPending { void* data{}; UINT width{}; void* real{}; }; // real: the driver's mapping when data is a shadow (Pass 238)
+struct CbShadowSlot;
+struct CbPending { void* data{}; UINT width{}; void* real{}; CbShadowSlot* slot{}; }; // real: the driver's mapping when data is a shadow (Pass 238)
 // Pass 238: a constant buffer mapped with WRITE_DISCARD is handed to the game
 // as a cached CPU copy; at Unmap it is written to the driver's
 // write-combined mapping in one go and scanned for size pairs from the copy.
 // Reading the mapping itself (uncached) cost CPU time on every update.
-std::unordered_map<ID3D11Resource*, std::vector<uint32_t>> gCbShadow;
+// Pass 291: a buffer whose updates never held a screen size for kCbColdAfter
+// updates in a row goes "cold": the game writes it straight to the driver's
+// mapping again (no copy, no scan), as without the mod, and only one update in
+// kCbRecheck is still copied and scanned. A size seen on a re-check pins the
+// buffer as watched for the session. Camera-sized buffers are never cold.
+struct CbShadowSlot { std::vector<uint32_t> data; uint32_t quiet{}; uint16_t skip{}; bool cold{}, pinned{}; };
+constexpr uint32_t kCbColdAfter = 2048;
+constexpr uint16_t kCbRecheck = 32;
+std::unordered_map<ID3D11Resource*, CbShadowSlot> gCbShadow;
+unsigned gCbCold = 0, gCbColdSkips = 0, gCbPinned = 0; // Pass 291 counters (cpu_split)
 // Pass 280: constant buffers mapped and not yet unmapped, usually one or two.
 // A small table instead of a hash map: no node allocation per Map/Unmap
 // (about 3000 of each per frame in play). Full: the buffer is not tracked
@@ -3565,18 +3612,20 @@ bool mayHoldSize(const uint32_t* words, size_t n) noexcept {
 }
 unsigned gCbSkipped = 0, gCbScanned = 0; // Pass 239 counters, logged in cpu_split
 std::vector<uint32_t> gCbScratch; // render thread only (Pass 238: no allocation per update)
-void noteConstants(ID3D11Buffer* b, const void* data, UINT width) noexcept {
+// Returns false when the update cannot hold a screen size (Pass 291 uses it).
+bool noteConstants(ID3D11Buffer* b, const void* data, UINT width) noexcept {
     try {
         const size_t n = width / 4;
-        if (!mayHoldSize(static_cast<const uint32_t*>(data), n)) { ++gCbSkipped; if (!gCb.empty()) gCb.erase(b); return; }
+        if (!mayHoldSize(static_cast<const uint32_t*>(data), n)) { ++gCbSkipped; if (!gCb.empty()) gCb.erase(b); return false; }
         ++gCbScanned;
         gCbScratch.resize(n);
         std::memcpy(gCbScratch.data(), data, n * 4);
-        if (!patchSizes(gCbScratch.data(), n)) { if (!gCb.empty()) gCb.erase(b); return; }
+        if (!patchSizes(gCbScratch.data(), n)) { if (!gCb.empty()) gCb.erase(b); return true; }
         auto& sh = gCb[b];
         if (!sh.twin) ++gCbPatchedBuffers;
         sh.data.swap(gCbScratch); sh.width = width; ++sh.gen;
     } catch (...) {}
+    return true;
 }
 HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub, D3D11_MAP type, UINT flags, D3D11_MAPPED_SUBRESOURCE* m) {
     CpuHook cpu(cpuConst);
@@ -3587,13 +3636,21 @@ HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT 
         // Pass 289: without DLSS upscaling, only the camera uploads get a CPU shadow (Frame Warp reads them).
         if (constantBuffer(r, &w) && (gCfg.quality || (type == D3D11_MAP_WRITE_DISCARD && !sub && fc4fw::cameraUploadBytes(w)))) {
             try {
-                if (CbPending* slot = gCbMapped.add(r)) {
-                    CbPending p{m->pData, w, nullptr};
-                    if (type == D3D11_MAP_WRITE_DISCARD && !sub && w >= 16 && w % 4 == 0) {
-                        if (gCbShadow.size() > 4096 && gCbMapped.n == 1) gCbShadow.clear();
-                        auto& shadow = gCbShadow[r];
-                        shadow.resize(w / 4); // contents undefined after DISCARD: nothing to preserve
-                        p.real = m->pData; p.data = shadow.data(); m->pData = shadow.data();
+                const bool discard = type == D3D11_MAP_WRITE_DISCARD && !sub && w >= 16 && w % 4 == 0;
+                CbShadowSlot* sh = nullptr;
+                bool direct = false;
+                if (discard) {
+                    if (gCbShadow.size() > 4096 && gCbMapped.n == 0) { gCbShadow.clear(); gCbCold = 0; }
+                    sh = &gCbShadow[r];
+                    // Pass 291: cold buffer, written directly except one update in kCbRecheck.
+                    if (sh->cold && gCfg.quality && ++sh->skip < kCbRecheck) { ++gCbColdSkips; sh = nullptr; direct = true; }
+                    else sh->skip = 0;
+                }
+                if (CbPending* slot = direct ? nullptr : gCbMapped.add(r)) {
+                    CbPending p{m->pData, w, nullptr, sh};
+                    if (sh) {
+                        sh->data.resize(w / 4); // contents undefined after DISCARD: nothing to preserve
+                        p.real = m->pData; p.data = sh->data.data(); m->pData = sh->data.data();
                     }
                     *slot = p;
                 }
@@ -3621,7 +3678,17 @@ void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s
                     gR->warpCamera.noteShadowBeforeUnmap(c,r,sub,it.data,it.width,
                         gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);
             }
-            if (onRender(c) && gCfg.quality) noteConstants(static_cast<ID3D11Buffer*>(r), it.data, it.width);
+            if (onRender(c) && gCfg.quality) {
+                const bool held = noteConstants(static_cast<ID3D11Buffer*>(r), it.data, it.width);
+                if (CbShadowSlot* sh = it.slot) { // Pass 291: cold / pinned bookkeeping
+                    if (held) {
+                        sh->quiet = 0;
+                        if (sh->cold) { sh->cold = false; sh->pinned = true; ++gCbPinned; if (gCbCold) --gCbCold; }
+                    } else if (!sh->cold && !sh->pinned && ++sh->quiet >= kCbColdAfter && !fc4fw::cameraUploadBytes(it.width)) {
+                        sh->cold = true; ++gCbCold;
+                    }
+                }
+            }
         }
     }
     { CpuOrig o; oUnmap(c, r, sub); }
@@ -3740,6 +3807,15 @@ void restoreConstants() noexcept {
 void roleDraw() noexcept;
 void swapScaledConstants() noexcept;
 void stencilForDraw() noexcept;
+// Pass 291: a draw that may write depth or stencil into the stand-in makes it
+// differ from the scaled-up source: the twin then gets its own fill again.
+void standInWriteCheck() noexcept {
+    ComPtr<ID3D11DepthStencilState> state; UINT ref = 0;
+    gR->ctx->OMGetDepthStencilState(state.GetAddressOf(), &ref);
+    if (!state) { gR->fullDepthTouched = true; return; } // default state writes depth
+    D3D11_DEPTH_STENCIL_DESC d{}; state->GetDesc(&d);
+    if ((d.DepthEnable && d.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO) || (d.StencilEnable && d.StencilWriteMask)) gR->fullDepthTouched = true;
+}
 void hdrBeforeCompose() noexcept;
 void hdrAfterCompose() noexcept;
 void frameWarpBindCamera() noexcept;
@@ -3748,6 +3824,7 @@ void beforeDraw() noexcept {
     if (gR->mainBound && gFw && gFw->camFrame != gR->frameNo && frameWarpObserving()) frameWarpBindCamera(); // Pass 289
     if (gCfg.subres) subresDraw();
     if (!gR->stencilPending.empty()) stencilForDraw();
+    if (gR->standInBound && !gR->fullDepthTouched) standInWriteCheck(); // Pass 291
     roleDraw();
     if (!gR->fullPhase && gR->targetScaled && gR->sceneStarted) swapScaledConstants();
     if (gR->fullPhase) swapPublishedScene();
@@ -4590,8 +4667,8 @@ void gpuOnPresent() noexcept {
                 k += std::snprintf(line + k, sizeof(line) - size_t(k), " %s=%.2f/%.2f/%u", kCpuNames[i], t, o, gCpu.calls[i]);
             }
             if (k > 0 && k < int(sizeof(line)) - 64)
-                std::snprintf(line + k, sizeof(line) - size_t(k), " hooks=%.2f mod=%.2f ngx=%.2f cb_shadows=%zu cb_scanned=%u cb_skipped=%u cb_track=%s\r\n",
-                    hooks, mod, double(gCpu.ngx) * f, gCbShadow.size(), gCbScanned, gCbSkipped, cbTrackState());
+                std::snprintf(line + k, sizeof(line) - size_t(k), " hooks=%.2f mod=%.2f ngx=%.2f cb_shadows=%zu cb_scanned=%u cb_skipped=%u cb_track=%s cb_cold=%u cb_cold_skips=%u cb_pinned=%u\r\n",
+                    hooks, mod, double(gCpu.ngx) * f, gCbShadow.size(), gCbScanned, gCbSkipped, cbTrackState(), gCbCold, gCbColdSkips, gCbPinned);
             logRaw(line);
         }
         return;
