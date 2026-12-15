@@ -375,7 +375,8 @@ function Save-GoldenPackages([IO.Stream]$Stream, [string[]]$Ids, [string]$From) 
         $ok = $true
         try {
             foreach ($f in $spec.files) {
-                $e = $zip.GetEntry($(if ($f.entry) { $f.entry } else { $f.path }))
+                $named = $f.PSObject.Properties['entry']  # strict mode: absent on most pins
+                $e = $zip.GetEntry($(if ($named) { $named.Value } else { $f.path }))
                 if (-not $e -or $e.Length -ne $f.size -or [Fc4Fat]::KeyText([Fc4Fat]::PathKey($f.path)) -ne $f.key) { $ok = $false; break }
                 $out = Join-Path $temp "$($f.key).bin"
                 [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $out)
