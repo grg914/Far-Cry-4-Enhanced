@@ -58,7 +58,7 @@ struct Settings {
     int latewarpMotor{0};    // independent, default off
     int nrHybrid{0}; // independent third method: off, pre, post
     int latewarpHybrid{0}; // independent Frame Warp preference
-    int nrStrength{4}; // 0/25/50/75/100 percent, live
+    int nrStrength{4}; // 0/25/50/75/100 percent, 5 = A/B comparison (Pass 282), live
     int nrLimit{6}; // 5/10/20/40/60/80/100 percent RGB edit bound, live
     int nrHighlights{2}; // strong / standard / light / none (Pass 281), live
     int nrPhotometric{0}; // Pass 281: 0 auto (sRGB proxy on HDR scenes), 1 classic forced, restart
@@ -90,6 +90,8 @@ void applyPresetEnvironment(int preset) noexcept;
 // Starts the page watcher (background thread). `active` = settings the runtime started with.
 // S_FALSE: unknown FC64.dll bytes, nothing done.
 HRESULT install(const Settings& active, bool diagnostic = false) noexcept;
+// Pass 282: the proxy says whether it was built with the NR (hybrid) backend.
+void setNrBuild(bool nr) noexcept;
 
 #endif
 
