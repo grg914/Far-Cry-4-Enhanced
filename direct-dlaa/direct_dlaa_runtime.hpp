@@ -153,6 +153,8 @@ HRESULT installFinalOnly(ID3D11Device* device, IDXGISwapChain* initialChain) noe
 // Far Cry Enhanced menu, any thread; applied at the next Present.
 void setReflexLevel(int level) noexcept;     // 0 off, 1 on, 2 on + boost
 void setCounterMode(int mode) noexcept;      // 0 off, 1 FPS, 2 latency, 3 FPS + latency
+// Pass 279: side in pixels of the dot drawn at the screen centre in play (0: none).
+void setAimDot(unsigned pixels) noexcept;
 void requestFeatureRecreate() noexcept;      // re-create the NGX feature (new preset in FC4_DIRECT_DLAA_PRESET)
 // Pass 255: mip levels added to the game's _VTextureMipBias (ground/road virtual texture), 0 = game's.
 void setTerrainMipBias(float levels) noexcept;

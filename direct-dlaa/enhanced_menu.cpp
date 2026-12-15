@@ -104,7 +104,7 @@ constexpr SettingField kFields[] = {
     {"latewarp_hybrid", &Settings::latewarpHybrid, 1},
     {"nr_strength", &Settings::nrStrength, 4},
     {"nr_limit", &Settings::nrLimit, 6},
-    {"nr_highlights", &Settings::nrHighlights, 2},
+    {"nr_highlights", &Settings::nrHighlights, 3},
     {"nr_photometric", &Settings::nrPhotometric, 1},
     {"nr_model_intensity", &Settings::nrModelIntensity, 4},
     {"nr_model_structure", &Settings::nrModelStructure, 4},
@@ -116,7 +116,8 @@ constexpr SettingField kFields[] = {
     {"nr_resolution", &Settings::nrResolution, 1},
     {"nr_model_preset", &Settings::nrModelPreset, 2},
     {"nr_deferred_pre", &Settings::nrDeferredPre, 1},
-    {"nr_passes", &Settings::nrPasses, 1}
+    {"nr_passes", &Settings::nrPasses, 1},
+    {"aim_dot", &Settings::aimDot, 2}
 };
 static_assert(sizeof(kFields)/sizeof(kFields[0]) == kRows, "every menu row must persist");
 }
@@ -238,6 +239,44 @@ float groupFactor(Group g, int value, int field) noexcept {
     }
     return 1.f;
 }
+// Pass 279 (owner, 2026-12-15): rows that cannot work with the other current
+// settings are shown locked (the game's selector keeps their value and hides
+// its arrows) with the reason first in their description.
+const wchar_t* lockReason(const Settings& s, int row, bool nrBuild) noexcept {
+    const bool off = s.mode == 5;
+    const wchar_t* kOff = L"mode DLSS Désactivé (jeu d'origine)";
+    switch (row) {
+    case 1: case 16: case 33: case 57: return off ? kOff : nullptr;
+    case 17: return off ? L"sans DLSS ni DLAA, toujours sur l'image finale" : nullptr;
+    case 29: return off ? kOff : s.mode == 0 ? L"en DLAA, la méthode ne change rien" : nullptr;
+    case 27: return s.dx12 ? nullptr : L"activez d'abord l'affichage DX12";
+    case 28: return !s.dx12 ? L"activez d'abord l'affichage DX12" : !s.hdr ? L"activez d'abord le HDR" : nullptr;
+    case 38: case 39: case 41: return L"Frame Warp (Reflex 2) pas encore disponible";
+    default: break;
+    }
+    if (row != 36 && row != 37 && row != 40 && (row < 42 || row > 56)) return nullptr;
+    if (!nrBuild) return L"demande la version NR du mod (build Hybride)";
+    if (off) return kOff;
+    const int method = s.mode == 0 || s.route == 0 ? 0 : s.route == 1 ? 1 : 2;
+    if (row == 36) return method == 0 ? nullptr : L"réglage de la méthode Enhanced et du DLAA";
+    if (row == 37) return method == 1 ? nullptr : L"réglage de la méthode Moteur";
+    if (row == 40) return method == 2 ? nullptr : L"réglage de la méthode Hybride";
+    const int nr = fc4nr::methodPreference(s.mode, s.route, {s.nrEnhanced, s.nrMotor, s.nrHybrid});
+    if (nr < 1 || nr > 2) return L"NR désactivé pour la méthode actuelle";
+    if (row <= 44) return nullptr;
+    // Pass 281: model tuning and preset apply to every NR method.
+    if ((row >= 46 && row <= 49) || row == 54) return nullptr;
+    if (method == 1) return L"Moteur : image déjà en SDR, rendu NR Classique";
+    if (row == 45) return nullptr;
+    if (s.nrPhotometric) return L"demande la méthode de rendu NR Auto (photométrique)";
+    if (row == 53) return nr == 2 ? nullptr : L"Post-SR seulement";
+    if (row == 55) return nr == 1 ? nullptr : L"Pre-SR seulement";
+    return nullptr;
+}
+unsigned aimDotSize(int aimDot, unsigned height) noexcept {
+    if (aimDot < 1 || aimDot > 2 || height < 480) return 0;
+    return aimDot == 1 ? 3u : 5u;
+}
 
 } // namespace detail
 
@@ -304,16 +343,24 @@ using CopyFn = void* (__fastcall*)(WStr*, const WStr*);
 using InsertFn = void* (__fastcall*)(GArray*, void*, uint64_t);
 using FreeFn = void (__fastcall*)(void*);
 using AddRowFn = void (__fastcall*)(WStr*, WStr*, uint64_t, uint32_t, GArray*);
+// Pass 279: the row builder's field calls (narrow key string; key and value are released by the setter).
+struct AStr { void* block{}; };
+using AssignAFn = void* (__fastcall*)(AStr*, const char*, uint64_t);
+using SetFieldFn = void (__fastcall*)(AStr*, WStr*);
 using BuildFn = uint64_t (__fastcall*)(void*, uint64_t);
 
 struct Expect { uint32_t rva; unsigned char bytes[16]; uint32_t size; };
 constexpr uint32_t kImageSize = 0x71b0000;
 constexpr uint32_t kRvaVtable = 0x28b4ea0, kRvaVtable2 = 0x28b4e98, kVtableSlots = 42, kSlotBuild = 0xC0 / 8, kSlotApply = 0x100 / 8;
 constexpr uint32_t kRvaBuild = 0x1553550, kRvaApply = 0x1540ba0,
-    kRvaAddRow = 0x13df890, kRvaAssign = 0xc640, kRvaCopy = 0x6ec60, kRvaInsert = 0x56d9b0, kRvaFree = 0x23aa0, kRvaRowCount = 0x2e457d8;
+    kRvaAddRow = 0x13df890, kRvaAssignA = 0xdc10, kRvaSetField = 0x13d8700, kRvaAssign = 0xc640, kRvaCopy = 0x6ec60, kRvaInsert = 0x56d9b0, kRvaFree = 0x23aa0, kRvaRowCount = 0x2e457d8;
 const Expect kExpect[] = {
     {kRvaBuild, {0x88, 0x54, 0x24, 0x10, 0x55, 0x53, 0x41, 0x56, 0x48, 0x8d, 0xac, 0x24, 0x90, 0xfc, 0xff, 0xff}, 16},
     {kRvaAddRow, {0x48, 0x89, 0x5c, 0x24, 0x18, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57}, 16},
+    // Pass 279: add-row calls these for every field (0x13df96b, 0x13df978) before its commit.
+    {kRvaAssignA, {0x48, 0x89, 0x5c, 0x24, 0x18, 0x48, 0x89, 0x6c, 0x24, 0x20, 0x57, 0x48, 0x83, 0xec, 0x20, 0x49}, 16},
+    {kRvaSetField, {0x4c, 0x8b, 0xdc, 0x49, 0x89, 0x5b, 0x18, 0x49, 0x89, 0x6b, 0x20, 0x56, 0x57, 0x41, 0x54, 0x48}, 16},
+    {0x13df970, {0x48, 0x8d, 0x55, 0xbf, 0x48, 0x8d, 0x4d, 0x5f, 0xe8}, 9},
     {kRvaAssign, {0x48, 0x89, 0x5c, 0x24, 0x18, 0x48, 0x89, 0x6c, 0x24, 0x20, 0x57, 0x48, 0x83, 0xec, 0x20, 0x49}, 16},
     {kRvaCopy, {0x48, 0x89, 0x5c, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0x02, 0x48, 0x8b, 0xfa}, 16},
     {kRvaInsert, {0x40, 0x53, 0x48, 0x83, 0xec, 0x50, 0x44, 0x8b, 0x49, 0x08, 0x48, 0x8b, 0x01, 0x49, 0x8b, 0xd8}, 16},
@@ -340,6 +387,7 @@ const Expect kExpect[] = {
 using ApplyFn = uint64_t (__fastcall*)(void*, uint32_t, uint32_t, void*);
 unsigned char* gBase{};
 AssignFn gAssign{}; CopyFn gCopy{}; InsertFn gInsert{}; FreeFn gFree{}; AddRowFn gAddRow{};
+AssignAFn gAssignA{}; SetFieldFn gSetField{};
 BuildFn oBuild{}; ApplyFn oApply{};
 void* gTable[kVtableSlots]{};  // the pages' new vtable (never freed)
 Settings gShown{}; // owned by the menu thread after installation
@@ -389,7 +437,29 @@ void release(WStr& s) noexcept {
 }
 void assign(WStr& s, const wchar_t* text) noexcept { gAssign(&s, text, std::wcslen(text)); }
 
+#ifdef FC4_DIRECT_HYBRID_EXPERIMENT
+constexpr bool kNrBuild = true;
+#else
+constexpr bool kNrBuild = false;
+#endif
+// Pass 279: a field of the row being built. The add-row function keeps the
+// fields set before it (global field arrays, committed by its 0x13de270), so
+// bIsLocked goes into the same row. The options selector (C_Selector) reads
+// it into m_bIsLocked: no arrows, no change.
+void setRowField(const char* key, const wchar_t* value) noexcept {
+    AStr k; gAssignA(&k, key, std::strlen(key));
+    WStr v; assign(v, value);
+    gSetField(&k, &v); // releases both
+}
 void addSelector(uint32_t index, const wchar_t* name, const wchar_t* desc, const wchar_t* const* values, int count, int current) noexcept {
+    int row = -1;
+    const wchar_t* locked = ourRow(index, &row) ? lockReason(gShown, row, kNrBuild) : nullptr;
+    wchar_t text[1024];
+    if (locked) {
+        _snwprintf_s(text, _countof(text), _TRUNCATE, L"Indisponible : %ls. %ls", locked, desc);
+        desc = text;
+        setRowField("bIsLocked", L"1");
+    }
     WStr n, d; assign(n, name); assign(d, desc);
     GArray list{};
     for (int i = 0; i < count; ++i) {
@@ -432,8 +502,8 @@ const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus
 const wchar_t* const kNrRequest[] = {L"D\u00e9sactiv\u00e9", L"Pre-SR (exp\u00e9rimental)", L"Post-SR (exp\u00e9rimental)"};
 const wchar_t* const kNrStrength[]={L"0 %",L"25 %",L"50 %",L"75 %",L"100 %"};
 const wchar_t* const kNrLimit[]={L"5 %",L"10 %",L"20 %",L"40 %",L"60 %",L"80 %",L"100 %"};
-const wchar_t* const kNrHighlights[]={L"Forte",L"Standard",L"L\u00e9g\u00e8re"};
-const wchar_t* const kNrMethod[]={L"Classique",L"Photom\u00e9trique (exp\u00e9rimental)"};
+const wchar_t* const kNrHighlights[]={L"Forte",L"Standard",L"L\u00e9g\u00e8re",L"Aucune"};
+const wchar_t* const kNrMethod[]={L"Auto (photom\u00e9trique en HDR)",L"Classique (ancien)"};
 const wchar_t* const kNrSkin[]={L"Auto",L"0 %",L"25 %",L"50 %",L"75 %",L"100 %"};
 const wchar_t* const kNrDeferred[]={L"Direct",L"Diff\u00e9r\u00e9 (exp\u00e9rimental)"};
 const wchar_t* const kNrPasses[]={L"1 passe",L"2 passes (exp\u00e9rimental)"};
@@ -444,6 +514,7 @@ const wchar_t* const kLatewarpRequest[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
 const wchar_t* const kGrade[] = {L"Jeu d'origine", L"L\u00e9ger", L"Fort", L"R\u00e9duit"};
 const wchar_t* const kExposure[] = {L"Jeu d'origine", L"-0,5 IL", L"-0,25 IL", L"+0,25 IL", L"+0,5 IL"};
+const wchar_t* const kAimDot[] = {L"D\u00e9sactiv\u00e9", L"Point fin", L"Point moyen"};
 const wchar_t* const kPostTarget[] = {L"Image du jeu (apr\u00e8s DLSS)", L"Image finale (avec l'interface)"};
 
 void addRows() noexcept {
@@ -535,19 +606,19 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 42,L"DLSS NR - intensit\u00e9",
         L"M\u00e9lange du r\u00e9sultat NR avec l'image de r\u00e9f\u00e9rence. 0 % suspend l'inf\u00e9rence NR sans relancer le jeu. Commun aux trois m\u00e9thodes si NR actif.",kNrStrength,5,gShown.nrStrength);
     addSelector(kFirstIndex + 43,L"DLSS NR - limite de variation",
-        L"Borne maximale de correction RGB, r\u00e9duite ensemble pour limiter les changements de teinte. 10 % recommand\u00e9. 60-100 % exp\u00e9rimental. La protection lumineuse reste ind\u00e9pendante.",kNrLimit,7,gShown.nrLimit);
+        L"Borne maximale de correction RGB, r\u00e9duite ensemble pour limiter les changements de teinte. 100 % recommand\u00e9 (effet complet du mod\u00e8le). La protection lumineuse reste ind\u00e9pendante.",kNrLimit,7,gShown.nrLimit);
     addSelector(kFirstIndex + 44,L"DLSS NR - protection lumineuse",
-        L"Att\u00e9nue les corrections pr\u00e8s des hautes lumi\u00e8res natives et des hautes lumi\u00e8res produites par NR. Ne change pas la limite de variation. Protection toujours active.",kNrHighlights,3,gShown.nrHighlights);
+        L"Att\u00e9nue les corrections pr\u00e8s des hautes lumi\u00e8res natives et des hautes lumi\u00e8res produites par NR. Ne change pas la limite de variation. Aucune : pas de protection.",kNrHighlights,4,gShown.nrHighlights);
     addSelector(kFirstIndex + 45,L"DLSS NR - m\u00e9thode de rendu",
-        L"Classique ou nouveau proxy sRGB avec recomposition HDR. Exp\u00e9rimental, Enhanced/Hybride, NR Pre/Post actif. Moteur conserve Classique. Relance requise.",kNrMethod,2,gShown.nrPhotometric);
+        L"Auto : la sc\u00e8ne HDR est convertie en image affichable (sRGB) pour le mod\u00e8le, puis le r\u00e9sultat est remis en HDR. Classique : ancienne entr\u00e9e HDR brute, effet presque invisible. Relance requise.",kNrMethod,2,gShown.nrPhotometric);
     addSelector(kFirstIndex + 46,L"DLSS NR - intensit\u00e9 du mod\u00e8le",
-        L"Intensit\u00e9 interne du r\u00e9seau en mode photom\u00e9trique. Distincte du m\u00e9lange final. Relance requise.",kNrStrength,5,gShown.nrModelIntensity);
+        L"Intensit\u00e9 interne du r\u00e9seau. Distincte du m\u00e9lange final. 100 % recommand\u00e9. Relance requise.",kNrStrength,5,gShown.nrModelIntensity);
     addSelector(kFirstIndex + 47,L"DLSS NR - structure locale",
-        L"Force de la structure locale du mod\u00e8le photom\u00e9trique. Relance requise.",kNrStrength,5,gShown.nrModelStructure);
+        L"D\u00e9tails fins : occlusion, reflets, diffusion sous la peau. 50 % recommand\u00e9. Relance requise.",kNrStrength,5,gShown.nrModelStructure);
     addSelector(kFirstIndex + 48,L"DLSS NR - tonalit\u00e9 locale",
-        L"Force de la tonalit\u00e9 locale du mod\u00e8le photom\u00e9trique. Relance requise.",kNrStrength,5,gShown.nrModelTone);
+        L"\u00c9clairage et couleurs (visages, mati\u00e8res). 0 % garde les couleurs du jeu : presque aucun effet visible. 75 % recommand\u00e9. Relance requise.",kNrStrength,5,gShown.nrModelTone);
     addSelector(kFirstIndex + 49,L"DLSS NR - d\u00e9tails de la peau",
-        L"Structure de la peau, Auto ou intensit\u00e9 explicite. Mode photom\u00e9trique, effet du pilote encore exp\u00e9rimental. Relance requise.",kNrSkin,6,gShown.nrModelSkin);
+        L"Structure de la peau et des visages, Auto ou intensit\u00e9 explicite. Relance requise.",kNrSkin,6,gShown.nrModelSkin);
     addSelector(kFirstIndex + 50,L"DLSS NR - exposition du mod\u00e8le",
         L"Point blanc du proxy photom\u00e9trique. Auto mesure la luminance sur GPU, sans modifier l'exposition du jeu. Auto exp\u00e9rimental, en direct.",kNrWhite,5,gShown.nrWhitePoint);
     addSelector(kFirstIndex + 51,L"DLSS NR - transfert de d\u00e9tails",
@@ -557,7 +628,7 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 53,L"DLSS NR - r\u00e9solution du mod\u00e8le",
         L"Post-SR photom\u00e9trique : calcule le NR \u00e0 la r\u00e9solution du rendu, conserve la sortie DLSS et agrandit seulement sa correction. Pre-SR conserve sa taille native. Relance requise.",kNrResolution,2,gShown.nrResolution);
     addSelector(kFirstIndex + 54,L"DLSS NR - mod\u00e8le neuronal",
-        L"Demande de preset NGX Auto / Original / Optimized FP8. Photom\u00e9trique, disponibilit\u00e9 et effet \u00e0 qualifier. Relance requise.",kNrModelPreset,3,gShown.nrModelPreset);
+        L"Demande de preset NGX Auto / Original / Optimized FP8. Relance requise.",kNrModelPreset,3,gShown.nrModelPreset);
     addSelector(kFirstIndex + 55,L"DLSS NR - application Pre-SR",
         L"Diff\u00e9r\u00e9 : le DLSS re\u00e7oit la sc\u00e8ne originale; seul le r\u00e9sidu NR est appliqu\u00e9 ensuite. Photom\u00e9trique Pre-SR. Relance requise.",kNrDeferred,2,gShown.nrDeferredPre);
     addSelector(kFirstIndex + 56,L"DLSS NR - nombre de passes",
@@ -568,6 +639,9 @@ void addRows() noexcept {
         L"Frame Warp pour la m\u00e9thode Moteur. Ne modifie pas le r\u00e9glage Reflex classique. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpMotor);
     addSelector(kFirstIndex + 41, L"Reflex 2 - Hybride (pr\u00e9f\u00e9rence)",
         L"Ind\u00e9pendant de NR. Ne modifie pas le r\u00e9glage Reflex classique. Frame Warp en attente du raccordement cam\u00e9ra et HUD.", kLatewarpRequest, 2, gShown.latewarpHybrid);
+    // Pass 279: our own aim dot (the game's crosshair stays in the game's options).
+    addSelector(kFirstIndex + 57, L"Enhanced : point de vis\u00e9e",
+        L"Far Cry Enhanced. Petit point blanc cercl\u00e9 de noir au centre de l'\u00e9cran, en jeu seulement (pas dans les menus ni en vis\u00e9e au clic droit). \u00c0 utiliser avec le viseur du jeu d\u00e9sactiv\u00e9 dans Options > Interface. Modes DLAA et DLSS. Appliqu\u00e9 tout de suite.", kAimDot, 3, gShown.aimDot);
 }
 
 // A wrong address must end the menu, never the game.
@@ -669,6 +743,11 @@ void offerRestart() noexcept {
 }
 
 void applyOurs(int row, uint32_t value) noexcept {
+    // Pass 279: a locked row keeps its value (its selector should not move).
+    if (lockReason(gShown, row, kNrBuild)) {
+        if (!sameSettings(withValue(gShown, row, int(value)), gShown)) logLine("menu_locked_ignored row=%d value=%u", row, value);
+        return;
+    }
     const Settings next = withValue(gShown, row, int(value));
     if (sameSettings(next, gShown)) {
         if (gSettingsDirty) gSettingsDirty = !save(gShown);
@@ -694,6 +773,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     if (next.contrast != gShown.contrast || next.saturation != gShown.saturation || next.exposure != gShown.exposure)
         fc4direct::setImageGrade(contrastAmount(next.contrast), saturationAmount(next.saturation), exposureEv(next.exposure));
     if (next.vignette != gShown.vignette) fc4direct::setVignetteOff(next.vignette != 0);
+    if (next.aimDot != gShown.aimDot) fc4direct::setAimDot(aimDotSize(next.aimDot, 2160));
     if(next.nrStrength!=gShown.nrStrength||next.nrLimit!=gShown.nrLimit||next.nrHighlights!=gShown.nrHighlights||
        liveNrStrength(next)!=liveNrStrength(gShown))
         fc4direct::setNrGuardPreferences(liveNrStrength(next),next.nrLimit,next.nrHighlights);
@@ -717,6 +797,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
     else if (row == 38 || row == 39 || row == 41) logLine("menu_latewarp_preferences enhanced=%d motor=%d hybrid=%d effective=0 backend_unavailable", next.latewarpEnhanced, next.latewarpMotor, next.latewarpHybrid);
     else if (row == 36 || row == 37 || row == 40) logLine("menu_nr_preferences enhanced=%d motor=%d hybrid=%d pending_restart=%d", next.nrEnhanced, next.nrMotor, next.nrHybrid, int(gLaunchMenuHybrid));
+    else if (row == 57) logLine("menu_apply_aim_dot dot=%d", next.aimDot);
     else if (row >= 55) logLine("menu_nr_execution deferred=%d passes=%d",next.nrDeferredPre,next.nrPasses+1);
     else if (row == 54) logLine("menu_nr_model_preset requested=%d",next.nrModelPreset);
     else if (row == 53) logLine("menu_nr_resolution mode=%d",next.nrResolution);
@@ -1648,6 +1729,7 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
     fc4direct::setDepthOfFieldOff(active.dof != 0);
     fc4direct::setImageGrade(contrastAmount(active.contrast), saturationAmount(active.saturation), exposureEv(active.exposure));
     fc4direct::setVignetteOff(active.vignette != 0);
+    fc4direct::setAimDot(aimDotSize(active.aimDot, 2160));
     HMODULE fc64 = GetModuleHandleW(L"FC64.dll");
     if (!fc64) { logLine("menu_skipped no_fc64"); return S_FALSE; }
     gBase = reinterpret_cast<unsigned char*>(fc64);
@@ -1670,6 +1752,8 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
     gInsert = reinterpret_cast<InsertFn>(gBase + kRvaInsert);
     gFree = reinterpret_cast<FreeFn>(gBase + kRvaFree);
     gAddRow = reinterpret_cast<AddRowFn>(gBase + kRvaAddRow);
+    gAssignA = reinterpret_cast<AssignAFn>(gBase + kRvaAssignA);
+    gSetField = reinterpret_cast<SetFieldFn>(gBase + kRvaSetField);
     oBuild = reinterpret_cast<BuildFn>(gBase + kRvaBuild);
     oApply = reinterpret_cast<ApplyFn>(gBase + kRvaApply);
     for (uint32_t i = 0; i < kVtableSlots; ++i) gTable[i] = table[i];
