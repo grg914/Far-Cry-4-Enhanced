@@ -1424,3 +1424,16 @@ warped) and `warp_framewarp_pass_test` (WARP: scene/UI split, HUD alpha,
 noise ignored, depth sampling, zero motion, both publish paths).
 Limits of this first version: translucent HUD pixels become opaque UI,
 disocclusion at the screen edges is filled by NGX, no translation warp.
+
+## Pass 290 — 240 fps cap in menus, first clean-up (2026-12-15)
+
+Trial 2026-12-15 19:49: the game's menus and loading screens ran at ~1100
+fps (`frame_ms_avg=0.91`), full GPU load and one CPU core busy for nothing.
+`menu_pacing.hpp`: when the work between two Presents stays under 2.5 ms for
+60 frames in a row (gameplay at 4K is never near 400 fps), Present is delayed
+to 240 fps (high-resolution waitable timer); one slower frame leaves the cap
+at once. Main and lite (mode Désactivé) paths, main chain only. Log
+`menu_cap on n= work_ms=` (first 8). Test `menu_pacing_test`.
+
+Clean-up: `docs/archive/` (2.1 MB copy of the pre-direct main, unreferenced)
+and the unused `noteLoadTwins` removed.

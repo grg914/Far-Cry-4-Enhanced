@@ -14,6 +14,7 @@
 #include "framewarp_live.hpp"
 #include "framewarp_pass.hpp"
 #include "framewarp_input.hpp"
+#include "menu_pacing.hpp"
 #include "../private-ngx/latewarp_parameter_contract.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include "../native-runtime/final_post.hpp"
@@ -529,7 +530,7 @@ struct Render {
     bool sceneStarted{}; // main depth was bound this frame (jitter scope "scene")
     // DLSS Quality: the bound target is a texture created at render scale.
     bool targetScaled{}, vpScaledSubmitted{};
-    bool currentNeedsFull{}; unsigned loadTwinLines{}, scissorLines{}; // DLSS: the bound pixel shader loads texels at full-size coordinates (Pass 222)
+    bool currentNeedsFull{}; unsigned scissorLines{}; // DLSS: the bound pixel shader loads texels at full-size coordinates (Pass 222)
     bool targetFull{}; // the bound target is a full-size (display or half) texture kept at its size
     UINT targetW{}, targetH{};             // real size of the bound target
     D3D11_RECT scissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
@@ -3450,15 +3451,6 @@ void oPSSetShaderResourcesNoHook(UINT slot, ID3D11ShaderResourceView* v) noexcep
 }
 void swapSmallViews() noexcept;
 void swapFullViews() noexcept;
-void noteLoadTwins() noexcept {
-    if (!gR->swappedMask || gR->loadTwinLines >= 16) return;
-    static std::unordered_map<const void*, bool> told;
-    if (!told.emplace(gR->currentPS, true).second) return;
-    ++gR->loadTwinLines;
-    uint32_t id = 0;
-    { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(gR->currentPS); if (it != gPsId.end()) id = it->second; }
-    char line[96]; std::snprintf(line, sizeof(line), "quality_load_twins ps=%08x views=0x%x\r\n", id, gR->swappedMask); logRaw(line);
-}
 // ---------------------------------------------------------------- DLSS: screen-size constants (Pass 224)
 // Scene passes drawn into render-scale targets compute texel positions from the
 // game's screen-size constants (pairs W,H or 1/W,1/H for display and half size).
@@ -5509,6 +5501,33 @@ bool liteOwns(IDXGISwapChain* chain) noexcept {
     ReleaseSRWLockExclusive(&liteLock);
     return own;
 }
+// Pass 290: 240 fps cap in menus and loading screens (menu_pacing.hpp).
+// Called on the render thread just before the real Present of the main chain.
+fc4pace::MenuCap gMenuCap;
+LARGE_INTEGER gPaceFreq{}, gPaceRelease{};
+HANDLE gPaceTimer{};
+unsigned gPaceLogged{};
+void menuPace() noexcept {
+    LARGE_INTEGER now{};
+    if (!gPaceFreq.QuadPart && !QueryPerformanceFrequency(&gPaceFreq)) return;
+    if (!QueryPerformanceCounter(&now)) return;
+    if (gPaceRelease.QuadPart) {
+        const double work = double(now.QuadPart - gPaceRelease.QuadPart) * 1000.0 / double(gPaceFreq.QuadPart);
+        const unsigned before = gMenuCap.entries();
+        const double wait = gMenuCap.wait(work);
+        if (gMenuCap.entries() != before && gPaceLogged < 8) {
+            ++gPaceLogged;
+            char line[80]; std::snprintf(line, sizeof(line), "menu_cap on n=%u work_ms=%.2f\r\n", gMenuCap.entries(), work); logRaw(line);
+        }
+        if (wait > 0.05) {
+            if (!gPaceTimer) gPaceTimer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /*HIGH_RESOLUTION*/, TIMER_ALL_ACCESS);
+            LARGE_INTEGER due{}; due.QuadPart = -LONGLONG(wait * 10000.0); // 100 ns units, relative
+            if (gPaceTimer && SetWaitableTimer(gPaceTimer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(gPaceTimer, 20);
+            else if (wait >= 1.0) Sleep(DWORD(wait));
+        }
+    }
+    QueryPerformanceCounter(&gPaceRelease);
+}
 HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags) {
     const bool outer = !tInside;
     if(flags&DXGI_PRESENT_TEST){Inside inside;return oPresent(chain,sync,flags);}
@@ -5528,6 +5547,7 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
         drawAimDot(chain,gLiteDevice.Get(),c.Get(),true); // Pass 282: mode Désactivé too
         drawMeter(chain,gLiteDevice.Get(),c.Get(),-1);
         // Reflex stays on the device it started on.
+        if(primary)menuPace(); // Pass 290
         const bool marks=tracking&&(!reflex::tried||reflex::device.Get()==gLiteDevice.Get())&&reflex::begin(chain);
         HRESULT hr;
         const bool ours=primary&&presentOurs(chain,gLiteDevice.Get(),c.Get(),sync,flags,hr);
@@ -5545,6 +5565,7 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
     // Reflex markers are also sent with Reflex off, to measure PC latency for comparison.
     const bool lowLatency = outer && owner() && gR && gR->lastChain==chain && gR->lastChainOurs && !gDead.load(std::memory_order_relaxed);
     Inside inside; // DXGI composition, overlays and Auto HDR run inside: never observed
+    if (lowLatency) menuPace(); // Pass 290: menus only, never gameplay
     const bool marks = lowLatency && reflex::begin(chain);
     // Pass 269: our Direct3D 12 chain (menu "affichage DX12") for the bound device's chain.
     HRESULT hr;
