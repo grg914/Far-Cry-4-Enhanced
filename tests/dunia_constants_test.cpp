@@ -1,5 +1,5 @@
 #include <string_view>
-#include "dunia_conversion.hpp"
+#include "dunia_latewarp.hpp"
 #include "../native-runtime/fc4_camera_fields.hpp"
 #include <cassert>
 #include <cmath>
@@ -159,6 +159,31 @@ int main(){
     assert(liveCamera.previousWorldToView[3].x==-2&&liveEvidence.nearPlane>0);
     assert(assembleDuniaFrameConstants(liveRaw,c,liveCamera,liveEvidence,out)==A::ready);
     assert(out.mvecScale.x==1&&out.mvecScale.y==1&&std::abs(out.jitterOffset.x+.375f)<1e-6f);
+    // Reuse the exact existing Dunia fixture, including inverse projection,
+    // previous-origin validation and nonzero raster jitter. The new pair
+    // uses the two current transforms, NOT the engine's prior-frame pose.
+    {
+        const auto rendered=cameraWords;
+        auto target=rendered;
+        target[32]=3.f;target[107]=3.f;target[143]=-3.f;
+        CameraTransforms pair{};
+        assert(deriveDuniaLatewarpPair(rendered,target,64,36,pair));
+        assert(pair.previousWorldToView[3].x==0&&pair.worldToView[3].x==-3);
+        assert(pair.viewToClip[2].w==-1&&pair.previousViewToClip[2].w==-1);
+        assert(pair.viewToClip[2].x==0&&pair.viewToClip[2].y==0);
+        fc4direct::QualifiedWarpMatrices matrices{};
+        assert(packDuniaLatewarp(rendered,target,64,36,matrices));
+        assert(matrices.targetView[12]==-3 && matrices.renderedView[12]==0 &&
+               matrices.targetView[3]==0 && matrices.targetProjection[11]==-1 &&
+               matrices.targetProjection[8]==0 && matrices.targetProjection[9]==0 &&
+               matrices.renderedProjection==matrices.targetProjection);
+        auto invalid=target;invalid[107]=4.f;
+        assert(!packDuniaLatewarp(rendered,invalid,64,36,matrices)&&matrices.targetView[12]==-3);
+        assert(!deriveDuniaLatewarpPair(rendered,invalid,64,36,pair)&&pair.worldToView[3].x==-3);
+        invalid=target;invalid[208]=65;
+        assert(!deriveDuniaLatewarpPair(rendered,invalid,64,36,pair));
+        assert(deriveDuniaLatewarpPair(rendered,rendered,64,36,pair)&&pair.worldToView[3].x==0);
+    }
     // Private viewport candidate selection: the native motion matrix
     // distinguishes equal-jitter cameras with different previous poses.
     {

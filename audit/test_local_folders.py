@@ -14,7 +14,11 @@ def read(name):
 class LocalFolders(unittest.TestCase):
     def test_scripts_use_single_work_folder(self):
         paths = read('fc4_paths.ps1')
-        self.assertIn("Join-Path $env:LOCALAPPDATA 'FarCry4Enhanced'", paths)
+        self.assertIn("[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)", paths)
+        self.assertIn("Join-Path $local 'FarCry4Enhanced'", paths)
+        mods = read('fc4e_mods.ps1')
+        self.assertIn("[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)", mods)
+        self.assertIn("Join-Path $local 'FarCry4Enhanced'", mods)
         build = read('build_private_proxy.ps1')
         self.assertIn(". (Join-Path $PSScriptRoot 'fc4_paths.ps1')", build)
         self.assertIn('$work = Ensure-Directory (Get-FC4WorkRoot)', build)
@@ -30,6 +34,28 @@ class LocalFolders(unittest.TestCase):
         self.assertIn("'FarCry4Enhanced\\corpus\\'", corpus)
         for text in (paths, build, run, read('clean_local_folders.ps1')):
             self.assertTrue(text.isascii())  # Windows PowerShell 5.1 reads BOM-less files as ANSI
+
+    def test_private_presentation_preflight(self):
+        graph = read("CMakeLists.txt")
+        self.assertIn('COMMAND "$<TARGET_FILE:warp_direct_dlaa_test>" native', graph)
+        self.assertNotIn('COMMAND "$<TARGET_FILE:warp_dx12_present_test>"', graph)
+        self.assertIn('--no-tests=error -R "^native_warp_(dx12_present|directcomposition)$"', graph)
+        self.assertIn('warp_dx12_present_test warp_dcomp_test', graph)
+        self.assertIn("optional API preflight may skip", read("build_private_proxy.ps1"))
+        self.assertIn('native_warp_dx12_present native_warp_directcomposition PROPERTIES SKIP_RETURN_CODE 77',
+                      (ROOT / "native-runtime/CMakeLists.txt").read_text(encoding="utf-8"))
+
+    def test_runtime_inventory_is_not_an_sdk_replacement(self):
+        build = read('build_private_proxy.ps1')
+        run = read('run_direct_dlaa.ps1')
+        self.assertIn("$runtimeDirectory=Join-Path $NgxSdkRoot 'lib\\Windows_x86_64\\rel'", build)
+        self.assertIn("Copy-FC4LocalRuntimeInventory $NeuralRuntimeDir $runtimeDirectory", build)
+        self.assertLess(build.index('Copy-FC4LocalRuntimeInventory $NeuralRuntimeDir'), build.index('$directReceipt = [ordered]'))
+        self.assertIn("local_runtime_execution_qualified", build)
+        self.assertIn("$NeuralRuntimeDir=$runtime", run)
+        self.assertNotIn("Join-Path $Build 'runtime-source'", run)
+        self.assertIn("New-FC4RuntimePair $warpRuntime", run)
+        self.assertNotIn('FC4_ENHANCED_NGX_RUNTIME = $NeuralRuntimeDir', run)
 
     def test_cleanup_touches_only_project_folders(self):
         clean = read('clean_local_folders.ps1')

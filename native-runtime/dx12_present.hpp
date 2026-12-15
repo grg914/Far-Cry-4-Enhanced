@@ -15,6 +15,7 @@
 // scene) stays at paper white.
 #include <d3d11.h>
 #include <dxgi.h>
+#include <cstdint>
 
 namespace fc4native {
 
@@ -27,18 +28,64 @@ struct DisplayOptions {
 
 // The full runtime's compose pass (tone mapping) inputs and output, copied
 // this frame. All optional: without them the picture is SDR in HDR.
+// Frame-local provenance for the source producer. No COM ownership or
+// capability claim; the render-thread owner retains the actual textures.
+// Frame zero is valid, but an empty/pending/failed stamp is never usable.
+struct HdrSourceStamp {
+    const void* chain{};
+    std::uint64_t frame{};
+    bool pending{},complete{};
+    void clear() noexcept {*this={};}
+    void begin(const void* owner,std::uint64_t id) noexcept {
+        clear();if(owner){chain=owner;frame=id;pending=true;}
+    }
+    bool finish(const void* owner,std::uint64_t id,bool issuedAndCopied) noexcept {
+        if(!pending||!issuedAndCopied||!owner||owner!=chain||id!=frame){clear();return false;}
+        pending=false;complete=true;return true;
+    }
+    bool matches(const void* owner,std::uint64_t id)const noexcept {
+        return complete&&!pending&&owner&&owner==chain&&id==frame;
+    }
+};
+// Only a same-frame exact compose -> Final Blit join can replace a small
+// SDR reference. This is still the existing approximate HUD discriminator,
+// not a separated alpha layer or a color-space/Frame Warp qualification.
+inline bool hdrFinalReferenceCandidate(const HdrSourceStamp& stamp,
+    const void* chain,std::uint64_t frame,const void* compose,const void* source,
+    const void* destination,const void* backbuffer,unsigned sw,unsigned sh,
+    unsigned dw,unsigned dh,bool exactJoin,bool overwriteState) noexcept {
+    return stamp.matches(chain,frame)&&compose&&compose==source&&destination&&
+        destination==backbuffer&&source!=destination&&sw&&sh&&dw&&dh&&
+        sw<=dw&&sh<=dh&&(sw<dw||sh<dh)&&exactJoin&&overwriteState;
+}
 struct HdrSources {
     ID3D11ShaderResourceView* scene{}; // linear HDR scene the game tone-maps (compose t0)
     ID3D11ShaderResourceView* bloom{}; // bloom added before tone mapping (compose t2)
     ID3D11ShaderResourceView* sdr{};   // compose output, before the interface (compose RT0)
 };
 
+// Only a failed HWND creation with no returned chain may select the
+// composition fallback. No release or alteration of the game's chain.
+inline bool dx12CompositionFallback(HRESULT hr,bool returnedChain) noexcept {
+    // The 2026-12-13 trial refused the HWND chain (the game's own chain owns
+    // the window); the exact code was not logged. Accept the refusal codes
+    // DXGI documents for a window already in use or a flip chain it will not
+    // create there; never a device loss or a bad descriptor.
+    return !returnedChain&&(hr==E_ACCESSDENIED||hr==DXGI_ERROR_ACCESS_DENIED||
+        hr==DXGI_ERROR_INVALID_CALL||hr==DXGI_ERROR_UNSUPPORTED);
+}
+constexpr bool presenterFenceReached(std::uint64_t done,std::uint64_t target) noexcept {
+    return done != UINT64_MAX && done >= target;
+}
 struct PresenterStats {
     unsigned long long frames{}, hdrFrames{}, expandedFrames{};
     unsigned width{}, height{};
     int format{};          // DXGI_FORMAT of our chain
-    bool tearing{}, displayHdr{};
+    bool tearing{}, displayHdr{}, composition{};
     float paperNits{}, peakNits{}, maxLuminance{};
+    // Successful frames only, interval since stats(). Not input-to-photon latency.
+    double waitMs{}, swapMs{}, maxMs{};
+    unsigned samples{};
     double copyMs{};       // CPU time spent in present(), averaged since the last stats() call
 };
 
@@ -56,9 +103,17 @@ public:
     // of our Present. The decision to start is taken once.
     HRESULT present(IDXGISwapChain* game, ID3D11Device* device, ID3D11DeviceContext* context, UINT sync, UINT flags,
                     const DisplayOptions& options, const HdrSources* sources) noexcept;
+#ifdef FC4_TEST_HWND_DENIED
+    bool readHdrSample(float& red) noexcept;
+#endif
     bool running() const noexcept;
+    bool hdrActive() const noexcept;
+    // Detach only our own composition visual when alternate output is off.
+    void suspend() noexcept;
     // Why the presenter is not running ("" while it runs or before the first frame).
     const char* reason() const noexcept;
+    HRESULT failureResult() const noexcept;
+    HRESULT initialSwapChainResult() const noexcept;
     PresenterStats stats() noexcept;
 };
 

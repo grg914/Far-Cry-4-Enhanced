@@ -32,7 +32,13 @@
 //              0x26cfb00): +0x10 SkipMips, +0x14 AlwaysMip0Loading.
 //              Two such objects in the dump (both written here).
 #include "enhanced_menu.hpp"
+#include "nr_hdr_guard_policy.hpp"
+#include "nr_model_policy.hpp"
+#ifdef _WIN32
 #include "direct_dlaa_runtime.hpp"
+#include <shlobj.h>
+#endif
+#include "../neural-rendering/nr_menu_selection.hpp"
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
@@ -40,6 +46,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <mutex>
 
 namespace fc4menu {
 namespace detail {
@@ -50,15 +57,133 @@ bool ourRow(uint32_t index, int* row) noexcept {
     return true;
 }
 
+namespace {
+struct SettingField { const char* key; int Settings::* member; int maximum; };
+constexpr SettingField kFields[] = {
+    {"dlss_mode", &Settings::mode, 5},
+    {"dlss_preset", &Settings::preset, 3},
+    {"reflex", &Settings::reflex, 2},
+    {"counter", &Settings::counter, 3},
+    {"af16", &Settings::af, 1},
+    {"stream", &Settings::stream, 2},
+    {"mip0", &Settings::mip0, 1},
+    {"detail", &Settings::detail, 2},
+    {"sharp", &Settings::sharp, 2},
+    {"lod", &Settings::lod, 2},
+    {"vegetation", &Settings::vegetation, 2},
+    {"shadows", &Settings::shadows, 2},
+    {"sharpen", &Settings::sharpen, 2},
+    {"vibrance", &Settings::vibrance, 2},
+    {"fov", &Settings::fov, 4},
+    {"a2c", &Settings::a2c, 1},
+    {"dof", &Settings::dof, 1},
+    {"post_final", &Settings::postFinal, 1},
+    {"density", &Settings::density, 2},
+    {"world", &Settings::world, 2},
+    {"blood", &Settings::blood, 2},
+    {"hd_textures", &Settings::hdTextures, 1},
+    {"weapon_fov", &Settings::weaponFov, 5},
+    {"ads_sens", &Settings::adsSens, 5},
+    {"ads_zoom", &Settings::adsZoom, 3},
+    {"water", &Settings::water, 1},
+    {"dx12", &Settings::dx12, 1},
+    {"hdr", &Settings::hdr, 1},
+    {"hdr_white", &Settings::hdrWhite, 6},
+    {"dlss_route", &Settings::route, 2},
+    {"contrast", &Settings::contrast, 3},
+    {"saturation", &Settings::saturation, 3},
+    {"exposure", &Settings::exposure, 4},
+    {"vignette", &Settings::vignette, 1},
+    {"lighting", &Settings::lighting, 1},
+    {"water_color", &Settings::waterColor, 1},
+    {"nr_enhanced", &Settings::nrEnhanced, 2},
+    {"nr_motor", &Settings::nrMotor, 2},
+    {"latewarp_enhanced", &Settings::latewarpEnhanced, 1},
+    {"latewarp_motor", &Settings::latewarpMotor, 1},
+    {"nr_hybrid", &Settings::nrHybrid, 2},
+    {"latewarp_hybrid", &Settings::latewarpHybrid, 1},
+    {"nr_strength", &Settings::nrStrength, 4},
+    {"nr_limit", &Settings::nrLimit, 6},
+    {"nr_highlights", &Settings::nrHighlights, 2},
+    {"nr_photometric", &Settings::nrPhotometric, 1},
+    {"nr_model_intensity", &Settings::nrModelIntensity, 4},
+    {"nr_model_structure", &Settings::nrModelStructure, 4},
+    {"nr_model_tone", &Settings::nrModelTone, 4},
+    {"nr_model_skin", &Settings::nrModelSkin, 5},
+    {"nr_white_point", &Settings::nrWhitePoint, 4},
+    {"nr_detail_transfer", &Settings::nrDetailTransfer, 4},
+    {"nr_color_transfer", &Settings::nrColorTransfer, 4},
+    {"nr_resolution", &Settings::nrResolution, 1},
+    {"nr_model_preset", &Settings::nrModelPreset, 2},
+    {"nr_deferred_pre", &Settings::nrDeferredPre, 1},
+    {"nr_passes", &Settings::nrPasses, 1}
+};
+static_assert(sizeof(kFields)/sizeof(kFields[0]) == kRows, "every menu row must persist");
+}
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 1, 2, 2, 2, 1, 5, 5, 3, 1, 1, 1, 5, 1, 3, 3, 4, 1, 1, 1};
-    if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
-    int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af, &s.stream, &s.mip0, &s.detail, &s.sharp,
-        &s.lod, &s.vegetation, &s.shadows, &s.sharpen, &s.vibrance, &s.fov, &s.a2c, &s.dof, &s.postFinal, &s.density, &s.world, &s.blood, &s.hdTextures,
-        &s.weaponFov, &s.adsSens, &s.adsZoom, &s.water, &s.dx12, &s.hdr, &s.hdrWhite, &s.route,
-        &s.contrast, &s.saturation, &s.exposure, &s.vignette, &s.lighting, &s.waterColor};
-    *fields[row] = value;
+    if (row >= 0 && row < kRows && value >= 0 && value <= kFields[row].maximum)
+        s.*(kFields[row].member) = value;
     return s;
+}
+bool sameSettings(const Settings& a, const Settings& b) noexcept {
+    for (const auto& f : kFields) if (a.*(f.member) != b.*(f.member)) return false;
+    return true;
+}
+// Bounded ASCII keys/decimal values; accept BOM, CRLF/LF, whitespace,
+// and old partial files. Invalid values never override launcher defaults.
+unsigned parseSettings(const char* data, size_t length, Settings& out) noexcept {
+    if (!data || !length || length > 16384 || std::memchr(data, 0, length)) return 0;
+    Settings next = out;
+    unsigned recognized = 0;
+    uint64_t seen = 0;
+    size_t pos = length >= 3 && static_cast<unsigned char>(data[0]) == 0xef &&
+        static_cast<unsigned char>(data[1]) == 0xbb && static_cast<unsigned char>(data[2]) == 0xbf ? 3 : 0;
+    const auto space = [](char c) { return c == ' ' || c == '\t'; };
+    while (pos < length) {
+        size_t a = pos;
+        while (pos < length && data[pos] != '\r' && data[pos] != '\n') ++pos;
+        size_t b = pos;
+        while (pos < length && (data[pos] == '\r' || data[pos] == '\n')) ++pos;
+        while (a < b && space(data[a])) ++a;
+        while (b > a && space(data[b-1])) --b;
+        if (a == b || data[a] == ';' || data[a] == '#' || data[a] == '[') continue;
+        size_t eq = a;
+        while (eq < b && data[eq] != '=') ++eq;
+        if (eq == b) continue;
+        size_t keyEnd = eq;
+        while (keyEnd > a && space(data[keyEnd-1])) --keyEnd;
+        size_t v = eq + 1;
+        while (v < b && space(data[v])) ++v;
+        for (unsigned i = 0; i < kRows; ++i) {
+            const auto& f = kFields[i];
+            if (keyEnd-a != std::strlen(f.key) || std::memcmp(data+a, f.key, keyEnd-a)) continue;
+            int value = 0; bool valid = v < b;
+            for (size_t j = v; valid && j < b; ++j) {
+                if (data[j] < '0' || data[j] > '9') { valid = false; break; }
+                value = value * 10 + (data[j]-'0');
+                if (value > f.maximum) valid = false;
+            }
+            if (valid) {
+                next.*(f.member) = value;
+                if (!(seen & (uint64_t(1) << i))) { seen |= uint64_t(1) << i; ++recognized; }
+            }
+            break;
+        }
+    }
+    out = next;
+    return recognized;
+}
+size_t formatSettings(const Settings& s, char* text, size_t capacity) noexcept {
+    if (!text || !capacity) return 0;
+    size_t used = 0;
+    for (const auto& f : kFields) {
+        const int value = s.*(f.member);
+        if (value < 0 || value > f.maximum) return 0;
+        const int n = std::snprintf(text+used, capacity-used, "%s=%d\r\n", f.key, value);
+        if (n <= 0 || size_t(n) >= capacity-used) return 0;
+        used += size_t(n);
+    }
+    return used;
 }
 
 float streamBudget(int stream) noexcept { return stream == 1 ? 0.006f : stream == 2 ? 0.012f : 0.f; }
@@ -89,7 +214,8 @@ float zoomedFov(float gameDegrees, float zoom) noexcept {
     return 2.f * std::atan(std::tan(gameDegrees * 0.5f * rad) / zoom) / rad;
 }
 int waterScale(int water) noexcept { return water == 1 ? 2 : 1; }
-float hdrPaperNits(int hdrWhite) noexcept { return hdrWhite >= 1 && hdrWhite <= 5 ? 50.f + 50.f * float(hdrWhite) : 0.f; }
+// 6 = 400 nits (owner's Odyssey G70B, HDR400): white as bright as the screen's peak.
+float hdrPaperNits(int hdrWhite) noexcept { return hdrWhite >= 1 && hdrWhite <= 5 ? 50.f + 50.f * float(hdrWhite) : hdrWhite == 6 ? 400.f : 0.f; }
 float sharpenAmount(int sharpen) noexcept { return sharpen == 1 ? 0.35f : sharpen == 2 ? 0.7f : 0.f; }
 float vibranceAmount(int vibrance) noexcept { return vibrance == 1 ? 0.15f : vibrance == 2 ? 0.3f : 0.f; }
 float contrastAmount(int contrast) noexcept { return contrast == 1 ? 0.1f : contrast == 2 ? 0.2f : contrast == 3 ? -0.1f : 0.f; }
@@ -115,6 +241,8 @@ float groupFactor(Group g, int value, int field) noexcept {
 
 } // namespace detail
 
+#ifdef _WIN32
+
 namespace {
 using namespace detail;
 
@@ -125,22 +253,21 @@ using namespace detail;
 // is also taken from USERPROFILE or from the log path (inside FarCry4Enhanced).
 void logLine(const char* fmt, ...) noexcept;
 bool workFolder(wchar_t* path, size_t cap, const char** from) noexcept {
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", path, DWORD(cap));
-    if (n && n + 48 < cap && path[1] == L':') { wcscat_s(path, cap, L"\\FarCry4Enhanced"); *from = "localappdata"; return true; }
-    n = GetEnvironmentVariableW(L"USERPROFILE", path, DWORD(cap));
-    if (n && n + 64 < cap && path[1] == L':') { wcscat_s(path, cap, L"\\AppData\\Local\\FarCry4Enhanced"); *from = "userprofile"; return true; }
-    n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", path, DWORD(cap));
-    if (n && n < cap && path[1] == L':') {
-        static const wchar_t kName[] = L"\\FarCry4Enhanced\\";
-        for (wchar_t* at = path; *at; ++at)
-            if (!_wcsnicmp(at, kName, 17)) { at[16] = 0; *from = "log"; return true; }
-    }
-    return false;
+    // Use the Windows known folder, including redirected profiles. Ubisoft
+    // can relaunch without the environment inherited from the launcher.
+    wchar_t local[MAX_PATH]{};
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, local))) return false;
+    const size_t n = std::wcslen(local);
+    if (n < 3 || n + 48 >= cap || local[1] != L':') return false;
+    wcscpy_s(path, cap, local);
+    wcscat_s(path, cap, L"\\FarCry4Enhanced");
+    *from = "knownfolder";
+    return true;
 }
 bool settingsPath(wchar_t* path, size_t cap) noexcept {
     const char* from = "none";
     if (!workFolder(path, cap, &from) || std::wcslen(path) + 24 >= cap) return false;
-    CreateDirectoryW(path, nullptr);  // usually exists (work folder)
+    if (!CreateDirectoryW(path, nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
     wcscat_s(path, cap, L"\\fc4-enhanced-menu.ini");
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true)) {
@@ -215,7 +342,17 @@ unsigned char* gBase{};
 AssignFn gAssign{}; CopyFn gCopy{}; InsertFn gInsert{}; FreeFn gFree{}; AddRowFn gAddRow{};
 BuildFn oBuild{}; ApplyFn oApply{};
 void* gTable[kVtableSlots]{};  // the pages' new vtable (never freed)
-Settings gShown{};            // values shown in the rows and saved
+Settings gShown{}; // owned by the menu thread after installation
+// Snapshot once per scan. Never hold this lock during engine calls, IO or SEH.
+std::mutex gScanLock;
+Settings gPublished{}, gScanSettings{};
+void publishScanSettings(const Settings& settings) noexcept {
+    std::lock_guard<std::mutex> lock(gScanLock);
+    gPublished = settings;
+}
+std::atomic<bool> gSettingsDirty{false}; // UI writes; restart worker checks before relaunch
+bool gRestartPending{};       // UI thread, process the whole Apply batch before offering restart
+ULONGLONG gNextSaveRetry{};    // bounded retry on UI update
 int gLaunchMode = 0;          // DLSS mode this launch runs with
 int gLaunchAf = 0;            // anisotropic filtering this launch runs with
 int gLaunchMip0 = 0;          // AlwaysMip0Loading this launch started with
@@ -223,6 +360,11 @@ int gLaunchHd = 0;            // HD textures (patch_hd) this launch started with
 int gLaunchDx12 = 0;          // Pass 269: Direct3D 12 presentation this launch started with
 int gLaunchLighting = 0;      // Pass 273: Golden Path lighting / water packages (patch_hd) this launch started with
 int gLaunchWaterColor = 0;
+bool gLaunchDiagnostic = false;
+int gLaunchNr = 0, gLaunchNrPhotometric = 0, gLaunchNrResolution = 0;
+int gLaunchNrModelPreset=0,gLaunchNrDeferred=0,gLaunchNrPasses=0;
+std::uint32_t gLaunchModelTuning=36u;
+bool gLaunchMenuHybrid = false;
 int gLaunchRoute = 0;         // Pass 271: DLSS method this launch runs with
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
@@ -270,8 +412,21 @@ const wchar_t* const kAdsZoom[] = {L"Jeu d'origine", L"x1,25", L"x1,5", L"x2"};
 const wchar_t* const kWater[] = {L"Jeu d'origine", L"Haute (x2)"};
 const wchar_t* const kHd[] = {L"Jeu d'origine", L"Activ\u00e9"};
 const wchar_t* const kOnOff[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9"};
-const wchar_t* const kHdrWhite[] = {L"Comme Windows", L"100 nits", L"150 nits", L"200 nits", L"250 nits", L"300 nits"};
-const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)"};
+const wchar_t* const kHdrWhite[] = {L"Comme Windows", L"100 nits", L"150 nits", L"200 nits", L"250 nits", L"300 nits", L"400 nits"};
+const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)", L"Hybride (exp\u00e9rimental)"};
+// Preferences only, deliberately not advertised as available inference.
+const wchar_t* const kNrRequest[] = {L"D\u00e9sactiv\u00e9", L"Pre-SR (exp\u00e9rimental)", L"Post-SR (exp\u00e9rimental)"};
+const wchar_t* const kNrStrength[]={L"0 %",L"25 %",L"50 %",L"75 %",L"100 %"};
+const wchar_t* const kNrLimit[]={L"5 %",L"10 %",L"20 %",L"40 %",L"60 %",L"80 %",L"100 %"};
+const wchar_t* const kNrHighlights[]={L"Forte",L"Standard",L"L\u00e9g\u00e8re"};
+const wchar_t* const kNrMethod[]={L"Classique",L"Photom\u00e9trique (exp\u00e9rimental)"};
+const wchar_t* const kNrSkin[]={L"Auto",L"0 %",L"25 %",L"50 %",L"75 %",L"100 %"};
+const wchar_t* const kNrDeferred[]={L"Direct",L"Diff\u00e9r\u00e9 (exp\u00e9rimental)"};
+const wchar_t* const kNrPasses[]={L"1 passe",L"2 passes (exp\u00e9rimental)"};
+const wchar_t* const kNrModelPreset[]={L"Auto",L"Original",L"Optimized FP8 (exp\u00e9rimental)"};
+const wchar_t* const kNrResolution[]={L"Native (Pre/Post)",L"R\u00e9solution du rendu (Post-SR)"};
+const wchar_t* const kNrWhite[]={L"Fixe (1,0)",L"Auto (exp\u00e9rimental)",L"Fixe (0,5)",L"Fixe (2,0)",L"Fixe (4,0)"};
+const wchar_t* const kLatewarpRequest[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9 (en attente)"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
 const wchar_t* const kGrade[] = {L"Jeu d'origine", L"L\u00e9ger", L"Fort", L"R\u00e9duit"};
 const wchar_t* const kExposure[] = {L"Jeu d'origine", L"-0,5 IL", L"-0,25 IL", L"+0,25 IL", L"+0,5 IL"};
@@ -279,10 +434,10 @@ const wchar_t* const kPostTarget[] = {L"Image du jeu (apr\u00e8s DLSS)", L"Image
 
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
-        L"Far Cry Enhanced. DLAA, DLSS Super Resolution ou D\u00e9sactiv\u00e9 (rendu d'origine, sans compteur ni Reflex). Pris en compte au prochain lancement du jeu.", kModes, 6, gShown.mode);
+        L"Far Cry Enhanced. DLAA, DLSS Super Resolution ou D\u00e9sactiv\u00e9 (rendu d'origine, Reflex classique et compteur ind\u00e9pendants). Pris en compte au prochain lancement du jeu.", kModes, 6, gShown.mode);
     // Pass 271: second DLSS method, the engine's own lower resolution (idea from FarCry4-DLSS, MIT).
     addSelector(kFirstIndex + 29, L"Enhanced : m\u00e9thode DLSS",
-        L"Far Cry Enhanced. Enhanced : effets du jeu en pleine r\u00e9solution, qualit\u00e9 maximale. Moteur : le jeu dessine lui-m\u00eame en plus petit, effets compris ; plus rapide, interface nette. Sans effet en DLAA. Pris en compte au prochain lancement du jeu.", kRoute, 2, gShown.route);
+        L"Far Cry Enhanced. Enhanced : effets du jeu en pleine r\u00e9solution, qualit\u00e9 maximale. Moteur : le jeu dessine lui-m\u00eame en plus petit, effets compris ; plus rapide, interface nette. Hybride : backend D3D12 sur le rendu Enhanced, Qualit\u00e9 seulement, lancement priv\u00e9 autoris\u00e9. Sans effet en DLAA. Pris en compte au prochain lancement du jeu.", kRoute, 3, gShown.route);
     addSelector(kFirstIndex + 1, L"Enhanced : preset DLSS",
         L"Far Cry Enhanced. Mod\u00e8le DLSS. Appliqu\u00e9 tout de suite.", kPresets, 4, gShown.preset);
     addSelector(kFirstIndex + 2, L"Enhanced : NVIDIA Reflex",
@@ -316,7 +471,7 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 16, L"Enhanced : flou de profondeur",
         L"Far Cry Enhanced. Supprime le flou du d\u00e9cor (lointain, vis\u00e9e, cin\u00e9matiques). Modes DLAA et DLSS. Appliqu\u00e9 tout de suite.", kDof, 2, gShown.dof);
     addSelector(kFirstIndex + 17, L"Enhanced : nettet\u00e9 et vibrance sur",
-        L"Far Cry Enhanced. Image du jeu : avant l'interface, sur la sortie du DLSS/DLAA. Image finale : tout l'\u00e9cran, interface comprise (toujours ainsi en mode D\u00e9sactiv\u00e9). Appliqu\u00e9 tout de suite.", kPostTarget, 2, gShown.postFinal);
+        L"Far Cry Enhanced. Image du jeu : avant l'interface, sur la sortie du DLSS/DLAA. Image finale : interface comprise. En HDR avec DLSS ou DLAA, traitement avant composition pour conserver la r\u00e9f\u00e9rence HDR. Sans DLSS ni DLAA, image finale.", kPostTarget, 2, gShown.postFinal);
     addSelector(kFirstIndex + 18, L"Enhanced : densit\u00e9 de la v\u00e9g\u00e9tation",
         L"Far Cry Enhanced. Plus d'herbe, de buissons et de plantes dans chaque type de zone. S'applique aux zones charg\u00e9es ensuite (d\u00e9placez-vous ou rechargez). Co\u00fbte des FPS.", kDensity, 3, gShown.density);
     addSelector(kFirstIndex + 19, L"Enhanced : distance de chargement du monde",
@@ -341,7 +496,7 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 27, L"Enhanced : HDR",
         L"Far Cry Enhanced. Sortie HDR : lumi\u00e8res et ciel plus intenses jusqu'au maximum de l'\u00e9cran. Demande l'affichage DX12 et le HDR activ\u00e9 dans Windows. Appliqu\u00e9 tout de suite.", kOnOff, 2, gShown.hdr);
     addSelector(kFirstIndex + 28, L"Enhanced : luminosit\u00e9 HDR",
-        L"Far Cry Enhanced. Luminosit\u00e9 des blancs et de l'interface en HDR. Comme Windows : r\u00e9glage \u00ab luminosit\u00e9 du contenu SDR \u00bb de Windows. Appliqu\u00e9 tout de suite.", kHdrWhite, 6, gShown.hdrWhite);
+        L"Far Cry Enhanced. Luminosit\u00e9 des blancs et de l'interface en HDR. Les lumi\u00e8res montent toujours jusqu'au maximum de l'\u00e9cran (lu dans Windows). Comme Windows : r\u00e9glage \u00ab luminosit\u00e9 du contenu SDR \u00bb de Windows. Appliqu\u00e9 tout de suite.", kHdrWhite, 7, gShown.hdrWhite);
     // Pass 272: our grade (ideas from SweetFX Ultra Realism and Golden Path; our own shader and values).
     addSelector(kFirstIndex + 30, L"Enhanced : contraste",
         L"Far Cry Enhanced. Contraste de l'image (voir \u00ab nettet\u00e9 et vibrance sur \u00bb). Tous les modes. Appliqu\u00e9 tout de suite.", kGrade, 4, gShown.contrast);
@@ -356,6 +511,49 @@ void addRows() noexcept {
         L"Far Cry Enhanced. \u00c9clairage, nuages, ciel, brouillard et rayons de soleil du salon E3 2014 (paquet de votre fichier Golden Path). Pris en compte au prochain lancement du jeu.", kHd, 2, gShown.lighting);
     addSelector(kFirstIndex + 35, L"Enhanced : eau \u00e9meraude",
         L"Far Cry Enhanced. Eau des rivi\u00e8res et des lacs plus verte et plus vive (paquet de votre fichier Golden Path). Pris en compte au prochain lancement du jeu.", kHd, 2, gShown.waterColor);
+    // New graphics options follow every Claude row, retaining all original IDs.
+    addSelector(kFirstIndex + 36, L"DLSS NR - Enhanced",
+        L"Pre-SR ou Post-SR, exp\u00e9rimental en Qualit\u00e9 avec lanceur Hybrid Menu. D\u00e9sactiv\u00e9 conserve SR D3D11. Relance requise.", kNrRequest, 3, gShown.nrEnhanced);
+    addSelector(kFirstIndex + 37, L"DLSS NR - Moteur",
+        L"Pre-SR ou Post-SR, exp\u00e9rimental en Qualit\u00e9 avec lanceur Hybrid Menu. D\u00e9sactiv\u00e9 conserve SR D3D11. Relance requise.", kNrRequest, 3, gShown.nrMotor);
+    addSelector(kFirstIndex + 40, L"DLSS NR - Hybride",
+        L"Ind\u00e9pendant : d\u00e9sactiv\u00e9 conserve SR D3D12, Pre-SR ou Post-SR ajoute NR. Qualit\u00e9 et lanceur Hybrid Menu requis. Relance requise.", kNrRequest, 3, gShown.nrHybrid);
+    addSelector(kFirstIndex + 42,L"DLSS NR - intensit\u00e9",
+        L"M\u00e9lange du r\u00e9sultat NR avec l'image de r\u00e9f\u00e9rence. 0 % suspend l'inf\u00e9rence NR sans relancer le jeu. Commun aux trois m\u00e9thodes si NR actif.",kNrStrength,5,gShown.nrStrength);
+    addSelector(kFirstIndex + 43,L"DLSS NR - limite de variation",
+        L"Borne maximale de correction RGB, r\u00e9duite ensemble pour limiter les changements de teinte. 10 % recommand\u00e9. 60-100 % exp\u00e9rimental. La protection lumineuse reste ind\u00e9pendante.",kNrLimit,7,gShown.nrLimit);
+    addSelector(kFirstIndex + 44,L"DLSS NR - protection lumineuse",
+        L"Att\u00e9nue les corrections pr\u00e8s des hautes lumi\u00e8res natives et des hautes lumi\u00e8res produites par NR. Ne change pas la limite de variation. Protection toujours active.",kNrHighlights,3,gShown.nrHighlights);
+    addSelector(kFirstIndex + 45,L"DLSS NR - m\u00e9thode de rendu",
+        L"Classique ou nouveau proxy sRGB avec recomposition HDR. Exp\u00e9rimental, Enhanced/Hybride Qualit\u00e9, NR Pre/Post actif. Moteur conserve Classique. Relance requise.",kNrMethod,2,gShown.nrPhotometric);
+    addSelector(kFirstIndex + 46,L"DLSS NR - intensit\u00e9 du mod\u00e8le",
+        L"Intensit\u00e9 interne du r\u00e9seau en mode photom\u00e9trique. Distincte du m\u00e9lange final. Relance requise.",kNrStrength,5,gShown.nrModelIntensity);
+    addSelector(kFirstIndex + 47,L"DLSS NR - structure locale",
+        L"Force de la structure locale du mod\u00e8le photom\u00e9trique. Relance requise.",kNrStrength,5,gShown.nrModelStructure);
+    addSelector(kFirstIndex + 48,L"DLSS NR - tonalit\u00e9 locale",
+        L"Force de la tonalit\u00e9 locale du mod\u00e8le photom\u00e9trique. Relance requise.",kNrStrength,5,gShown.nrModelTone);
+    addSelector(kFirstIndex + 49,L"DLSS NR - d\u00e9tails de la peau",
+        L"Structure de la peau, Auto ou intensit\u00e9 explicite. Mode photom\u00e9trique, effet du pilote encore exp\u00e9rimental. Relance requise.",kNrSkin,6,gShown.nrModelSkin);
+    addSelector(kFirstIndex + 50,L"DLSS NR - exposition du mod\u00e8le",
+        L"Point blanc du proxy photom\u00e9trique. Auto mesure la luminance sur GPU, sans modifier l'exposition du jeu. Auto exp\u00e9rimental, en direct.",kNrWhite,5,gShown.nrWhitePoint);
+    addSelector(kFirstIndex + 51,L"DLSS NR - transfert de d\u00e9tails",
+        L"Part de la correction de luminance du mod\u00e8le dans le rendu photom\u00e9trique. En direct.",kNrStrength,5,gShown.nrDetailTransfer);
+    addSelector(kFirstIndex + 52,L"DLSS NR - transfert de couleurs",
+        L"Part de la correction chromatique. 0 % conserve la teinte du jeu, ind\u00e9pendamment des d\u00e9tails. En direct.",kNrStrength,5,gShown.nrColorTransfer);
+    addSelector(kFirstIndex + 53,L"DLSS NR - r\u00e9solution du mod\u00e8le",
+        L"Post-SR photom\u00e9trique : calcule le NR \u00e0 la r\u00e9solution du rendu, conserve la sortie DLSS et agrandit seulement sa correction. Pre-SR conserve sa taille native. Relance requise.",kNrResolution,2,gShown.nrResolution);
+    addSelector(kFirstIndex + 54,L"DLSS NR - mod\u00e8le neuronal",
+        L"Demande de preset NGX Auto / Original / Optimized FP8. Photom\u00e9trique, disponibilit\u00e9 et effet \u00e0 qualifier. Relance requise.",kNrModelPreset,3,gShown.nrModelPreset);
+    addSelector(kFirstIndex + 55,L"DLSS NR - application Pre-SR",
+        L"Diff\u00e9r\u00e9 : le DLSS re\u00e7oit la sc\u00e8ne originale; seul le r\u00e9sidu NR est appliqu\u00e9 ensuite. Photom\u00e9trique Pre-SR. Relance requise.",kNrDeferred,2,gShown.nrDeferredPre);
+    addSelector(kFirstIndex + 56,L"DLSS NR - nombre de passes",
+        L"Une ou deux inf\u00e9rences successives, instances NGX distinctes. Deux passes augmentent le co\u00fbt GPU. Photom\u00e9trique. Relance requise.",kNrPasses,2,gShown.nrPasses);
+    addSelector(kFirstIndex + 38, L"Reflex 2 - Enhanced (pr\u00e9f\u00e9rence)",
+        L"Frame Warp pour la m\u00e9thode Enhanced. Ne modifie pas le r\u00e9glage Reflex classique. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpEnhanced);
+    addSelector(kFirstIndex + 39, L"Reflex 2 - Moteur (pr\u00e9f\u00e9rence)",
+        L"Frame Warp pour la m\u00e9thode Moteur. Ne modifie pas le r\u00e9glage Reflex classique. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpMotor);
+    addSelector(kFirstIndex + 41, L"Reflex 2 - Hybride (pr\u00e9f\u00e9rence)",
+        L"Ind\u00e9pendant de NR. Ne modifie pas le r\u00e9glage Reflex classique. Frame Warp en attente du raccordement cam\u00e9ra et HUD.", kLatewarpRequest, 2, gShown.latewarpHybrid);
 }
 
 // A wrong address must end the menu, never the game.
@@ -367,10 +565,12 @@ bool guardedAddRows() noexcept {
 #endif
 }
 
+void ensureTileRegistered(void* self);
 uint64_t __fastcall hkBuild(void* self, uint64_t flag) {
     const auto* count = reinterpret_cast<const volatile uint32_t*>(gBase + kRvaRowCount);
     const uint32_t before = *count;
     const uint64_t r = oBuild(self, flag);
+    ensureTileRegistered(self); // dispatcher now initialized, before first update
     const uint32_t after = *count;
     if (!gBroken.load() && after > before) {
         if (guardedAddRows()) logLine("menu_rows_added game_rows=%u total=%u", after - before, *count);
@@ -404,6 +604,7 @@ DWORD WINAPI restartThread(void*) {
         L"Ce r\u00e9glage sera appliqu\u00e9 au prochain lancement du jeu.\n\nRelancer Far Cry 4 maintenant ?",
         L"Far Cry Enhanced", MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND);
     if (answer != IDYES) { logLine("menu_restart declined"); gAsking = false; return 0; }
+    if (gSettingsDirty.load()) { logLine("menu_restart refused_unsaved"); gAsking = false; return 0; }
     wchar_t exe[MAX_PATH]{};
     const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
     if (!n || n >= MAX_PATH || std::wcschr(exe, L'\'')) { logLine("menu_restart failed path"); gAsking = false; return 0; }
@@ -455,8 +656,19 @@ void offerRestart() noexcept {
 
 void applyOurs(int row, uint32_t value) noexcept {
     const Settings next = withValue(gShown, row, int(value));
-    if (std::memcmp(&next, &gShown, sizeof(next)) == 0) return;
-    if (next.reflex != gShown.reflex) fc4direct::setReflexLevel(next.reflex);
+    if (sameSettings(next, gShown)) {
+        if (gSettingsDirty) gSettingsDirty = !save(gShown);
+        return;
+    }
+    // Use the actual launch route, not a method change pending restart.
+    const auto reflexFor = [](const Settings& s) {
+        return fc4nr::reflexLevel(gLaunchMode, gLaunchRoute, gLaunchDiagnostic, s.reflex,
+            {s.latewarpEnhanced, s.latewarpMotor, s.latewarpHybrid});
+    };
+    if (reflexFor(next) != reflexFor(gShown)) {
+        fc4direct::setReflexLevel(reflexFor(next));
+        logLine("menu_reflex_classic requested=%d effective=%d launch_route=%d", next.reflex, reflexFor(next), gLaunchRoute);
+    }
     if (next.counter != gShown.counter) fc4direct::setCounterMode(next.counter);
     if (next.preset != gShown.preset) { applyPresetEnvironment(next.preset); fc4direct::requestFeatureRecreate(); }
     if (next.sharp != gShown.sharp) fc4direct::setTerrainMipBias(sharpBias(next.sharp));
@@ -468,8 +680,18 @@ void applyOurs(int row, uint32_t value) noexcept {
     if (next.contrast != gShown.contrast || next.saturation != gShown.saturation || next.exposure != gShown.exposure)
         fc4direct::setImageGrade(contrastAmount(next.contrast), saturationAmount(next.saturation), exposureEv(next.exposure));
     if (next.vignette != gShown.vignette) fc4direct::setVignetteOff(next.vignette != 0);
+    if(next.nrStrength!=gShown.nrStrength||next.nrLimit!=gShown.nrLimit||next.nrHighlights!=gShown.nrHighlights)
+        fc4direct::setNrGuardPreferences(next.nrStrength,next.nrLimit,next.nrHighlights);
+    if(next.nrModelIntensity!=gShown.nrModelIntensity||next.nrModelStructure!=gShown.nrModelStructure||
+       next.nrModelTone!=gShown.nrModelTone||next.nrModelSkin!=gShown.nrModelSkin)
+        fc4direct::setNrModelPreferences(next.nrModelIntensity,next.nrModelStructure,next.nrModelTone,next.nrModelSkin);
+    if(next.nrWhitePoint!=gShown.nrWhitePoint||next.nrDetailTransfer!=gShown.nrDetailTransfer||next.nrColorTransfer!=gShown.nrColorTransfer)
+        fc4direct::setNrPhotoPreferences(next.nrWhitePoint,next.nrDetailTransfer,next.nrColorTransfer);
     gShown = next;
+    publishScanSettings(next);
     const bool saved = save(next);
+    gSettingsDirty = !saved;
+    if (!saved) logLine("menu_settings_pending retry_on_apply");
     logLine("menu_apply mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d saved=%d", next.mode, next.preset, next.reflex, next.counter,
         next.af, next.stream, next.mip0, saved ? 1 : 0);
     if (row == 7) logLine("menu_apply_detail detail=%d", next.detail);
@@ -478,6 +700,14 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
+    else if (row == 38 || row == 39 || row == 41) logLine("menu_latewarp_preferences enhanced=%d motor=%d hybrid=%d effective=0 backend_unavailable", next.latewarpEnhanced, next.latewarpMotor, next.latewarpHybrid);
+    else if (row == 36 || row == 37 || row == 40) logLine("menu_nr_preferences enhanced=%d motor=%d hybrid=%d pending_restart=%d", next.nrEnhanced, next.nrMotor, next.nrHybrid, int(gLaunchMenuHybrid));
+    else if (row >= 55) logLine("menu_nr_execution deferred=%d passes=%d",next.nrDeferredPre,next.nrPasses+1);
+    else if (row == 54) logLine("menu_nr_model_preset requested=%d",next.nrModelPreset);
+    else if (row == 53) logLine("menu_nr_resolution mode=%d",next.nrResolution);
+    else if (row >= 50) logLine("menu_nr_photo white=%d detail=%d color=%d",next.nrWhitePoint,next.nrDetailTransfer,next.nrColorTransfer);
+    else if (row >= 45) logLine("menu_nr_model method=%d intensity=%d structure=%d tone=%d skin=%d",next.nrPhotometric,next.nrModelIntensity,next.nrModelStructure,next.nrModelTone,next.nrModelSkin);
+    else if (row >= 42) logLine("menu_nr_guard strength=%d limit=%d highlights=%d", next.nrStrength, next.nrLimit, next.nrHighlights);
     else if (row >= 34) logLine("menu_apply_golden lighting=%d water_color=%d launch=%d/%d", next.lighting, next.waterColor, gLaunchLighting, gLaunchWaterColor);
     else if (row >= 30) logLine("menu_apply_grade contrast=%d saturation=%d exposure=%d vignette=%d", next.contrast, next.saturation, next.exposure, next.vignette);
     else if (row == 29) logLine("menu_apply_route route=%d launch=%d", next.route, gLaunchRoute);
@@ -488,10 +718,15 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row >= 18) logLine("menu_apply_world density=%d world=%d", next.density, next.world);
     else if (row >= 12) logLine("menu_apply_post sharpen=%d vibrance=%d", next.sharpen, next.vibrance);
     else if (row >= 9) logLine("menu_apply_distances lod=%d vegetation=%d shadows=%d", next.lod, next.vegetation, next.shadows);
-    if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
-                  (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.dx12 != gLaunchDx12) ||
-                  (row == 29 && next.route != gLaunchRoute) || (row == 34 && next.lighting != gLaunchLighting) ||
-                  (row == 35 && next.waterColor != gLaunchWaterColor))) offerRestart();
+    if ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
+        (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.dx12 != gLaunchDx12) ||
+        (row == 29 && gLaunchMode >= 1 && gLaunchMode <= 4 && next.route != gLaunchRoute) || (row == 34 && next.lighting != gLaunchLighting) ||
+        (row == 35 && next.waterColor != gLaunchWaterColor) ||
+        (gLaunchMenuHybrid && ((row==45 && next.nrPhotometric!=gLaunchNrPhotometric)||(row==53&&next.nrResolution!=gLaunchNrResolution)||
+          (row>=46&&row<=49&&fc4direct::nrModelPack(next.nrModelIntensity,next.nrModelStructure,next.nrModelTone,next.nrModelSkin)!=gLaunchModelTuning)||
+          (row==54&&next.nrModelPreset!=gLaunchNrModelPreset)||(row==55&&next.nrDeferredPre!=gLaunchNrDeferred)||(row==56&&next.nrPasses!=gLaunchNrPasses))) ||
+        (gLaunchMenuHybrid && (row == 36 || row == 37 || row == 40) &&
+         fc4nr::methodPreference(gLaunchMode,gLaunchRoute,{next.nrEnhanced,next.nrMotor,next.nrHybrid}) != gLaunchNr)) gRestartPending = true;
 }
 
 // Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
@@ -531,19 +766,23 @@ PageFn oUnregisterPage{}, oUpdate{}, gSaveAction{};
 BuildFn oUser{};
 HandlerFn gUserHandler{};
 Apply3Fn oApply3{};
-std::atomic<bool> gTileRequest{false};
+// Both callbacks execute on the UI thread. A different page must not
+// consume the pending request during native nested event dispatch.
+void* gTileRequestPage{};
 struct Registered { void* page; void* dispatcher; };
 Registered gRegistered[16]{};  // UI thread only
 
 void __fastcall hkTile(void* page, void* a, void* b, void* c) {
-    if (*static_cast<void**>(page) != &gTable[0]) return;
+    if (!page || *static_cast<void**>(page) != &gTable[0] || gTileRequestPage) return;
     logLine("menu_tile_opened");
-    gTileRequest = true;
+    gTileRequestPage=page;
     gUserHandler(page, a, b, c);
-    gTileRequest = false;
+    if(gTileRequestPage==page)logLine("menu_tile_unconsumed native_handler_did_not_build");
+    gTileRequestPage=nullptr;
 }
 uint64_t __fastcall hkUser(void* self, uint64_t flag) {
-    if (!gTileRequest.exchange(false)) return oUser(self, flag);
+    if (gTileRequestPage!=self) return oUser(self, flag);
+    gTileRequestPage=nullptr;
     gSaveAction(self);
     // Mode 4 (Graphics), not 3: in mode 3 the Apply key did nothing (4678e8c
     // trial); mode 4 entries go to slot 0x100, where hkApply takes ours.
@@ -559,22 +798,51 @@ void __fastcall hkApply3(void* self, uint32_t index, uint32_t value, void* setti
     if (ourRow(index, &row)) applyOurs(row, value);
     else oApply3(self, index, value, settings);
 }
-void __fastcall hkUpdate(void* self) {
-    oUpdate(self);
+void ensureTileRegistered(void* self) {
+    if (!self || *static_cast<void**>(self)!=&gTable[0] || gBroken.load())return;
     void* dispatcher = *reinterpret_cast<void**>(static_cast<char*>(self) + 8);
-    if (!dispatcher || gBroken.load()) return;
-    Registered* free = nullptr;
+    if (!dispatcher) return;
+    Registered* free = nullptr;Registered* old=nullptr;
     for (auto& r : gRegistered) {
         if (r.page == self && r.dispatcher == dispatcher) return;
-        if (!free && (!r.page || r.page == self)) free = &r;
+        if (r.page==self&&!old)old=&r;
+        if (!r.page&&!free)free=&r;
     }
-    if (!free) return;
+    if(old)free=old; // replace stale dispatcher record, never call a destroyed dispatcher
+    if (!free) {
+        static unsigned refused=0;
+        if(refused<4){++refused;logLine("menu_tile_registration_refused capacity");}
+        return;
+    }
     Delegate d{self, reinterpret_cast<void*>(&hkTile)};
     gRegister(dispatcher, kTileEvent, &d);
     *free = {self, dispatcher};
     logLine("menu_tile_registered page=%p", self);
 }
+void __fastcall hkUpdate(void* self) {
+    // Register before the native update dispatches input; check again
+    // afterwards in case it constructed/replaced the dispatcher.
+    ensureTileRegistered(self);
+    oUpdate(self);
+    // The original update has finished dispatching Apply entries. Do not
+    // terminate the process from the first changed row in a multi-row payload.
+    if (gSettingsDirty.load() && GetTickCount64() >= gNextSaveRetry) {
+        gNextSaveRetry = GetTickCount64() + 1000;
+        gSettingsDirty = !save(gShown);
+    }
+    if (gRestartPending && !gSettingsDirty.load()) {
+        gRestartPending = false;
+        if (gShown.mode != gLaunchMode || gShown.af != gLaunchAf || gShown.mip0 != gLaunchMip0 ||
+            gShown.hdTextures != gLaunchHd || gShown.dx12 != gLaunchDx12 || (gLaunchMode >= 1 && gLaunchMode <= 4 && gShown.route != gLaunchRoute) ||
+            gShown.lighting != gLaunchLighting || gShown.waterColor != gLaunchWaterColor ||
+            (gLaunchMenuHybrid && (gShown.nrPhotometric!=gLaunchNrPhotometric ||gShown.nrResolution!=gLaunchNrResolution||
+             gShown.nrModelPreset!=gLaunchNrModelPreset||gShown.nrDeferredPre!=gLaunchNrDeferred||gShown.nrPasses!=gLaunchNrPasses||fc4direct::nrModelPack(gShown.nrModelIntensity,gShown.nrModelStructure,gShown.nrModelTone,gShown.nrModelSkin)!=gLaunchModelTuning||
+             fc4nr::methodPreference(gLaunchMode,gLaunchRoute,{gShown.nrEnhanced,gShown.nrMotor,gShown.nrHybrid}) != gLaunchNr))) offerRestart();
+    }
+    ensureTileRegistered(self);
+}
 void __fastcall hkUnregisterPage(void* self) {
+    if(gTileRequestPage==self)gTileRequestPage=nullptr;
     for (auto& r : gRegistered) {
         if (r.page != self) continue;
         void* dispatcher = *reinterpret_cast<void**>(static_cast<char*>(self) + 8);
@@ -719,7 +987,7 @@ bool tweakVtables(const unsigned char* at) noexcept {
 float gFovWritten = 0.f;
 unsigned gFovLogs = 0;
 float fovScaleFor(float gameScale) noexcept {
-    const float targetH = horizontalFovDegrees(gShown.fov);
+    const float targetH = horizontalFovDegrees(gScanSettings.fov);
     if (targetH <= 0.f) return gameScale;
     float aspect = fc4direct::displayAspect();
     if (!(aspect > 0.5f && aspect < 5.f)) aspect = 16.f / 9.f;
@@ -733,7 +1001,7 @@ float fovScaleFor(float gameScale) noexcept {
     return scale;
 }
 int groupValue(Group g) noexcept {
-    return g == Group::Lod ? gShown.lod : g == Group::Vegetation ? gShown.vegetation : gShown.shadows;
+    return g == Group::Lod ? gScanSettings.lod : g == Group::Vegetation ? gScanSettings.vegetation : gScanSettings.shadows;
 }
 // Our distances for one config: the game's own values times our factors.
 bool applyTweaks(StreamConfig& c) noexcept {
@@ -744,7 +1012,7 @@ bool applyTweaks(StreamConfig& c) noexcept {
         auto* a = reinterpret_cast<volatile int32_t*>(c.at + kCfgA2c);
         const int32_t now = *a;
         if (now != c.a2c && now >= 0 && now <= 2) c.gameA2c = now; // set in the game's own settings since
-        const int32_t t = gShown.a2c ? 2 : c.gameA2c;
+        const int32_t t = gScanSettings.a2c ? 2 : c.gameA2c;
         if (now != t) { *a = t; changed = true; }
         c.a2c = t;
     }
@@ -752,7 +1020,7 @@ bool applyTweaks(StreamConfig& c) noexcept {
         auto* f = reinterpret_cast<volatile float*>(c.at + kCfgFov);
         const float now = *f;
         if (now != c.fov && now > 0.1f && now < 10.f) c.gameFov = now; // the game's slider moved
-        const float t = gShown.fov ? fovScaleFor(c.gameFov) : c.gameFov;
+        const float t = gScanSettings.fov ? fovScaleFor(c.gameFov) : c.gameFov;
         if (now != t) { *f = t; changed = true; }
         c.fov = t;
     }
@@ -800,7 +1068,7 @@ void noteConfig(uintptr_t* p) noexcept {
 void applyStream() noexcept {
     const uintptr_t vtable = uintptr_t(gBase + kRvaConfigVtable), texRes = uintptr_t(gBase + kRvaTexResVtable),
         terrainVt = uintptr_t(gBase + kRvaTerrainVtable);
-    const float wanted = streamBudget(gShown.stream), scale = float(detailScale(gShown.detail));
+    const float wanted = streamBudget(gScanSettings.stream), scale = float(detailScale(gScanSettings.detail));
     for (unsigned i = 0, n = gConfigCount.load(); i < n; ++i) {
         StreamConfig& c = gConfigs[i];
         if (!c.at) continue;
@@ -815,7 +1083,7 @@ void applyStream() noexcept {
         if (*mip0 != c.mip0 && *mip0 <= 1) c.gameMip0 = *mip0;
         bool changed = false;
         const float b = wanted > 0.f ? wanted : c.gameBudget;
-        const uint32_t m = gShown.mip0 ? 1u : c.gameMip0;
+        const uint32_t m = gScanSettings.mip0 ? 1u : c.gameMip0;
         if (*budget != b) { *budget = b; changed = true; }
         if (*mip0 != m) { *mip0 = m; changed = true; }
         c.budget = b; c.mip0 = m;
@@ -887,7 +1155,7 @@ void noteEngine(uintptr_t* p) noexcept {
 }
 void applyEngine() noexcept {
     const uintptr_t vt = uintptr_t(gBase + kRvaEngineVtable), worldVt = uintptr_t(gBase + kRvaWorldVtable), zoneVt = uintptr_t(gBase + kRvaZoneVtable);
-    const float df = densityFactor(gShown.density), wf = worldFactor(gShown.world);
+    const float df = densityFactor(gScanSettings.density), wf = worldFactor(gScanSettings.world);
     for (unsigned i = 0, n = gEngineCount.load(); i < n; ++i) {
         EngineConfig& e = gEngines[i];
         if (!e.at) continue;
@@ -953,7 +1221,7 @@ void noteBlood(uintptr_t* p) noexcept {
 }
 void applyBlood() noexcept {
     const uintptr_t vt = uintptr_t(gBase + kRvaDecalVtable);
-    const float sf = bloodSize(gShown.blood), lf = bloodLife(gShown.blood);
+    const float sf = bloodSize(gScanSettings.blood), lf = bloodLife(gScanSettings.blood);
     for (unsigned i = 0, n = gBloodCount.load(); i < n; ++i) {
         BloodDecal& b = gBlood[i];
         if (!b.at) continue;
@@ -1039,7 +1307,7 @@ float follow(volatile float* v, float& game, float last, float lo, float hi) noe
 }
 void applyWeapons() noexcept {
     const uintptr_t vt = uintptr_t(gBase + kRvaWeaponVtable);
-    const float fovDeg = weaponFovDegrees(gShown.weaponFov), sensF = adsSensFactor(gShown.adsSens), zoom = adsZoomFactor(gShown.adsZoom);
+    const float fovDeg = weaponFovDegrees(gScanSettings.weaponFov), sensF = adsSensFactor(gScanSettings.adsSens), zoom = adsZoomFactor(gScanSettings.adsZoom);
     unsigned changedCount = 0;
     for (unsigned i = 0, n = gWeaponCount.load(); i < n; ++i) {
         WeaponProps& w = gWeapons[i];
@@ -1098,7 +1366,7 @@ void noteWater(unsigned char* at) noexcept {
 }
 void applyWater() noexcept {
     const uintptr_t vt = uintptr_t(gBase + kRvaWaterVtable);
-    const int scale = waterScale(gShown.water);
+    const int scale = waterScale(gScanSettings.water);
     for (unsigned i = 0, n = gWaterCount.load(); i < n; ++i) {
         WaterConfig& w = gWaters[i];
         if (!w.at) continue;
@@ -1177,6 +1445,38 @@ unsigned scanOnce(bool smallOnly) noexcept {
     gLastScanned = scanned;
     return hits;
 }
+// The former full pass blocked discovery of new small page objects
+// for 10-20 seconds in the owner's T106 log. Keep that discovery fast,
+// and scan larger allocations in bounded slices with a forward overlap
+// for signatures/objects crossing the chunk boundary.
+constexpr size_t kLargeChunk=16ull*1024*1024,kLargeBudget=64ull*1024*1024,kLargeOverlap=64ull*1024;
+static_assert(kCfgEnd<kLargeOverlap&&kWeaponSize<kLargeOverlap&&kEngEnd<kLargeOverlap&&kDecalEnd<kLargeOverlap);
+unsigned scanLargeSlice(bool& wrapped) noexcept {
+    static uintptr_t cursor=0x10000;
+    constexpr uintptr_t end=0x7FFFFFFF0000ull;
+    const uintptr_t vtable=uintptr_t(gBase+kRvaVtable),vtable2=uintptr_t(gBase+kRvaVtable2),mine=uintptr_t(&gTable[0]);
+    size_t budget=kLargeBudget;unsigned hits=0;
+    wrapped=false;
+    for(unsigned queries=0;queries<4096&&budget;){
+        if(cursor>=end){cursor=0x10000;wrapped=true;break;}
+        MEMORY_BASIC_INFORMATION m{};
+        ++queries;
+        if(VirtualQuery(reinterpret_cast<void*>(cursor),&m,sizeof(m))!=sizeof(m)){cursor=0x10000;wrapped=true;break;}
+        const uintptr_t base=uintptr_t(m.BaseAddress),limit=base+m.RegionSize;
+        if(limit<=cursor||base>cursor){cursor=0x10000;wrapped=true;break;}
+        if(m.State!=MEM_COMMIT||m.Type!=MEM_PRIVATE||!readable(m.Protect)||m.RegionSize<=kSmallRegion){
+            cursor=limit;continue;
+        }
+        const size_t remain=size_t(limit-cursor);
+        size_t core=remain<kLargeChunk?remain:kLargeChunk;
+        if(core>budget)core=budget;
+        const size_t tail=remain-core<kLargeOverlap?remain-core:kLargeOverlap;
+        hits+=guardedScan(reinterpret_cast<uintptr_t*>(cursor),(core+tail)/sizeof(uintptr_t),vtable,vtable2,mine);
+        gLastScanned+=core+tail;
+        cursor+=core;budget-=core;
+    }
+    return hits;
+}
 DWORD WINAPI scanThread(void*) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE);
     Sleep(5000);
@@ -1186,11 +1486,16 @@ DWORD WINAPI scanThread(void*) {
     static const char* const kTileNames[3] = {"profile", "pause", "pause_dlc"};
     for (unsigned round = 0;; ++round) {
         for (int i = 0; i < 3; ++i) if (!tiles[i]) tiles[i] = guardedInsertTile(kTilePages[i], kTileNames[i]);
-        const bool full = round % 60 == 0;
+        bool full=false;
         LARGE_INTEGER a{}, b{}, f{}; QueryPerformanceCounter(&a);
-        const unsigned hits = scanOnce(!full);
+        unsigned hits = scanOnce(true);
+        hits+=scanLargeSlice(full);
         QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f);
         if (hits) gPages += hits;
+        {
+            std::lock_guard<std::mutex> lock(gScanLock);
+            gScanSettings = gPublished;
+        }
         guardedApplyStream();
         if ((hits || round < 3 || (full && round < 180)) && logged < 120) {
             ++logged;
@@ -1201,11 +1506,6 @@ DWORD WINAPI scanThread(void*) {
     }
 }
 
-int clampInt(const char* text, int lo, int hi, int fallback) noexcept {
-    if (!text || *text < '0' || *text > '9') return fallback;
-    const int v = std::atoi(text);
-    return v < lo || v > hi ? fallback : v;
-}
 
 } // namespace
 
@@ -1216,88 +1516,64 @@ bool workFolderPath(wchar_t* path, size_t cap) noexcept {
     return true;
 }
 
+namespace {
+bool readSettingsBytes(const wchar_t* path, char* text, DWORD capacity, DWORD& got) noexcept {
+    got = 0;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) { logLine("menu_read_failed open err=%lu", GetLastError()); return false; }
+    LARGE_INTEGER size{};
+    const bool ok = GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart <= capacity &&
+        ReadFile(f, text, DWORD(size.QuadPart), &got, nullptr) && got == DWORD(size.QuadPart);
+    CloseHandle(f);
+    if (!ok) logLine("menu_read_failed incomplete_or_oversized");
+    return ok;
+}
+void logPersisted(const char* phase, unsigned count, const Settings& s) noexcept {
+    logLine("menu_%s keys=%u/%d density=%d world=%d blood=%d contrast=%d saturation=%d hdr=%d nr_enhanced=%d nr_motor=%d latewarp_enhanced=%d latewarp_motor=%d nr_hybrid=%d latewarp_hybrid=%d",
+        phase, count, detail::kRows, s.density, s.world, s.blood, s.contrast, s.saturation, s.hdr,
+        s.nrEnhanced, s.nrMotor, s.latewarpEnhanced, s.latewarpMotor, s.nrHybrid, s.latewarpHybrid);
+}
+}
 bool loadSaved(Settings& s) noexcept {
     wchar_t path[MAX_PATH]{};
-    if (!settingsPath(path, MAX_PATH)) return false;
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char text[4096]{}; DWORD got = 0; // Pass 272: the file is past 1.5 KB
-    const BOOL ok = ReadFile(f, text, sizeof(text) - 1, &got, nullptr);
-    CloseHandle(f);
-    if (!ok || !got) return false;
-    bool any = false;
-    for (char* line = text; line && *line;) {
-        char* next = std::strpbrk(line, "\r\n");
-        if (next) { *next++ = 0; while (*next == '\r' || *next == '\n') ++next; }
-        if (char* eq = std::strchr(line, '=')) {
-            *eq = 0; const char* v = eq + 1;
-            if (!std::strcmp(line, "dlss_mode")) { s.mode = clampInt(v, 0, 5, s.mode); any = true; }
-            else if (!std::strcmp(line, "dlss_preset")) { s.preset = clampInt(v, 0, 3, s.preset); any = true; }
-            else if (!std::strcmp(line, "reflex")) { s.reflex = clampInt(v, 0, 2, s.reflex); any = true; }
-            else if (!std::strcmp(line, "counter")) { s.counter = clampInt(v, 0, 3, s.counter); any = true; }
-            else if (!std::strcmp(line, "af16")) { s.af = clampInt(v, 0, 1, s.af); any = true; }
-            else if (!std::strcmp(line, "stream")) { s.stream = clampInt(v, 0, 2, s.stream); any = true; }
-            else if (!std::strcmp(line, "mip0")) { s.mip0 = clampInt(v, 0, 1, s.mip0); any = true; }
-            else if (!std::strcmp(line, "detail")) { s.detail = clampInt(v, 0, 2, s.detail); any = true; }
-            else if (!std::strcmp(line, "sharp")) { s.sharp = clampInt(v, 0, 2, s.sharp); any = true; }
-            else if (!std::strcmp(line, "lod")) { s.lod = clampInt(v, 0, 2, s.lod); any = true; }
-            else if (!std::strcmp(line, "vegetation")) { s.vegetation = clampInt(v, 0, 2, s.vegetation); any = true; }
-            else if (!std::strcmp(line, "shadows")) { s.shadows = clampInt(v, 0, 2, s.shadows); any = true; }
-            else if (!std::strcmp(line, "sharpen")) { s.sharpen = clampInt(v, 0, 2, s.sharpen); any = true; }
-            else if (!std::strcmp(line, "vibrance")) { s.vibrance = clampInt(v, 0, 2, s.vibrance); any = true; }
-            else if (!std::strcmp(line, "fov")) { s.fov = clampInt(v, 0, 4, s.fov); any = true; }
-            else if (!std::strcmp(line, "a2c")) { s.a2c = clampInt(v, 0, 1, s.a2c); any = true; }
-            else if (!std::strcmp(line, "dof")) { s.dof = clampInt(v, 0, 1, s.dof); any = true; }
-            else if (!std::strcmp(line, "post_final")) { s.postFinal = clampInt(v, 0, 1, s.postFinal); any = true; }
-            else if (!std::strcmp(line, "density")) { s.density = clampInt(v, 0, 2, s.density); any = true; }
-            else if (!std::strcmp(line, "world")) { s.world = clampInt(v, 0, 2, s.world); any = true; }
-            else if (!std::strcmp(line, "blood")) { s.blood = clampInt(v, 0, 2, s.blood); any = true; }
-            else if (!std::strcmp(line, "weapon_fov")) { s.weaponFov = clampInt(v, 0, 5, s.weaponFov); any = true; }
-            else if (!std::strcmp(line, "ads_sens")) { s.adsSens = clampInt(v, 0, 5, s.adsSens); any = true; }
-            else if (!std::strcmp(line, "ads_zoom")) { s.adsZoom = clampInt(v, 0, 3, s.adsZoom); any = true; }
-            else if (!std::strcmp(line, "water")) { s.water = clampInt(v, 0, 1, s.water); any = true; }
-            else if (!std::strcmp(line, "dlss_route")) { s.route = clampInt(v, 0, 1, s.route); any = true; }
-            else if (!std::strcmp(line, "contrast")) { s.contrast = clampInt(v, 0, 3, s.contrast); any = true; }
-            else if (!std::strcmp(line, "saturation")) { s.saturation = clampInt(v, 0, 3, s.saturation); any = true; }
-            else if (!std::strcmp(line, "exposure")) { s.exposure = clampInt(v, 0, 4, s.exposure); any = true; }
-            else if (!std::strcmp(line, "vignette")) { s.vignette = clampInt(v, 0, 1, s.vignette); any = true; }
-            else if (!std::strcmp(line, "lighting")) { s.lighting = clampInt(v, 0, 1, s.lighting); any = true; }
-            else if (!std::strcmp(line, "water_color")) { s.waterColor = clampInt(v, 0, 1, s.waterColor); any = true; }
-            else if (!std::strcmp(line, "dx12")) { s.dx12 = clampInt(v, 0, 1, s.dx12); any = true; }
-            else if (!std::strcmp(line, "hdr")) { s.hdr = clampInt(v, 0, 1, s.hdr); any = true; }
-            else if (!std::strcmp(line, "hdr_white")) { s.hdrWhite = clampInt(v, 0, 5, s.hdrWhite); any = true; }
-            else if (!std::strcmp(line, "hd_textures")) { s.hdTextures = clampInt(v, 0, 1, s.hdTextures); any = true; }
-        }
-        line = next;
-    }
-    return any;
+    if (!settingsPath(path, MAX_PATH)) { logLine("menu_load_failed no_folder"); return false; }
+    char text[16384]; DWORD got = 0;
+    if (!readSettingsBytes(path, text, DWORD(sizeof(text)), got)) return false;
+    const unsigned count = detail::parseSettings(text, got, s);
+    logPersisted("loaded", count, s);
+    return count != 0;
 }
 
 bool save(const Settings& s) noexcept {
+    static std::mutex lock;
+    const std::lock_guard<std::mutex> guard(lock);
     wchar_t path[MAX_PATH]{}, temp[MAX_PATH]{};
-    if (!settingsPath(path, MAX_PATH) || swprintf_s(temp, L"%s.tmp", path) < 0) { logLine("menu_save_failed no_folder"); return false; }
-    char text[4096];  // 200 was too small for the header: save() failed silently (saved=0)
-    const int n = std::snprintf(text, sizeof(text),
-        "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
-        "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M; af16 0 jeu 1 16x\r\n"
-        "; stream 0 jeu (2 ms) 1 rapide (6 ms) 2 tres rapide (12 ms); mip0 0 jeu 1 toujours; detail 0 jeu 1 x2 2 x3; sharp 0 jeu 1 -1 2 -2\r\n"
-        "; lod / vegetation / shadows 0 jeu 1 elevee 2 etendue (ultra); sharpen / vibrance 0 off 1 legere 2 forte; fov 0 jeu 1 90 2 100 3 110 4 120 degres; a2c 0 jeu 1 niveau 2; dof 0 jeu 1 sans flou; post_final 0 image du jeu 1 image finale; density / world 0 jeu 1 x1.5 2 x2; blood 0 jeu 1 x1.5 2 x2\r\n"
-        "; hd_textures 0 jeu 1 textures et arbres HD de votre zip Improved Graphics (fc4e_mods.ps1 avant le lancement)\r\n"
-        "; dlss_route 0 methode Enhanced 1 methode Moteur (basse resolution du moteur)\r\n"
-        "; contrast / saturation 0 jeu 1 leger 2 fort 3 reduit; exposure 0 jeu 1..4 -0.5/-0.25/+0.25/+0.5 IL; vignette 0 jeu 1 desactive\r\n"
-        "; lighting (eclairage E3 2014) / water_color (eau emeraude) 0 jeu 1 paquet de votre Golden Path (fc4e_mods.ps1 avant le lancement)\r\n"
-        "; weapon_fov 0 jeu 1..5 70/80/90/100/110 degres; ads_sens 0 jeu 1..5 x0.5/x0.75/x1.25/x1.5/x2; ads_zoom 0 jeu 1..3 x1.25/x1.5/x2; water 0 jeu 1 reflets x2; dx12 0/1; hdr 0/1; hdr_white 0 windows 1..5 100..300 nits\r\n"
-        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\nstream=%d\r\nmip0=%d\r\ndetail=%d\r\nsharp=%d\r\n"
-        "lod=%d\r\nvegetation=%d\r\nshadows=%d\r\nsharpen=%d\r\nvibrance=%d\r\nfov=%d\r\na2c=%d\r\ndof=%d\r\npost_final=%d\r\ndensity=%d\r\nworld=%d\r\nblood=%d\r\nhd_textures=%d\r\nweapon_fov=%d\r\nads_sens=%d\r\nads_zoom=%d\r\nwater=%d\r\ndx12=%d\r\nhdr=%d\r\nhdr_white=%d\r\ndlss_route=%d\r\ncontrast=%d\r\nsaturation=%d\r\nexposure=%d\r\nvignette=%d\r\nlighting=%d\r\nwater_color=%d\r\n",
-        s.mode, s.preset, s.reflex, s.counter, s.af, s.stream, s.mip0, s.detail, s.sharp, s.lod, s.vegetation, s.shadows, s.sharpen, s.vibrance, s.fov, s.a2c, s.dof, s.postFinal, s.density, s.world, s.blood, s.hdTextures, s.weaponFov, s.adsSens, s.adsZoom, s.water, s.dx12, s.hdr, s.hdrWhite, s.route, s.contrast, s.saturation, s.exposure, s.vignette, s.lighting, s.waterColor);
-    if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
+    if (!settingsPath(path, MAX_PATH) ||
+        swprintf_s(temp, L"%s.%lu.tmp", path, GetCurrentProcessId()) < 0) {
+        logLine("menu_save_failed no_folder"); return false;
+    }
+    char text[4096];
+    const size_t n = detail::formatSettings(s, text, sizeof(text));
+    if (!n) { logLine("menu_save_failed format"); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
     DWORD w = 0;
     const BOOL ok = WriteFile(f, text, DWORD(n), &w, nullptr) && w == DWORD(n) && FlushFileBuffers(f);
     CloseHandle(f);
-    if (!ok) { logLine("menu_save_failed write err=%lu", GetLastError()); DeleteFileW(temp); return false; }
-    if (!MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { logLine("menu_save_failed move err=%lu", GetLastError()); return false; }
+    if (!ok) { logLine("menu_save_failed write"); DeleteFileW(temp); return false; }
+    if (!MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        logLine("menu_save_failed move err=%lu", GetLastError()); DeleteFileW(temp); return false;
+    }
+    // A successful rename alone is not evidence that the next launch reads
+    // the intended values. Reopen the real file and verify every field.
+    char verify[4096]; DWORD got = 0; Settings readback{};
+    if (!readSettingsBytes(path, verify, DWORD(sizeof(verify)), got) || got != n ||
+        std::memcmp(text, verify, n) != 0 || detail::parseSettings(verify, got, readback) != detail::kRows ||
+        !detail::sameSettings(s, readback)) {
+        logLine("menu_save_failed readback"); return false;
+    }
+    logPersisted("saved_verified", detail::kRows, readback);
     return true;
 }
 
@@ -1328,15 +1604,26 @@ void logMods(const Settings& s) noexcept {
     logLine("mods_menu hd_textures=%d lighting=%d water_color=%d applied=%s", s.hdTextures, s.lighting, s.waterColor, applied);
 }
 
-HRESULT install(const Settings& active) noexcept {
+HRESULT install(const Settings& active, bool diagnostic) noexcept {
     static std::atomic<bool> once{false};
     if (once.exchange(true)) return S_FALSE;
     gShown = active;
+    publishScanSettings(active);
+    fc4direct::setNrGuardPreferences(active.nrStrength,active.nrLimit,active.nrHighlights);
+    fc4direct::setNrModelPreferences(active.nrModelIntensity,active.nrModelStructure,active.nrModelTone,active.nrModelSkin);
+    fc4direct::setNrPhotoPreferences(active.nrWhitePoint,active.nrDetailTransfer,active.nrColorTransfer);
+    gLaunchNrPhotometric=active.nrPhotometric;gLaunchNrResolution=active.nrResolution;
+    gLaunchNrModelPreset=active.nrModelPreset;gLaunchNrDeferred=active.nrDeferredPre;gLaunchNrPasses=active.nrPasses;
+    gLaunchModelTuning=fc4direct::nrModelPack(active.nrModelIntensity,active.nrModelStructure,active.nrModelTone,active.nrModelSkin);
     gLaunchMode = active.mode;
     gLaunchAf = active.af;
     gLaunchMip0 = active.mip0;
     gLaunchHd = active.hdTextures;
     gLaunchRoute = active.route;
+    gLaunchNr = fc4nr::methodPreference(active.mode,active.route,{active.nrEnhanced,active.nrMotor,active.nrHybrid});
+    wchar_t hybridMode[16]{};
+    gLaunchMenuHybrid = active.mode == 1 && !diagnostic && GetEnvironmentVariableW(L"FC4_DIRECT_HYBRID",hybridMode,16)==4 && !_wcsicmp(hybridMode,L"menu");
+    gLaunchDiagnostic = diagnostic;
     gLaunchLighting = active.lighting;
     gLaunchWaterColor = active.waterColor;
     gLaunchDx12 = active.dx12;
@@ -1403,4 +1690,5 @@ HRESULT install(const Settings& active) noexcept {
     return S_OK;
 }
 
+#endif
 } // namespace fc4menu

@@ -180,9 +180,77 @@ static void rdef_variable() {
 }
 
 int main() {
+    for(int desired=0;desired<=2;++desired)for(int applied=-1;applied<=2;++applied)
+        for(int mode=0;mode<4;++mode)
+            CHECK(needNativeMarkers(desired,applied,mode)==(desired!=0||applied>=1||mode>=2));
+    PresentWindow window;PresentSummary summary{};
+    CHECK(!window.add(100,1000,1,summary)&&!window.add(110,1000,1,summary));
+    CHECK(!window.add(250,1000,2,summary)&&!window.count);
+    std::int64_t time=250;
+    for(int interval=120;interval>=1;--interval){
+        time+=interval;
+        CHECK(window.add(time,1000,2,summary)==(interval==1));
+    }
+    CHECK(summary.avgMs==60.5&&summary.p50==60.5&&summary.p95==114&&summary.p99==119&&summary.maxMs==120);
+    CHECK(!window.add(time+900,1000,2,summary)&&window.count==1&&window.ms[0]==900.);
+    CHECK(!window.add(time,1000,2,summary)&&!window.count);
+    CHECK(!window.add(time+1,0,2,summary)&&!window.last);
+    ReflexApplication level;
+    level.result(2,1,false);
+    CHECK(!level.current(1,2)&&!level.needed(2,120)&&level.needed(1,2));
+    level.result(1,1,true);level.result(2,4,false);
+    CHECK(level.applied==1 && !level.needed(2,123) && level.needed(2,124) && level.needed(0,5));
+    level.result(2,124,true);
+    CHECK(level.applied==2 && !level.current(123,125) && level.current(124,125) &&
+          !level.current(124,189) && !level.current(125,125));
+    static_assert(fc4direct::historyGap(0.f)&&fc4direct::historyGap(250.f)&&
+                  fc4direct::historyGap(1500.f)&&!fc4direct::historyGap(16.f));
     rdef_variable();
     halton_sequence();
     viewport_policy();
+    CHECK(engineRenderSize(3840, 2.f/3.f) == 2560 && engineRenderSize(2160, 2.f/3.f) == 1440);
+    CHECK(engineRenderSize(1920, .58f) == 1112 && engineRenderSize(1080, .58f) == 628);
+    CHECK(engineRenderSize(0, .5f) == 0 && engineRenderSize(1920, -1.f) == 0);
+    CHECK(sameSizedResources(1280,720,1920,1080,1280,720,1920,1080));
+    CHECK(!sameSizedResources(1280,720,1924,1080,1280,720,1920,1080));
+    CHECK(subresPicture(1280,720,1280,720,1920,1080,2,false)==SubresPicture::renderPicture);
+    CHECK(subresPicture(1920,1080,1280,720,1920,1080,1,true)==SubresPicture::outputPicture);
+    CHECK(subresPicture(1920,1080,1280,720,1920,1080,1,false)==SubresPicture::unrelated);
+    CHECK(subresPicture(1920,1080,1280,720,1920,1080,2,true)==SubresPicture::unrelated);
+    CHECK(subresPicture(640,360,1280,720,1920,1080,1,true)==SubresPicture::unrelated);
+    CHECK(subresPicture(1280,719,1280,720,1920,1080,1,true)==SubresPicture::unrelated);
+    CHECK(subresPicture(1920,1080,1920,1080,1920,1080,1,true)==SubresPicture::unrelated);
+    CHECK(subresPicture(1280,720,1280,720,1920,1080,0,false)==SubresPicture::unrelated);
+    // Exact baseline preservation across mode changes and external edits.
+    {
+        SubresLease lease{};
+        const SubresValues initial{0,1920,1080}, quality{1,1280,720}, perf{1,960,540};
+        SubresValues restored{9,9,9};
+        CHECK(!lease.apply(1,quality,quality)); // pre-existing value is not owned
+        CHECK(!lease.restore(1,quality,restored));
+        CHECK(lease.apply(1,initial,quality));
+        CHECK(!lease.apply(1,quality,quality));
+        CHECK(lease.apply(1,quality,perf));
+        CHECK(lease.restore(1,perf,restored) && restored==initial);
+        CHECK(!lease.restore(1,perf,restored)); // one-shot
+        CHECK(lease.apply(1,initial,quality));
+        CHECK(!lease.restore(2,quality,restored)); // different engine object
+        CHECK(lease.apply(1,initial,quality));
+        CHECK(!lease.restore(1,perf,restored)); // external edit
+        CHECK(lease.apply(1,initial,quality));
+        CHECK(lease.apply(1,perf,quality)); // new baseline after engine edit
+        CHECK(lease.restore(1,quality,restored) && restored==perf);
+        CHECK(lease.apply(1,initial,quality));
+        CHECK(lease.apply(2,initial,perf));
+        CHECK(lease.restore(2,perf,restored) && restored==initial);
+        CHECK(!lease.apply(0,initial,quality));
+    }
+    const Viewport out{0,0,1920,1080,0,1};
+    CHECK(fullOutputRaster(out,1920,1080,false,{}));
+    CHECK(fullOutputRaster(out,1920,1080,true,{0,0,1920,1080}));
+    CHECK(!fullOutputRaster(out,1920,1080,true,{0,0,1919,1080}));
+    CHECK(!fullOutputRaster(out,1920,1080,true,{0,0,1920,1079}));
+    CHECK(!fullOutputRaster({0.25f,0,1920,1080,0,1},1920,1080,false,{}));
     learning_requires_backend_and_streak();
     publication_clears_reset_and_counts();
     misses_reset_then_fall_back_then_relearn();

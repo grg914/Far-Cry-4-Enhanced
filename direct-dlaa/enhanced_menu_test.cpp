@@ -2,6 +2,7 @@
 #include "enhanced_menu.hpp"
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace {
 int failures = 0;
@@ -11,6 +12,22 @@ void check(bool ok, const char* what) { if (!ok) { std::printf("FAIL %s\n", what
 int main() {
     using namespace fc4menu::detail;
     using fc4menu::detail::Group;
+    // Exercise every pair of persisted controls, including nonzero defaults.
+    constexpr int maxValue[]{5,3,2,3,1,2,1,2,2,2,2,2,2,2,4,1,1,1,2,2,2,1,5,
+                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,2,1,4,4,4,5,4,4,4,1,2,1,1};
+    static_assert(sizeof(maxValue)/sizeof(int)==kRows && kRows<=64);
+    for(int a=0;a<kRows;++a) for(int b=a+1;b<kRows;++b) {
+        for(int x=0;x<=maxValue[a];++x) for(int y=0;y<=maxValue[b];++y) {
+            const auto pair=withValue(withValue({},a,x),b,y);
+            char data[2048]{};
+            const size_t n=formatSettings(pair,data,sizeof(data));
+            fc4menu::Settings parsed{};
+            check(n && parseSettings(data,n,parsed)==kRows && sameSettings(parsed,pair),"pair roundtrip");
+            check(sameSettings(pair,withValue(withValue({},b,y),a,x)),"independent rows");
+            check(sameSettings(pair,withValue(pair,a,-1)) && sameSettings(pair,withValue(pair,b,maxValue[b]+1)),"pair bounds");
+            check(!sameSettings(pair,withValue(pair,a,x?0:1)) && !sameSettings(pair,withValue(pair,b,y?0:1)),"distinct rows");
+        }
+    }
     int row = -1;
     check(ourRow(0x7E01, &row) && row == 0, "first row");
     check(ourRow(0x7E04, &row) && row == 3, "counter row");
@@ -35,7 +52,11 @@ int main() {
     check(ourRow(0x7E1E, &row) && row == 29, "dlss route row");
     check(ourRow(0x7E1F, &row) && row == 30, "contrast row");
     check(ourRow(0x7E24, &row) && row == 35, "last row (water colour)");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E25, &row) && !ourRow(0x48, &row), "game rows");
+    check(ourRow(0x7E25, &row) && row == 36, "NR Enhanced");
+    check(ourRow(0x7E26, &row) && row == 37, "NR Motor");
+    check(ourRow(0x7E27, &row) && row == 38, "Latewarp Enhanced");
+    check(ourRow(0x7E28, &row) && row == 39, "Latewarp Motor");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E3A, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -103,10 +124,12 @@ int main() {
     s = withValue(s, 26, 1); check(s.dx12 == 1 && s.water == 1, "dx12");
     s = withValue(s, 27, 1); check(s.hdr == 1, "hdr");
     s = withValue(s, 28, 5); check(s.hdrWhite == 5, "hdr white");
-    s = withValue(s, 28, 6); check(s.hdrWhite == 5, "hdr white range");
-    check(hdrPaperNits(0) == 0.f && hdrPaperNits(1) == 100.f && hdrPaperNits(3) == 200.f && hdrPaperNits(5) == 300.f && hdrPaperNits(6) == 0.f, "hdr paper nits");
+    s = withValue(s, 28, 7); check(s.hdrWhite == 5, "hdr white range");
+    check(withValue(s, 28, 6).hdrWhite == 6, "hdr white 400");
+    check(hdrPaperNits(0) == 0.f && hdrPaperNits(1) == 100.f && hdrPaperNits(3) == 200.f && hdrPaperNits(5) == 300.f && hdrPaperNits(6) == 400.f && hdrPaperNits(7) == 0.f, "hdr paper nits");
     s = withValue(s, 29, 1); check(s.route == 1 && s.hdrWhite == 5, "dlss route");
-    s = withValue(s, 29, 2); check(s.route == 1, "dlss route range");
+    check(withValue(s, 29, 2).route == 2, "hybrid route");
+    s = withValue(s, 29, 3); check(s.route == 1, "dlss route range");
     s = withValue(s, 30, 2); check(s.contrast == 2 && s.route == 1, "contrast");
     s = withValue(s, 31, 3); check(s.saturation == 3, "saturation");
     s = withValue(s, 32, 4); check(s.exposure == 4, "exposure");
@@ -118,7 +141,7 @@ int main() {
     s = withValue(s, 34, 1); check(s.lighting == 1 && s.vignette == 1, "lighting");
     s = withValue(s, 35, 1); check(s.waterColor == 1 && s.lighting == 1, "water color");
     s = withValue(s, 35, 2); check(s.waterColor == 1, "water color range");
-    s = withValue(s, 36, 0); check(s.waterColor == 1 && s.lighting == 1 && s.vignette == 1 && s.exposure == 4 && s.saturation == 3 && s.contrast == 2 && s.route == 1 && s.hdrWhite == 5 && s.hdr == 1 && s.dx12 == 1 && s.water == 1 && s.adsZoom == 3 && s.adsSens == 1 && s.weaponFov == 5 && s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
+    s = withValue(s, 57, 0); check(s.waterColor == 1 && s.lighting == 1 && s.vignette == 1 && s.exposure == 4 && s.saturation == 3 && s.contrast == 2 && s.route == 1 && s.hdrWhite == 5 && s.hdr == 1 && s.dx12 == 1 && s.water == 1 && s.adsZoom == 3 && s.adsSens == 1 && s.weaponFov == 5 && s.hdTextures == 1 && s.blood == 2 && s.world == 1 && s.density == 2 && s.postFinal == 1 && s.dof == 1 && s.a2c == 1 && s.fov == 4 && s.sharpen == 2 && s.vibrance == 1 && s.sharp == 2 && s.af == 1 && s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2 && s.stream == 2 && s.mip0 == 1 && s.detail == 2 && s.lod == 2 && s.vegetation == 1 && s.shadows == 2, "unknown row");
     check(groupFactor(Group::Lod, 0, 0) == 1.f && groupFactor(Group::Lod, 1, 0) == 0.7f && groupFactor(Group::Lod, 2, 0) == 0.5f &&
         groupFactor(Group::Lod, 2, 1) == 1.f && groupFactor(Group::Lod, 1, 1) == 1.f, "lod factor (kill scale kept)");
     check(groupFactor(Group::Vegetation, 2, 0) == 0.3f && groupFactor(Group::Vegetation, 3, 0) == 1.f, "vegetation factor");
@@ -127,6 +150,65 @@ int main() {
     check(detailScale(0) == 1 && detailScale(1) == 2 && detailScale(2) == 3, "detail scale");
     check(streamBudget(0) == 0.f && streamBudget(1) == 0.006f && streamBudget(2) == 0.012f, "stream budget");
     s = withValue(s, 1, -1); check(s.preset == 3, "negative");
+    s = withValue(s, 36, 1);
+    s = withValue(s, 37, 2);
+    check(s.nrEnhanced == 1 && s.nrMotor == 2, "independent NR choices");
+    s = withValue(s, 38, 1);
+    s = withValue(s, 39, 0);
+    s = withValue(s, 40, 2);s = withValue(s, 41, 1);
+    check(ourRow(0x7E29,&row)&&row==40&&ourRow(0x7E2A,&row)&&row==41&&s.nrHybrid==2&&s.latewarpHybrid==1,"hybrid preferences");
+    check(ourRow(0x7E2B,&row)&&row==42&&ourRow(0x7E2C,&row)&&row==43&&ourRow(0x7E2D,&row)&&row==44,"NR guard IDs");
+    check(s.nrStrength==1&&s.nrLimit==1&&s.nrHighlights==1,"T86 defaults");
+    s=withValue(s,42,3);s=withValue(s,43,2);s=withValue(s,44,0);
+    check(s.nrStrength==3&&s.nrLimit==2&&s.nrHighlights==0&&withValue(s,42,5).nrStrength==3&&withValue(s,43,7).nrLimit==2&&withValue(s,44,3).nrHighlights==0,"NR guard limits");
+    check(withValue(s,43,4).nrLimit==4&&withValue(s,43,5).nrLimit==5&&withValue(s,43,6).nrLimit==6,"extended NR limits preserve row ID");
+    s=withValue(s,43,6); // includes persisted 100% in round-trip below
+    check(ourRow(0x7E2E,&row)&&row==45&&ourRow(0x7E32,&row)&&row==49,"photometric IDs");
+    check(s.nrPhotometric==0&&s.nrModelIntensity==4&&s.nrModelStructure==4&&s.nrModelTone==0&&s.nrModelSkin==0,"legacy model defaults");
+    s=withValue(withValue(withValue(withValue(withValue(s,45,1),46,3),47,2),48,1),49,5);
+    check(s.nrPhotometric==1&&s.nrModelIntensity==3&&s.nrModelStructure==2&&s.nrModelTone==1&&s.nrModelSkin==5,"independent model choices");
+    check(ourRow(0x7E33,&row)&&row==50&&ourRow(0x7E35,&row)&&row==52,"photo transfer IDs");
+    check(s.nrWhitePoint==0&&s.nrDetailTransfer==4&&s.nrColorTransfer==4,"legacy photo defaults");
+    s=withValue(withValue(withValue(s,50,1),51,3),52,0);
+    check(s.nrWhitePoint==1&&s.nrDetailTransfer==3&&s.nrColorTransfer==0,"independent photo controls");
+    check(ourRow(0x7E36,&row)&&row==53&&s.nrResolution==0,"NR work extent ID/default");
+    s=withValue(s,53,1);check(s.nrResolution==1,"NR work extent independent");
+    check(ourRow(0x7E37,&row)&&row==54&&s.nrModelPreset==0,"NR preset ID/default");
+    s=withValue(s,54,2);check(s.nrModelPreset==2,"NR preset persists");
+    check(ourRow(0x7E38,&row)&&row==55&&ourRow(0x7E39,&row)&&row==56,"NR execution IDs");
+    check(s.nrDeferredPre==0&&s.nrPasses==0,"NR execution defaults");
+    s=withValue(withValue(s,55,1),56,1);check(s.nrDeferredPre==1&&s.nrPasses==1,"NR execution persists");
+    check(s.latewarpEnhanced == 1 && s.latewarpMotor == 0 && s.nrMotor == 2, "independent Latewarp choices");
+    check(withValue(s, 38, 2).latewarpEnhanced == 1 && withValue(s, 39, 1).latewarpMotor == 1, "Latewarp ranges");
+    check(withValue(s, 36, 3).nrEnhanced == 1 && withValue(s, 37, -1).nrMotor == 2, "NR ranges");
+    {
+        char saved[4096]{};
+        fc4menu::Settings loaded{};
+        const auto n = formatSettings(s, saved, sizeof(saved));
+        check(n && parseSettings(saved, n, loaded) == kRows && sameSettings(s, loaded), "mixed NR preferences round trip");
+        const char old[] = "dlss_route=1\n";
+        fc4menu::Settings migrated{};
+        check(parseSettings(old, sizeof(old)-1, migrated)==1 && migrated.route==1 &&
+            migrated.nrEnhanced==0 && migrated.nrMotor==0 && migrated.latewarpEnhanced==0 && migrated.latewarpMotor==0 && migrated.nrHybrid==0 && migrated.latewarpHybrid==0 && migrated.nrStrength==1 && migrated.nrLimit==1 && migrated.nrHighlights==1, "legacy INI defaults NR and Latewarp off, safe guard");
+    }
+    // Every row independently round-trips, so schema order swaps are caught.
+    for (int i = 0; i < kRows; ++i) {
+        fc4menu::Settings base{};
+        const auto changed = withValue(base, i, (i == 3 || i >= 42) ? 0 : 1);
+        char text[4096]{};
+        const auto n = formatSettings(changed, text, sizeof(text));
+        fc4menu::Settings loaded{};
+        check(n && parseSettings(text, n, loaded) == kRows && sameSettings(changed, loaded), "all settings round trip");
+        check(!formatSettings(changed, text, 3), "short buffer rejected");
+    }
+    {
+        fc4menu::Settings loaded{};
+        const char sample[] = "\xef\xbb\xbf; old file\r\n\r\n dlss_route = 1 \r\nweapon_fov=5\ncontrast=999999999999\nreflex=2junk\n";
+        check(parseSettings(sample, sizeof(sample)-1, loaded) == 2 &&
+            loaded.route == 1 && loaded.weaponFov == 5 && loaded.contrast == 0 && loaded.reflex == 0, "BOM whitespace malformed values");
+        const char embedded[] = {'f','o','v','=','4',0,'x'};
+        check(parseSettings(embedded, sizeof(embedded), loaded) == 0 && loaded.fov == 0, "embedded NUL refused");
+    }
     std::printf(failures ? "enhanced_menu_test failed\n" : "enhanced_menu_test passed\n");
     return failures ? 1 : 0;
 }

@@ -4,7 +4,14 @@
 // device. Never changes the original HRESULT or output pointers.
 // Rollback: delete this d3d11.dll from the game folder.
 #include "direct_dlaa_backend.hpp"
+#include "hybrid_launch_policy.hpp"
+#ifdef FC4_DIRECT_HYBRID_EXPERIMENT
+#include "hybrid_backend_factory.hpp"
+#endif
 #include "enhanced_menu.hpp"
+#include "nr_hdr_guard_policy.hpp"
+#include "nr_model_policy.hpp"
+#include "../neural-rendering/nr_menu_selection.hpp"
 #ifndef FC4_DIRECT_TEST_PROXY
 #include "../native-runtime/game_build_guard.hpp"
 #endif
@@ -49,9 +56,9 @@ std::atomic<int> notes{0};
 
 // One-shot activation notes: every reason the route does not install is
 // written to the trial log, so an empty log can no longer hide the cause.
-// Called from device creation only (never DllMain), at most 16 lines.
+// Called from device creation only (never DllMain), at most 32 lines.
 void proxyNote(const char* fmt, ...) noexcept {
-    if (notes.fetch_add(1) >= 16) return;
+    if (notes.fetch_add(1) >= 32) return;
     wchar_t path[260]{};
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", path, 260);
     if (!n || n >= 260 || path[1] != L':') return;
@@ -90,7 +97,8 @@ void loadSidecarEnvironment() noexcept {
     CloseHandle(f);
     if (!read || !got) return;
     static const wchar_t* const allowed[] = {L"FC4_DIRECT_DLAA", L"FC4_DIRECT_DLAA_LOG", L"FC4_DIRECT_DLAA_STAGE", L"FC4_DIRECT_DLAA_PRESET", L"FC4_DIRECT_DLAA_FPS", L"FC4_ENHANCED_NGX_RUNTIME",
-        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16", L"FC4_DIRECT_DLSS_MIPBIAS"};
+        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16", L"FC4_DIRECT_DLSS_MIPBIAS",
+        L"FC4_DIRECT_HYBRID", L"FC4_DIRECT_HYBRID_CONSENT", L"FC4_ENHANCED_NGX_HYBRID_RUNTIME", L"FC4_DIRECT_LATEWARP_CAPTURE"};
     char* start = text;
     if (got >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) start += 3;
     for (char* line = start; line && *line;) {
@@ -203,11 +211,28 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     { wchar_t v[4]{}; if (GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", v, 4) == 1) { const wchar_t c = wchar_t(v[0] & ~0x20); menu.preset = c == L'K' ? 1 : c == L'L' ? 2 : c == L'M' ? 3 : 0; } }
     menu.reflex = cfg.reflex; menu.counter = cfg.fpsOverlay ? 3 : 0; menu.af = cfg.af16 ? 1 : 0;
     if (fc4menu::loadSaved(menu)) {
+        // No qualified NR backend is linked. The empty evidence is deliberate;
+        // only a future verified live adapter can supply it, never the INI.
+        const auto nr = fc4nr::selectMenu(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
+            {menu.nrEnhanced, menu.nrMotor, menu.nrHybrid});
+        proxyNote("proxy_nr method=%d requested=%d effective=%d reason=%d enhanced=%d motor=%d",
+            int(nr.method), int(nr.requested), int(nr.effective), int(nr.reason), menu.nrEnhanced, menu.nrMotor);
+        const bool latewarp = fc4nr::latewarpRequested(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
+            {menu.latewarpEnhanced, menu.latewarpMotor, menu.latewarpHybrid});
+        // The launcher's capture-only consent is NOT a request to warp.
+        // Do not require saved Frame Warp On to collect read-only evidence.
+        cfg.latewarpCapture=fc4nr::latewarpCaptureAllowed(menu.mode,menu.route,
+            copyStage()||cfg.diag||cfg.keepMask!=0,flag(L"FC4_DIRECT_LATEWARP_CAPTURE"));
+        proxyNote("proxy_latewarp_capture explicit=%d effective=%d menu_requested=%d no_live_warp",
+            int(flag(L"FC4_DIRECT_LATEWARP_CAPTURE")),int(cfg.latewarpCapture),int(latewarp));
+        proxyNote("proxy_latewarp method=%d requested=%d effective=0 backend_unavailable enhanced=%d motor=%d",
+            int(nr.method), int(latewarp), menu.latewarpEnhanced, menu.latewarpMotor);
         static const float scales[] = {1.f, 2.f / 3.f, 0.58f, 0.52f, 1.f / 3.f};
         static const unsigned phases[] = {8, 18, 24, 32, 72};
         if (menu.mode == 5 && !cfg.diag && !cfg.keepMask) {
-            // "Desactive": the game renders as shipped (no DLAA/DLSS, counter or Reflex);
-            // only the menu stays, so the player can turn the mod back on.
+            // Native pixels without NGX. Classic Reflex and the meter only need Present.
+            fc4direct::setReflexLevel(fc4nr::reflexLevel(menu.mode, menu.route, copyStage(), menu.reflex, {}));
+            fc4direct::setCounterMode(menu.counter);
             proxyNote("proxy_menu_off preset=%d reflex=%d counter=%d sharpen=%d vibrance=%d", menu.preset, menu.reflex, menu.counter, menu.sharpen, menu.vibrance);
             // Pass 262: our sharpening / vibrance stay available, on the final image (Present only).
             proxyNote("proxy_final_only hr=0x%08lx", (unsigned long)fc4direct::installFinalOnly(device.Get(), chain ? *chain : nullptr));
@@ -221,7 +246,10 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
             // Pass 271: the engine's SubResolution instead of render-scale textures.
             if (menu.route == 1 && mode != 0) { cfg.subres = true; cfg.quality = false; proxyNote("proxy_subres scale=%.3f phases=%u", double(cfg.scale), phases[mode]); }
         }
-        cfg.reflex = menu.reflex; cfg.fpsOverlay = menu.counter != 0; cfg.counter = menu.counter ? menu.counter : 3;
+        cfg.reflex = fc4nr::reflexLevel(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
+            menu.reflex, {menu.latewarpEnhanced, menu.latewarpMotor, menu.latewarpHybrid});
+        proxyNote("proxy_reflex_classic requested=%d effective=%d", menu.reflex, cfg.reflex);
+        cfg.fpsOverlay = menu.counter != 0; cfg.counter = menu.counter ? menu.counter : 3;
         cfg.af16 = menu.af == 1;
         fc4menu::applyPresetEnvironment(menu.preset);
         proxyNote("proxy_menu_settings mode=%d preset=%d reflex=%d counter=%d af=%d stream=%d mip0=%d detail=%d sharp=%d lod=%d vegetation=%d shadows=%d sharpen=%d vibrance=%d fov=%d a2c=%d dof=%d post_final=%d density=%d world=%d blood=%d",
@@ -232,11 +260,57 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", cfg.logPath, 260);
     if (!n || n >= 260 || cfg.logPath[1] != L':') cfg.logPath[0] = 0;
     static CopyBackend copy;
-    fc4direct::Backend* backend = copyStage() ? static_cast<fc4direct::Backend*>(&copy) : fc4direct::createBackend();
+    using namespace fc4direct;
+    HybridRequest request=HybridRequest::off;
+    wchar_t hv[16]{};
+    const DWORD hn=GetEnvironmentVariableW(L"FC4_DIRECT_HYBRID",hv,16);
+    if(hn==4&&!_wcsicmp(hv,L"menu"))
+        request=menuHybridRequest(menu.mode,menu.route,fc4nr::methodPreference(menu.mode,menu.route,{menu.nrEnhanced,menu.nrMotor,menu.nrHybrid}));
+    else if(hn)request=hn<16&&!_wcsicmp(hv,L"off")?HybridRequest::off:
+        hn<16&&!_wcsicmp(hv,L"pre")?HybridRequest::pre:
+        hn<16&&!_wcsicmp(hv,L"post")?HybridRequest::post:HybridRequest::invalid;
+#ifdef FC4_DIRECT_HYBRID_EXPERIMENT
+    constexpr bool hybridCompiled=true;
+#else
+    constexpr bool hybridCompiled=false;
+#endif
+    const auto choice=admitHybrid(request,hybridCompiled,flag(L"FC4_DIRECT_HYBRID_CONSENT"),
+        menu.mode==1&&(cfg.quality||cfg.subres),cfg.jitter,copyStage()||cfg.diag||cfg.keepMask!=0);
+    setNrGuardPreferences(menu.nrStrength,menu.nrLimit,menu.nrHighlights);
+    setNrModelPreferences(menu.nrModelIntensity,menu.nrModelStructure,menu.nrModelTone,menu.nrModelSkin);
+    setNrPhotoPreferences(menu.nrWhitePoint,menu.nrDetailTransfer,menu.nrColorTransfer);
+    cfg.hybrid=choice;
+    Backend* backend=nullptr;
+#ifdef FC4_DIRECT_HYBRID_EXPERIMENT
+    const bool photo=nrPhotometricAllowed(menu.nrPhotometric,cfg.subres);
+    if(choice==HybridAdmission::pre||choice==HybridAdmission::post)
+        proxyNote("proxy_nr_photometric requested=%d effective=%d ldr=%d experimental=1",menu.nrPhotometric,int(photo),int(cfg.subres));
+    const unsigned modelPreset=nrModelPresetValue(menu.nrModelPreset,photo);
+    const unsigned passes=nrPassCount(menu.nrPasses,photo);
+    if(choice==HybridAdmission::pre)backend=createHybridPreBackend(cfg.subres,photo,modelPreset,nrDeferredPreAllowed(menu.nrDeferredPre,photo,false),passes);
+    else if(choice==HybridAdmission::post){
+        const bool reduced=nrReducedPostAllowed(menu.nrResolution,photo,true);
+        proxyNote("proxy_nr_work_extent requested=%d render_extent=%d experimental=1",menu.nrResolution,int(reduced));
+        backend=createHybridPostBackend(cfg.subres,photo,reduced,modelPreset,passes);
+    }
+    else if(choice==HybridAdmission::srOnly)backend=createHybridSrBackend(cfg.subres);
+    if(choice==HybridAdmission::pre||choice==HybridAdmission::post||choice==HybridAdmission::srOnly) {
+        // Immutable backend for this process. Never instantiate native NGX
+        // after experimental selection, including on allocation/failure.
+        proxyNote("proxy_hybrid_candidate placement=%s scene=%s",
+            choice==HybridAdmission::pre?"pre":choice==HybridAdmission::post?"post":"sr_only",cfg.subres?"ldr":"hdr");
+    } else
+#endif
+    {
+        if(choice==HybridAdmission::refused||(menu.mode==1&&menu.route==2))
+            proxyNote("proxy_hybrid_refused compiled=%d quality=%d jitter=%d diagnostic=%d; native route retained",
+                int(hybridCompiled),int(menu.mode==1),int(cfg.jitter),int(copyStage()||cfg.diag||cfg.keepMask!=0));
+        backend=copyStage()?static_cast<Backend*>(&copy):createBackend(cfg.subres);
+    }
     if (!backend) { proxyNote("proxy_backend_alloc_failed"); return; }
     const HRESULT installed = fc4direct::install(device.Get(), chain ? *chain : nullptr, backend, cfg);
     proxyNote("proxy_install hr=0x%08lx", (unsigned long)installed);
-    if (SUCCEEDED(installed)) proxyNote("proxy_menu hr=0x%08lx", (unsigned long)fc4menu::install(menu));
+    if (SUCCEEDED(installed)) proxyNote("proxy_menu hr=0x%08lx", (unsigned long)fc4menu::install(menu, copyStage() || cfg.diag || cfg.keepMask != 0));
     OutputDebugStringA(SUCCEEDED(installed) ? "fc4_direct_dlaa_installed" : "fc4_direct_dlaa_install_failed");
 }
 } // namespace

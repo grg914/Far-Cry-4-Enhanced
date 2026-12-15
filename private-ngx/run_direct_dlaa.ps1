@@ -22,7 +22,12 @@ param(
     [switch]$CpuTweaks,
     [switch]$AF16,                                    # Pass 250: 16x anisotropic filtering (ChatGPT's AF16 rule; the in-game menu overrides it)
     # Pass 239 A/B: no negative mip bias in DLSS modes (tells mip shimmer from missing object motion vectors)
-    [switch]$SansMipBias
+    [switch]$SansMipBias,
+    [ValidateSet('Off','PreSR','PostSR','Menu')][string]$Hybrid = 'Off',
+    [switch]$ConfirmExperimentalHybrid,
+    [switch]$CaptureLatewarpInputs, # read-only developer capture, no Frame Warp evaluation
+    [string]$ModDir,
+    [string]$NeuralRuntimeDir
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -39,23 +44,11 @@ function Game-Running { [bool](Get-Process -Name 'FarCry4' -ErrorAction Silently
 $GameBin = Ordinary-Directory $GameBin
 $exe = Join-Path $GameBin 'FarCry4.exe'
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "FarCry4.exe introuvable dans $GameBin" }
-$target = Join-Path $GameBin 'd3d11.dll'
-$marker = Join-Path $GameBin 'd3d11.dll.fc4-direct-dlaa.sha256'
-# Ubisoft Connect relaunches FarCry4.exe without this script's environment:
-# the proxy reads its settings from this file next to the DLL instead.
-$sidecar = Join-Path $GameBin 'fc4-direct-dlaa.env'
-
+. (Join-Path $PSScriptRoot 'proxy_files.ps1')
 function Remove-Proxy {
-    if (Test-Path -LiteralPath $sidecar) { Remove-Item -LiteralPath $sidecar -Force }
-    # Remove only the file this script installed (hash recorded in the marker).
-    if (-not (Test-Path -LiteralPath $target)) { if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }; Write-Host 'Rollback: aucun d3d11.dll a retirer.'; return $true }
-    if (-not (Test-Path -LiteralPath $marker)) { Write-Warning "d3d11.dll present mais non installe par ce script : laisse en place ($target)."; return $false }
-    $expected = (Get-Content -LiteralPath $marker -Raw).Trim()
-    if ((Sha256 $target) -ne $expected) { Write-Warning 'd3d11.dll modifie depuis l''installation : laisse en place.'; return $false }
-    Remove-Item -LiteralPath $target -Force
-    Remove-Item -LiteralPath $marker -Force
-    Write-Host 'Rollback: d3d11.dll retire, jeu revenu a l''etat d''origine.'
-    return $true
+    if (Remove-FC4ProxyFiles $GameBin) { Write-Host 'Rollback du proxy termine.'; return $true }
+    Write-Warning 'Rollback incomplet. Fichier modifie, etranger ou ancien .env sans empreinte conserve. Verifier le dossier bin.'
+    return $false
 }
 
 # Pass 267: row "textures et arbres HD" of the in-game menu. fc4e_mods.ps1 and
@@ -83,6 +76,10 @@ if ($Uninstall) {
 }
 
 # ---------------------------------------------------------------- build selection
+$hybridRequested = $Hybrid -ne 'Off'
+if ($hybridRequested -and (-not $ConfirmExperimentalHybrid -or $Mode -ne 'Qualite' -or $Stage -ne 'complet' -or $Diag -or $KeepFull -or $SansJitter)) {
+    throw 'Hybrid experimental trial requires explicit consent, Qualite, complet, jitter and no diagnostics.'
+}
 $repo = Ordinary-Directory (Join-Path $PSScriptRoot '..')
 $commit = (& git -C $repo rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'git rev-parse failed.' }
@@ -94,13 +91,16 @@ if (-not $Build) {
         Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'private-build-receipt.json') } | Sort-Object LastWriteTime -Descending
     foreach ($c in $candidates) {
         $r = Get-Content -LiteralPath (Join-Path $c.FullName 'private-build-receipt.json') -Raw | ConvertFrom-Json
-        if (($r.PSObject.Properties.Name -contains 'route') -and $r.route -eq 'direct-dlaa') { $Build = $c.FullName; break }
+        $hasHybrid = ($r.PSObject.Properties.Name -contains 'hybrid_experiment') -and $r.hybrid_experiment -eq $true
+        if (($r.PSObject.Properties.Name -contains 'route') -and $r.route -eq 'direct-dlaa' -and $hasHybrid -eq $hybridRequested) { $Build = $c.FullName; break }
     }
     if (-not $Build) { throw "Aucune build privee direct-dlaa pour le commit $commit. Lancer d'abord build_private_proxy.ps1 -DirectDlaa." }
 }
 $Build = Ordinary-Directory $Build
 $receipt = Get-Content -LiteralPath (Join-Path $Build 'private-build-receipt.json') -Raw | ConvertFrom-Json
 if ($receipt.route -ne 'direct-dlaa' -or $receipt.source_commit -ne $commit) { throw 'Recu de build incompatible avec le commit courant.' }
+$hasHybrid = ($receipt.PSObject.Properties.Name -contains 'hybrid_experiment') -and $receipt.hybrid_experiment -eq $true
+if ($hybridRequested -and -not $hasHybrid) { throw 'Use a private build with -DirectDlaa -HybridExperiment.' }
 $dll = Join-Path $Build 'direct-proxy\Release\d3d11.dll'
 $dllHash = Sha256 $dll
 if ($dllHash -ne $receipt.files[0].sha256) { throw 'd3d11.dll de la build ne correspond pas au recu.' }
@@ -117,27 +117,88 @@ if (-not (Test-Path -LiteralPath (Join-Path $runtime 'nvngx_dlss.dll') -PathType
 
 # ---------------------------------------------------------------- confirmation
 if (Game-Running) { throw 'Fermer Far Cry 4 avant l''essai.' }
-if (Test-Path -LiteralPath $target) { throw "Un d3d11.dll existe deja dans $GameBin. Lancer d'abord ce script avec -Uninstall, ou le retirer manuellement s'il ne vient pas de ce projet." }
+Assert-FC4ProxyVacant $GameBin
 $guidText = (Read-Host 'GUID de projet NGX autorise (le meme que pour les essais precedents)').Trim()
 $guid = [Guid]::Empty
 if (-not [Guid]::TryParse($guidText, [ref]$guid) -or $guid -eq [Guid]::Empty) { throw 'GUID invalide.' }
 Write-Host ''
-Write-Host "ESSAI PRIVE DLAA DIRECT ($Stage) - campagne principale, solo hors ligne."
+Write-Host "ESSAI PRIVE DLAA DIRECT ($Stage, Hybrid=$Hybrid) - campagne principale, solo hors ligne."
 Write-Host 'Avant de continuer : Auto HDR Windows desactive pour FC4, jeu en plein ecran fenetre (borderless),'
 Write-Host 'overlays coupes, anticrenelage Off, flou de mouvement et profondeur de champ desactives.'
 Write-Host 'Fermer le jeu au moindre probleme ; le rollback est automatique a la fermeture.'
 if ((Read-Host 'Continuer ? [o/N]').Trim().ToLowerInvariant() -ne 'o') { Write-Host 'Annule.'; exit 0 }
 
-$session = Join-Path $Build ('direct-trial-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss'))
+$session = Join-Path $Build ('direct-trial-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
 $data = Join-Path $session 'ngx-data'
 New-Item -ItemType Directory -Path $data -Force | Out-Null
 $log = Join-Path $session 'direct-dlaa.log'
+$hybridRuntime = $null
+. (Join-Path $PSScriptRoot 'neural_runtime_pairs.ps1')
+if (-not $NeuralRuntimeDir) {
+    # Default to Claude's SDK runtime folder, now populated by the build.
+    $NeuralRuntimeDir=$runtime
+}
+if ($hybridRequested) {
+    $srHash='d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e'
+    $nrHash='2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f'
+    $srSource=if ($ModDir) { Find-FC4PinnedRuntime @($ModDir) 'nvngx_dlss.dll' 58956912 $srHash 6 } else {
+        $fromLocal=Find-FC4PinnedRuntime @($NeuralRuntimeDir) 'nvngx_dlss.dll' 58956912 $srHash
+        if ($fromLocal) { $fromLocal } else {
+            Find-FC4PinnedRuntime @($repo,$GameBin,$runtime,(Join-Path (Get-FC4WorkRoot) 'ngx-dll-extra'),(Join-Path (Get-FC4WorkRoot) 'builds'),(Get-FC4LegacyBuildRoot)) 'nvngx_dlss.dll' 58956912 $srHash 6
+        }
+    }
+    $nrSource=Find-FC4PinnedRuntime @($NeuralRuntimeDir) 'nvngx_dlssnr.dll' 266424944 $nrHash
+    if (-not $nrSource -and $NeuralRuntimeDir -eq $runtime) {
+        $nrSource=Find-FC4PinnedRuntime @((Get-FC4DefaultNeuralRuntimeDir)) 'nvngx_dlssnr.dll' 266424944 $nrHash
+    }
+    if (-not $srSource) { throw 'Exact reviewed SR runtime not found.' }
+    if (-not $nrSource -and $Hybrid -ne 'Menu') { throw 'Native nvngx_dlssnr.dll is required for PreSR/PostSR; sl.dlss_nr.dll is not a substitute.' }
+    $rows=@(@{name='nvngx_dlss.dll';source=$srSource;bytes=58956912;sha256=$srHash})
+    if ($nrSource) { $rows+=@{name='nvngx_dlssnr.dll';source=$nrSource;bytes=266424944;sha256=$nrHash} }
+    else { Write-Warning 'No exact native NR DLL: only NR-disabled Hybrid is admissible; NR-on will refuse in the backend.' }
+    if ($CaptureLatewarpInputs) {
+        $warpHash='4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2'
+        $warpSource=Find-FC4PinnedRuntime @($NeuralRuntimeDir) 'nvngx_latewarp.dll' 931952 $warpHash
+        if (-not $warpSource -and $NeuralRuntimeDir -eq $runtime) {
+            $warpSource=Find-FC4PinnedRuntime @((Get-FC4DefaultNeuralRuntimeDir)) 'nvngx_latewarp.dll' 931952 $warpHash
+        }
+        if ($warpSource) { $rows+=@{name='nvngx_latewarp.dll';source=$warpSource;bytes=931952;sha256=$warpHash} }
+        else { Write-Warning 'No exact Latewarp DLL; no hybrid Latewarp discovery.' }
+    }
+    $hybridRuntime=Join-Path $session 'runtime-nr'
+    New-FC4HybridRuntimeSet $hybridRuntime $rows
+    Write-Host 'Hybrid experimental runtime set staged. Saved menu must be Qualite; NR optional in Menu. Latewarp discovery only, no evaluation.'
+}
 
+# Capture-only trials may stage a separate exact SR/Latewarp pair. This
+# does NOT enable Frame Warp. Preserve the SDK-pinned SR identity and never
+# pass a Streamline plugin as a native NR backend. Experimental pairs
+# remain isolated; ordinary SR retains Claude's existing SDK path.
+if ($CaptureLatewarpInputs -and -not $hybridRequested -and $Stage -eq 'complet') {
+    $srHash='d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e'
+    $warpHash='4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2'
+    $warpSource=Find-FC4PinnedRuntime @($NeuralRuntimeDir) 'nvngx_latewarp.dll' 931952 $warpHash
+    if (-not $warpSource -and $NeuralRuntimeDir -eq $runtime) {
+        $warpSource=Find-FC4PinnedRuntime @((Get-FC4DefaultNeuralRuntimeDir)) 'nvngx_latewarp.dll' 931952 $warpHash
+    }
+    $sdkSr=Join-Path $runtime 'nvngx_dlss.dll'
+    if ($warpSource -and (Test-FC4PinnedRuntime $sdkSr 58956912 $srHash)) {
+        $warpSr=Find-FC4PinnedRuntime @($NeuralRuntimeDir,$runtime) 'nvngx_dlss.dll' 58956912 $srHash
+        $warpRuntime=Join-Path $session 'runtime-latewarp'
+        New-FC4RuntimePair $warpRuntime $warpSr $warpSource 'nvngx_latewarp.dll' 58956912 $srHash 931952 $warpHash
+        $runtime=$warpRuntime
+        Write-Host 'Exact SR/Latewarp pair staged; capture only, evaluation disabled.'
+    } else { Write-Warning 'Exact SDK-compatible Latewarp pair unavailable; capture only with original SR runtime.' }
+}
 # ---------------------------------------------------------------- install, launch, rollback
 $exitCode = $null
 $saved = @{}
 $vars = [ordered]@{
     FC4_DIRECT_DLAA = '1'; FC4_DIRECT_DLAA_LOG = $log
+    FC4_DIRECT_HYBRID = $(switch ($Hybrid) { 'PreSR' { 'pre' } 'PostSR' { 'post' } 'Menu' { 'menu' } default { 'off' } })
+    FC4_DIRECT_HYBRID_CONSENT = $(if ($hybridRequested) { '1' } else { '0' })
+    FC4_DIRECT_LATEWARP_CAPTURE = $(if ($CaptureLatewarpInputs) { '1' } else { '0' })
+    FC4_ENHANCED_NGX_HYBRID_RUNTIME = $hybridRuntime
     FC4_DIRECT_DLAA_STAGE = $(if ($Stage -eq 'sans-ngx') { 'copy' } else { $null })
     FC4_DIRECT_DLAA_PRESET = $(if ($Preset -ne 'Auto') { $Preset } else { $null })
     FC4_ENHANCED_NGX_RUNTIME = $runtime; FC4_ENHANCED_NGX_DATA = $data; FC4_ENHANCED_NGX_PROJECT_GUID = $guid.ToString()
@@ -152,13 +213,12 @@ $vars = [ordered]@{
     FC4_DIRECT_DLSS_MIPBIAS = $(if ($SansMipBias) { '0' } else { $null })
     FC4_DIRECT_AF16 = $(if ($AF16) { '1' } else { $null })
 }
-$null = Invoke-Mods 'Apply' $log
+$installed = $false
 try {
+    if (-not (Invoke-Mods 'Apply' $log)) { throw 'Installation des mods incomplete. Lancement annule.' }
     $lines = foreach ($k in $vars.Keys) { if ($null -ne $vars[$k]) { "$k=$($vars[$k])" } }
-    [IO.File]::WriteAllText($sidecar, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding($false)))
-    Copy-Item -LiteralPath $dll -Destination $target
-    Set-Content -LiteralPath $marker -Value $dllHash -Encoding ASCII
-    if ((Sha256 $target) -ne $dllHash) { throw 'Copie de d3d11.dll alteree.' }
+    Install-FC4ProxyFiles $GameBin $dll $dllHash (($lines -join "`r`n") + "`r`n")
+    $installed = $true
     foreach ($k in $vars.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k, 'Process'); [Environment]::SetEnvironmentVariable($k, $vars[$k], 'Process') }
     Write-Host "Lancement de Far Cry 4 (journal : $log)"
     $process = Start-Process -FilePath $exe -WorkingDirectory $GameBin -PassThru
@@ -191,8 +251,9 @@ try {
 } finally {
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }
     while (Game-Running) { Start-Sleep -Seconds 1 }
-    $removed = Remove-Proxy
-    if (-not (Invoke-Mods 'Restore' $log)) { $removed = $false }
+    $removed = $false
+    try { if ($installed) { $removed = Remove-Proxy } }
+    finally { if (-not (Invoke-Mods 'Restore' $log)) { $removed = $false } }
 }
 
 # ---------------------------------------------------------------- summary
@@ -209,11 +270,14 @@ if (Test-Path -LiteralPath $log) {
 }
 $ngxLogs = @(Get-ChildItem -LiteralPath $data -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue)
 if ($ngxLogs.Count) { Write-Host "Journaux NGX : $($ngxLogs.Count) fichier(s) dans $data" }
-Write-Host "Etape : $Stage, mode : $Mode, preset : $Preset, Reflex : $Reflex, CPU : $(if ($CpuTweaks) { 'reglages' } else { 'normal' }), mip bias : $(if ($SansMipBias) { 'non' } else { 'oui' }), jitter : $(if ($SansJitter) { 'non' } elseif ($JitterDepth) { 'profondeur' } else { 'scene' })"
+Write-Host "Demandes du lanceur (le menu peut les remplacer) : etape $Stage, mode $Mode, preset $Preset, Reflex $Reflex, CPU : $(if ($CpuTweaks) { 'reglages' } else { 'normal' }), mip bias : $(if ($SansMipBias) { 'non' } else { 'oui' }), jitter : $(if ($SansJitter) { 'non' } elseif ($JitterDepth) { 'profondeur' } else { 'scene' })"
 $rows = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'mode=(\w+).*frame_ms_avg=([0-9.]+)' } | ForEach-Object { [pscustomobject]@{ Mode = $Matches[1]; Ms = [double]$Matches[2] } } | Where-Object { $_.Ms -gt 0 })
 foreach ($g in ($rows | Group-Object Mode)) { Write-Host ("Temps d'image moyen ({0}) : {1:N2} ms" -f $g.Name, (($g.Group | Measure-Object Ms -Average).Average)) }
-$lat = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'mode=armed.*pc_latency_ms=([0-9.]+)' } | ForEach-Object { [double]$Matches[1] } | Where-Object { $_ -gt 0 })
-if ($lat.Count) { Write-Host ("Latence PC moyenne (Reflex {0}) : {1:N1} ms" -f $Reflex, ($lat | Measure-Object -Average).Average) }
+# Report the actually accepted level, separately for native and armed.
+. (Join-Path $PSScriptRoot 'present_report.ps1')
+if (Test-Path -LiteralPath $log -PathType Leaf) {
+    Write-FC4PresentReport (Get-Content -LiteralPath $log)
+}
 $gpu = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match '^gpu_ms frame=([0-9.]+) scene=([0-9.]+) dlss=([0-9.]+) after=([0-9.]+)' } | ForEach-Object { [pscustomobject]@{ F = [double]$Matches[1]; S = [double]$Matches[2]; D = [double]$Matches[3]; A = [double]$Matches[4] } })
 if ($gpu.Count) { Write-Host ("Temps GPU moyen ({0} mesures) : image {1:N2} ms = scene {2:N2} + fin {3:N2} (DLSS compris dans fin)" -f $gpu.Count, ($gpu | Measure-Object F -Average).Average, ($gpu | Measure-Object S -Average).Average, ($gpu | Measure-Object A -Average).Average) }
 Write-Host "Dossier de l'essai : $session"

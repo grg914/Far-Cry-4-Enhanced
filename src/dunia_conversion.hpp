@@ -50,6 +50,14 @@ struct DuniaFrameEvidence {
 // unchanged depth planes and independent motion-matrix comparison required.
 // No promotion of host verification flags.
 bool deriveDuniaNativeCamera(const std::array<float,232>&,CameraTransforms&,DuniaFrameEvidence&,DuniaTemporalRaw&) noexcept;
+// Decode two observed camera snapshots with the existing audited decoder.
+// Output uses the existing row-vector CameraTransforms: current=target,
+// previous=rendered (same-frame observation, not the prior simulation frame).
+// This is RH reverse-Z math only, not a Latewarp SDK ABI or late-input proof.
+// Width/height describe the captured camera viewport, not the display.
+// Transactional, with no changes to verification flags or global state.
+bool deriveDuniaLatewarpPair(const std::array<float,232>& rendered,const std::array<float,232>& target,
+    uint32_t width,uint32_t height,CameraTransforms&) noexcept;
 // Private centered viewport route: validate a candidate against the
 // actual same-frame native motion matrix. No resource/raster attestation.
 bool matchesDuniaCenteredCamera(const std::array<float,232>&,const std::array<float,16>&,uint32_t width,uint32_t height) noexcept;

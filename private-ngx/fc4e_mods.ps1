@@ -47,7 +47,9 @@ function Note([string]$Text) {
     if ($Log) { try { Add-Content -LiteralPath $Log -Value ('mods_script ' + $Text) } catch { } }
 }
 
-$work = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'FarCry4Enhanced' } else { Join-Path $env:USERPROFILE 'AppData\Local\FarCry4Enhanced' }
+$local = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+if (-not $local) { throw 'Dossier Windows LocalApplicationData introuvable.' }
+$work = Join-Path $local 'FarCry4Enhanced'
 $modsRoot = Join-Path $work 'mods'
 $sources = Join-Path $modsRoot 'sources'
 $stockDir = Join-Path $modsRoot 'stock'
@@ -240,9 +242,20 @@ $goldenIds = @('lighting', 'water_color')
 function Read-Choice {
     $c = [ordered]@{ graphics = 0; lighting = 0; water_color = 0 }
     if (Test-Path -LiteralPath $ini -PathType Leaf) {
-        foreach ($line in Get-Content -LiteralPath $ini) {
-            if ($line -match '^hd_textures=([01])$') { $c.graphics = [int]$Matches[1] }
-            elseif ($line -match '^(lighting|water_color)=([01])$') { $c[$Matches[1]] = [int]$Matches[2] }
+        # Same byte limits, BOM, case, whitespace, duplicate and numeric
+        # rules as fc4menu::detail::parseSettings. Never activate a package
+        # from an INI that the runtime will reject.
+        if ((Get-Item -LiteralPath $ini).Length -gt 16384) { return $c }
+        $bytes=[IO.File]::ReadAllBytes($ini)
+        if ($bytes.Length -gt 16384 -or $bytes -contains 0) { return $c }
+        $offset=0
+        if ($bytes.Length -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191) { $offset=3 }
+        $text=[Text.Encoding]::ASCII.GetString($bytes,$offset,$bytes.Length-$offset)
+        foreach ($line in ($text -split '[\r\n]+')) {
+            if ($line -cmatch '^[ \t]*(hd_textures|lighting|water_color)[ \t]*=[ \t]*0*([01])[ \t]*$') {
+                $key=if ($Matches[1] -ceq 'hd_textures') {'graphics'} else {$Matches[1]}
+                $c[$key]=[int]$Matches[2]
+            }
         }
     }
     $c

@@ -176,6 +176,23 @@ bool deriveDuniaNativeCamera(const std::array<float,232>& words,CameraTransforms
     auto t=raw;t.sceneSize={words[208],words[209],0,0};
     camera=proposed;evidence=e;raw=t;return true;
 }
+bool deriveDuniaLatewarpPair(const std::array<float,232>& rendered,const std::array<float,232>& target,
+    uint32_t width,uint32_t height,CameraTransforms& out) noexcept {
+    // Use the actual viewport as the mathematical domain for the existing
+    // decoder. This does NOT attest that the game renders at native resolution.
+    DuniaFrameEvidence e{};e.renderWidth=e.outputWidth=width;e.renderHeight=e.outputHeight=height;e.nativeResolution=true;
+    auto lateEvidence=e;
+    CameraTransforms a{},b{};DuniaTemporalRaw rawA{},rawB{};
+    if(!deriveDuniaNativeCamera(rendered,a,e,rawA)||!deriveDuniaNativeCamera(target,b,lateEvidence,rawB))return false;
+    // Do not guess remapping between different depth ranges or coordinate
+    // conventions. The current adapter only describes the known RH reverse-Z.
+    if(e.viewZ!=lateEvidence.viewZ||e.depthInverted!=lateEvidence.depthInverted||
+       a.viewToClip[2].z!=b.viewToClip[2].z||a.viewToClip[3].z!=b.viewToClip[3].z)return false;
+    CameraTransforms pair{b.viewToClip,b.worldToView,a.viewToClip,a.worldToView};
+    sl::Constants checked{};
+    if(!cameraMatrices(pair,checked))return false;
+    out=pair;return true;
+}
 bool confirmDuniaNativeConvention(const DuniaTemporalRaw& raw,const CameraTransforms& camera,
     const DuniaFrameEvidence& e,DuniaConvention& out) noexcept {
     if(!e.frame||e.temporalFrame!=e.frame||e.cameraFrame!=e.frame||

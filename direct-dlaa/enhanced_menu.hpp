@@ -9,7 +9,10 @@
 // Every address belongs to the one FC64.dll build accepted by
 // game_build_guard.hpp; the bytes used are compared with that build first.
 #include <cstdint>
+#include <cstddef>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace fc4menu {
 
@@ -43,15 +46,37 @@ struct Settings {
     int hdTextures{0}; // Pass 267: HD textures and tree models from the owner's Improved Graphics zip: 0 game, 1 on (next launch, fc4e_mods.ps1)
     int dx12{0};     // Pass 269: our Direct3D 12 presentation (needed by HDR): 0 off, 1 on (next launch)
     int hdr{0};      // Pass 269: HDR output on the Direct3D 12 presentation (Windows HDR on): 0 off, 1 on (live)
-    int hdrWhite{0}; // Pass 269: HDR paper white: 0 Windows "SDR content brightness", 1..5 = 100/150/200/250/300 nits (live)
+    int hdrWhite{0}; // Pass 269: HDR paper white: 0 Windows "SDR content brightness", 1..5 = 100/150/200/250/300 nits, 6 = 400 nits (live)
     int contrast{0};   // Pass 272: our contrast: 0 game, 1 light, 2 strong, 3 reduced (live)
     int saturation{0}; // Pass 272: our saturation: 0 game, 1 light, 2 strong, 3 reduced (live)
     int exposure{0};   // Pass 272: our exposure: 0 game, 1..4 = -0.5/-0.25/+0.25/+0.5 EV (live)
     int vignette{0};   // Pass 272: darker corners of the game's picture: 0 game, 1 off (live, DLAA/DLSS)
     int lighting{0};   // Pass 273: E3 2014 lighting package of the owner's Golden Path file: 0 game, 1 on (next launch, fc4e_mods.ps1)
+    int nrEnhanced{0}; // requested only: 0 off, 1 pre-SR, 2 post-SR
+    int nrMotor{0};    // independent preference, no automatic route fallback
+    int latewarpEnhanced{0}; // Reflex 2 Frame Warp preference, not Reflex LowLatency/Boost
+    int latewarpMotor{0};    // independent, default off
+    int nrHybrid{0}; // independent third method: off, pre, post
+    int latewarpHybrid{0}; // independent Frame Warp preference
+    int nrStrength{1}; // 0/25/50/75/100 percent, live
+    int nrLimit{1}; // 5/10/20/40/60/80/100 percent RGB edit bound, live
+    int nrHighlights{1}; // strong / standard / light, live
+    int nrPhotometric{0}; // 0 legacy, 1 experimental HDR proxy, restart
+    int nrModelIntensity{4}; // 0..100%, live in photometric mode
+    int nrModelStructure{4};
+    int nrModelTone{0};
+    int nrModelSkin{0}; // auto, then 0..100%
+    int nrWhitePoint{0}; // fixed 1, auto, fixed .5 / 2 / 4
+    int nrDetailTransfer{4}; // luminance contribution 0..100%
+    int nrColorTransfer{4}; // chroma contribution 0..100%
+    int nrResolution{0}; // 0 placement native, 1 render extent on photometric Post-SR
+    int nrModelPreset{0}; // Auto, Original, Optimized FP8 (request)
+    int nrDeferredPre{0}; // keep original SR input, apply NR residual after SR
+    int nrPasses{0}; // one or two independent model instances
     int waterColor{0}; // Pass 273: vibrant water package of the owner's Golden Path file: 0 game, 1 on (next launch, fc4e_mods.ps1)
 };
 
+#ifdef _WIN32
 // %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini. False: no file or no valid key.
 bool loadSaved(Settings& inOut) noexcept;
 bool save(const Settings&) noexcept;
@@ -63,16 +88,21 @@ void applyPresetEnvironment(int preset) noexcept;
 
 // Starts the page watcher (background thread). `active` = settings the runtime started with.
 // S_FALSE: unknown FC64.dll bytes, nothing done.
-HRESULT install(const Settings& active) noexcept;
+HRESULT install(const Settings& active, bool diagnostic = false) noexcept;
+
+#endif
 
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 36;
-// Row 0..15 of an entry index, false for the game's own entries.
+constexpr int kRows = 57;
+// Row 0..56 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
 Settings withValue(Settings s, int row, int value) noexcept;
+bool sameSettings(const Settings& a, const Settings& b) noexcept;
+unsigned parseSettings(const char* data, size_t length, Settings& out) noexcept;
+size_t formatSettings(const Settings& s, char* text, size_t capacity) noexcept;
 // Seconds per frame the engine may spend painting virtual texture pages (0: keep the game's).
 float streamBudget(int stream) noexcept;
 // Factor applied to the game's terrain detail distances.

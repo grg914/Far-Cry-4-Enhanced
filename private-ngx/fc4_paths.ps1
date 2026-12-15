@@ -10,7 +10,11 @@
 #     ngx-dll-extra\ nvngx DLLs from old probe folders that differ from the SDK's
 # Dot-source only; defines functions, changes nothing.
 
-function Get-FC4WorkRoot { Join-Path $env:LOCALAPPDATA 'FarCry4Enhanced' }
+function Get-FC4WorkRoot {
+    $local = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+    if (-not $local) { throw 'Dossier Windows LocalApplicationData introuvable.' }
+    Join-Path $local 'FarCry4Enhanced'
+}
 
 # Folders used before the single work folder existed (read only, for compatibility).
 function Get-FC4LegacyBuildRoot { Join-Path $env:LOCALAPPDATA 'FC4NgxProxy' }

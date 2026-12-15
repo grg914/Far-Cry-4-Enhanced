@@ -1,5 +1,7 @@
 ## Pass 248: Apply key on the Enhanced page, restart outside Ubisoft's job
 
+Sur gpt-test, [T96](evidence/t96-coherence.md) conserve les sélecteurs Reflex classique et compteur quand DLSS est désactivé. Aucun appel NGX en mode natif. Les descriptions historiques de la passe 262 sont antérieures à ce changement.
+
 4678e8c trial: tile, page, saves and `menu_restart now` all worked, but the Apply key did
 nothing (page mode 3) and the game was not started again. The Enhanced page now uses page mode
 4 (Graphics: entries reach slot 0x100, hkApply). The restart helper is started through WMI
@@ -899,6 +901,34 @@ next frame only, so the first shot showed one 1440p frame.
 - `frame_miss` adds `anchor_rts`, `target_ambiguous`, `learned`;
   `anchor_adopted` adds `why` and `fs`.
 
+## Pass 275 — Moteur blue band, DX12 display refused, 400-nit HDR white (2026-12-15)
+
+Base: gpt-test T119 (00a5ae0, GPT's 119 commits on main 996fea6), merged into main.
+
+- **Moteur, blue band at the bottom and right.** The 2026-12-13 Moteur trial
+  (`subres_rt` lines) shows a render-size LDR target (BGRA8, no depth) right
+  after the motion pass, before the depth-tested HDR passes (RGBA16 + main
+  depth) and before the anchor. `subresTargets` ended the scene jitter there,
+  so those passes ran unjittered over a jittered depth: the mismatch that made
+  the old bottom bar (Pass 200-205). The jitter now ends at the anchor, as with
+  Enhanced; the enlarged picture ends it in a frame whose anchor was not
+  recognised (`subres_summary late_jitter_end=`).
+- **Edge probe** (Moteur only, 4 shots per run, after 240/1200/3600/9000 DLSS
+  frames): bottom 16 rows and right 16 columns of the game's small picture, of
+  the game's own enlarged picture and of ours, read back without waiting.
+  `subres_edges shot= src=small|game_enlarged|ours bottom_edge=r,g,b
+  bottom_inner=r,g,b right_edge=… right_inner=…`: a band shows as edge values
+  far from the inner ones, and the source says who drew it.
+- **DX12 display.** The trial logged `dx12_not_used why=swap_chain`: Windows
+  refuses a second swap chain on the game's window. GPT T90 added a
+  DirectComposition chain for `E_ACCESSDENIED`; the exact code was never
+  logged, so the fallback now also takes `DXGI_ERROR_ACCESS_DENIED`,
+  `DXGI_ERROR_INVALID_CALL` and `DXGI_ERROR_UNSUPPORTED` (never a device loss
+  or a bad descriptor). Without the presenter, the HDR row could do nothing.
+- **HDR white** (row 0x7E1D, `hdr_white`): new value 6 = 400 nits. Highlights
+  still rise to the display peak read from Windows (`peak=` in the `dx12`
+  line); a white at the peak leaves no headroom, so 300 keeps more contrast.
+
 ## Pass 273 — E3 2014 lighting and emerald water from the owner's Golden Path (2026-12-13)
 
 Owner's request ("a,b,c,d en 1"): lighting and water among the other mods,
@@ -1025,7 +1055,7 @@ from the FarCry4-DLSS mod (MIT, see external-source-registry.md); our code.
 
 - Rows 0x7E1B "affichage DX12" (ini `dx12`, next launch, restart offered),
   0x7E1C "HDR" (ini `hdr`, live), 0x7E1D "luminosité HDR" (ini `hdr_white`:
-  0 = Windows "SDR content brightness", 1..5 = 100/150/200/250/300 nits).
+  0 = Windows "SDR content brightness", 1..5 = 100/150/200/250/300 nits, 6 = 400 nits since Pass 275).
 - native-runtime/dx12_present.cpp: at the game's Present, the back buffer is
   copied (SDR) or converted (HDR pass) into a D3D11 texture shared with a D3D12
   device on the same adapter; D3D11 waits on the GPU for the previous copy,

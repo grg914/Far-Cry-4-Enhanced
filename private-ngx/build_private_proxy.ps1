@@ -7,10 +7,13 @@ param(
     [switch]$ConfirmPrivateLicense,
     [switch]$EnablePermissiveDiagnostic,
     # Direct DLAA route (docs/direct-dlaa-route.md): one d3d11.dll, exclusive with the historical proxy.
-    [switch]$DirectDlaa
+    [switch]$DirectDlaa,
+    [switch]$HybridExperiment,
+    [string]$NeuralRuntimeDir
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($HybridExperiment -and -not $DirectDlaa) { throw '-HybridExperiment requires -DirectDlaa.' }
 if ($DirectDlaa -and $EnablePermissiveDiagnostic) { throw '-DirectDlaa and -EnablePermissiveDiagnostic are exclusive.' }
 if (-not $ConfirmPrivateLicense) { throw 'Review the NVIDIA/DLSS license and confirm authorized private use with -ConfirmPrivateLicense.' }
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Native Windows x64 PowerShell required.' }
@@ -107,6 +110,9 @@ if (Read-Git $repo @('status','--porcelain','--untracked-files=no')) { throw 'Tr
 Invoke-Checked python @('-m','unittest','discover','-s',(Join-Path $repo 'audit'),'-p','test_private_ngx_trial.py') | Out-Host
 # Single work folder %LOCALAPPDATA%\FarCry4Enhanced (see fc4_paths.ps1).
 . (Join-Path $PSScriptRoot 'fc4_paths.ps1')
+. (Join-Path $PSScriptRoot 'neural_runtime_pairs.ps1')
+$explicitRuntimeSource=[bool]$NeuralRuntimeDir
+if (-not $NeuralRuntimeDir) { $NeuralRuntimeDir=Get-FC4DefaultNeuralRuntimeDir }
 $NgxSdkRoot = Resolve-FC4NgxSdkRoot $NgxSdkRoot
 if (-not $NgxSdkRoot) { throw 'Specify -NgxSdkRoot pointing to your existing authorized pinned SDK checkout.' }
 $NgxSdkRoot = Ordinary-Directory $NgxSdkRoot
@@ -132,19 +138,40 @@ $build = Join-Path $builds ('build-' + $commit.Substring(0,12) + '-' + [Guid]::N
 if (Test-Path -LiteralPath $build) { throw 'Build directory already exists.' }
 $diagnosticOption = if ($EnablePermissiveDiagnostic) { 'ON' } else { 'OFF' }
 if ($DirectDlaa) {
+    $hybridOption = if ($HybridExperiment) { 'ON' } else { 'OFF' }
     Invoke-Checked $cmakeExe @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
         '-DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON','-DFC4_NGX_FRAME_BACKEND=ON','-DFC4_NGX_PRIVATE_PROXY=OFF','-DFC4_DIRECT_DLAA=ON',
+        "-DFC4_NGX_HYBRID_PRE_CANDIDATE=$hybridOption","-DFC4_DIRECT_HYBRID_EXPERIMENT=$hybridOption",
         "-DFC4_NGX_SDK_ROOT=$NgxSdkRoot","-DMINHOOK_SOURCE_DIR=$MinHookRoot",
         "-DSTREAMLINE_INCLUDE_DIR=$(Join-Path $StreamlineRoot 'include')")
     # Builds the proxy, then runs the portable and WARP regressions; a failure stops here.
-    Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4DirectDlaaChecks','--parallel','4')
+    if ($HybridExperiment) {
+        Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4HybridProxyChecks','--parallel','4')
+    } else {
+        Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4DirectDlaaChecks','--parallel','4')
+    }
     if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }
     $direct = Get-Item -LiteralPath (Join-Path $build 'direct-proxy\Release\d3d11.dll')
     if ($direct.PSIsContainer -or ($direct.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $direct.Length -le 0) { throw 'Invalid output: d3d11.dll' }
-    $directReceipt = [ordered]@{ schema=1; scope='private compilation only'; route='direct-dlaa'; source_commit=$commit;
+    # Same SDK runtime directory as Claude's original launcher.
+    # The pinned SR blob stays intact; add only the owner's extra DLLs.
+    $runtimeInventory=@()
+    $runtimeDirectory=Join-Path $NgxSdkRoot 'lib\Windows_x86_64\rel'
+    if ($NeuralRuntimeDir -and (Test-Path -LiteralPath $NeuralRuntimeDir)) {
+        if (Get-Process -Name FarCry4 -ErrorAction SilentlyContinue) { throw 'Close Far Cry 4 before copying runtime DLLs.' }
+        if ((Read-Git $NgxSdkRoot @('hash-object','--no-filters',(Join-Path $runtimeDirectory 'nvngx_dlss.dll'))) -ne '23c4672e4a31ef303e8f98ff4f0d146bd1718ccf') { throw 'SDK SR blob changed after build.' }
+        $runtimeInventory=@(Copy-FC4LocalRuntimeInventory $NeuralRuntimeDir $runtimeDirectory)
+        Write-Host "Local runtime copies: $runtimeDirectory"
+    } elseif ($explicitRuntimeSource) { throw 'Explicit -NeuralRuntimeDir not found.' }
+    else { Write-Warning 'Default local neural runtime source absent; legacy SR build only, no copied extras.' }
+    $directReceipt = [ordered]@{ schema=1; scope='private compilation only'; route='direct-dlaa'; source_commit=$commit; hybrid_experiment=[bool]$HybridExperiment;
         minhook_commit=$minPin; streamline_headers_commit=$slPin; configuration='Release x64';
         files=@([ordered]@{ name='d3d11.dll'; bytes=$direct.Length; sha256=(Get-FileHash -LiteralPath $direct.FullName -Algorithm SHA256).Hash.ToLowerInvariant() });
-        compiled=$true; game_verified=$false; deployable=$false; checks=@('direct_dlaa_core_test','warp_direct_dlaa_test') }
+        compiled=$true; game_verified=$false; deployable=$false; checks=@('direct_dlaa_core_test','warp_direct_dlaa_test','warp_direct_dlaa_test native','enhanced_menu_test','neural_rendering_menu_test','native_warp_dx12_present and native_warp_directcomposition (CTest, optional API preflight may skip)','warp_subres_color_test') }
+    $directReceipt['local_runtime_inventory']=$runtimeInventory
+    $directReceipt['local_runtime_directory']=$(if ($runtimeInventory.Count) { $runtimeDirectory } else { $null })
+    $directReceipt['local_runtime_execution_qualified']=$false
+    if ($HybridExperiment) { $directReceipt.checks += @('FC4HybridPrivateChecks','hybrid_launch_policy_test','hybrid_guide_policy_test','warp_hybrid_guides_test','native_warp_hybrid_backend_inputs (CTest; unsupported preflight may skip)') }
     $directReceipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $build 'private-build-receipt.json') -Encoding UTF8
     Remove-OldBuilds $builds $build
     Write-Host "PRIVATE DIRECT DLAA BUILD SUCCEEDED: $($direct.FullName)"

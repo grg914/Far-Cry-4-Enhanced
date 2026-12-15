@@ -13,10 +13,39 @@
 // The runtime binds to the device of the first swapchain that presents, on
 // the presenting thread. Probe devices created earlier are ignored.
 #include "direct_dlaa_core.hpp"
+#include "hybrid_launch_policy.hpp"
+#include "latewarp_camera_policy.hpp"
 #include <d3d11.h>
 #include <dxgi.h>
 
+namespace fc4warp {template<class Resource> struct Inputs;}
 namespace fc4direct {
+
+// Future live caller contract; no current producer establishes these facts.
+// WarpCameraObservation is NOT a live input. Caller must retain resources
+// and matrices for its downstream HUD/publication work; the private backend
+// independently retains its SDK inputs and verifies its own event retirement.
+// Isolate state and never publish failure.
+struct WarpLiveBoundary {
+    unsigned frame{};
+    bool querySafe{},isolatedState{},privateResources{},independentLatePose{};
+    bool hudSemantics{},guideAbi{},previousWorkRetired{};
+    // Explicit future native-render route, never inferred from missing SR.
+    // The normal SR route must already own an initialized NGX session.
+    bool nativeWithoutSr{};
+    // Explicit isolated hardware qualification may use the older
+    // synchronous transport. Ordinary future calls use queue-only warp.
+    bool synchronousQualification{};
+    // Private synthetic FP16 capability test only. Never selected by a
+    // game/menu HDR request; the live pass remains RGBA8-only.
+    bool fp16Qualification{};
+    // Explicit synthetic output-initialization check, never a live flag.
+    bool poisonQualification{};
+    bool verified()const noexcept {
+        return frame&&querySafe&&isolatedState&&privateResources&&independentLatePose&&
+            hudSemantics&&guideAbi&&previousWorkRetired;
+    }
+};
 
 struct BackendInputs {
     ID3D11Texture2D* color{};   // HDR scene, R16G16B16A16_FLOAT
@@ -28,6 +57,12 @@ struct BackendInputs {
     float mvScaleX{}, mvScaleY{}; // UV -> pixels
     bool reset{};
     float frameTimeMs{};
+    // Optional exact physical descriptor reader, supplied by the runtime.
+    // GetDesc is virtualized for some Dunia textures; no logical sizes here.
+    void (*physicalDesc)(ID3D11Texture2D*, D3D11_TEXTURE2D_DESC*) noexcept {};
+    // Actual viewport translation in render pixels. Independent of any
+    // sign calibration applied to the vendor jitter parameters.
+    float rasterX{}, rasterY{};
 };
 
 // Evaluation backend. The private build wraps NGX DLAA/DLSS (preset K by default); tests use
@@ -40,6 +75,15 @@ public:
     // width/height: render size; outputWidth/outputHeight: output size (equal for DLAA).
     virtual HRESULT prepare(ID3D11DeviceContext* context, UINT width, UINT height, UINT outputWidth, UINT outputHeight) noexcept = 0;
     virtual HRESULT evaluate(ID3D11DeviceContext* context, const BackendInputs& in) noexcept = 0;
+    // Read-only diagnostic adapter; no SDK evaluation or new session.
+    // Default mock/null backends remain unaffected.
+    virtual bool inspectLatewarpCamera(const WarpCameraObservation&) noexcept {return false;}
+    // Dormant same-session adapters (native D3D11 or hybrid D3D12).
+    // Success means ordered private output, not CPU retirement or publication.
+    virtual bool prepareLatewarp(ID3D11DeviceContext*,UINT,UINT,const WarpLiveBoundary&) noexcept {return false;}
+    virtual bool evaluateLatewarp(ID3D11DeviceContext*,const fc4warp::Inputs<ID3D11Texture2D>&,
+                                  const WarpLiveBoundary&) noexcept {return false;}
+    virtual bool retireLatewarp(ID3D11DeviceContext*,bool) noexcept {return false;}
     // Drop extent-dependent state (swapchain resize). Never unloads the SDK.
     virtual void release(ID3D11DeviceContext* context) noexcept = 0;
 };
@@ -78,11 +122,14 @@ struct RuntimeConfig {
     // the game renders its scene and post effects at `scale` itself, DLSS runs on
     // its final small picture and replaces the picture the game enlarged (HUD after).
     bool subres{false};
+    HybridAdmission hybrid{}; // selected at startup, separate from menu preferences
+    bool latewarpCapture{false}; // explicit read-only candidate capture, no warp evaluation
     uint64_t keepMask{0};                     // Pass 230 bisection: shrink candidates (creation index, depth excluded) kept at the game's size
     bool diag{false};                         // F9 cycles DLSS upscaling diagnostic variants (shown after the FPS counter)                   // render scale: 2/3 Quality, 0.58 Balanced, 0.5 Performance
 };
 
 struct RuntimeStats {
+    uint64_t meterDraws{}; // successful overlay submissions, including native mode
     Stats controller{};
     Mode mode{Mode::learning};
     uint64_t evaluations{}, copies{}, motionCaptures{}, anchors{}, jitteredViewports{}, prepares{};
@@ -101,7 +148,7 @@ struct RuntimeStats {
 HRESULT install(ID3D11Device* anyDevice, IDXGISwapChain* initialChain, Backend*, const RuntimeConfig&) noexcept;
 bool installed() noexcept;
 // Pass 262: mode "Desactive": hooks only Present, for the final-image
-// sharpening / vibrance (setPostEffects). Instead of install(), never both.
+// grade, optional classic Reflex and overlay. No NGX, jitter or Frame Warp.
 HRESULT installFinalOnly(ID3D11Device* device, IDXGISwapChain* initialChain) noexcept;
 // Far Cry Enhanced menu, any thread; applied at the next Present.
 void setReflexLevel(int level) noexcept;     // 0 off, 1 on, 2 on + boost
