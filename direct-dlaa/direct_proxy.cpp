@@ -229,6 +229,9 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
             int(nr.method), int(latewarp), menu.latewarpEnhanced, menu.latewarpMotor);
         static const float scales[] = {1.f, 2.f / 3.f, 0.58f, 0.52f, 1.f / 3.f};
         static const unsigned phases[] = {8, 18, 24, 32, 72};
+#ifdef FC4_DIRECT_HYBRID_EXPERIMENT
+        fc4menu::setNrBuild(true); // Pass 282: NR rows usable in the NR build
+#endif
         if (menu.mode == 5 && !cfg.diag && !cfg.keepMask) {
             // Native pixels without NGX. Classic Reflex and the meter only need Present.
             fc4direct::setReflexLevel(fc4nr::reflexLevel(menu.mode, menu.route, copyStage(), menu.reflex, {}));

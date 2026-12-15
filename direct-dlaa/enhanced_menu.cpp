@@ -102,7 +102,7 @@ constexpr SettingField kFields[] = {
     {"latewarp_motor", &Settings::latewarpMotor, 1},
     {"nr_hybrid", &Settings::nrHybrid, 2},
     {"latewarp_hybrid", &Settings::latewarpHybrid, 1},
-    {"nr_strength", &Settings::nrStrength, 4},
+    {"nr_strength", &Settings::nrStrength, 5},
     {"nr_limit", &Settings::nrLimit, 6},
     {"nr_highlights", &Settings::nrHighlights, 3},
     {"nr_photometric", &Settings::nrPhotometric, 1},
@@ -437,11 +437,10 @@ void release(WStr& s) noexcept {
 }
 void assign(WStr& s, const wchar_t* text) noexcept { gAssign(&s, text, std::wcslen(text)); }
 
-#ifdef FC4_DIRECT_HYBRID_EXPERIMENT
-constexpr bool kNrBuild = true;
-#else
-constexpr bool kNrBuild = false;
-#endif
+// Pass 282: set by the proxy. This file is built into the runtime library,
+// which never sees the proxy's FC4_DIRECT_HYBRID_EXPERIMENT: the constant was
+// always false and every NR row was locked in the NR build (2026-12-15 trial).
+bool gNrBuild = false;
 // Pass 279: a field of the row being built. The add-row function keeps the
 // fields set before it (global field arrays, committed by its 0x13de270), so
 // bIsLocked goes into the same row. The options selector (C_Selector) reads
@@ -453,13 +452,17 @@ void setRowField(const char* key, const wchar_t* value) noexcept {
 }
 void addSelector(uint32_t index, const wchar_t* name, const wchar_t* desc, const wchar_t* const* values, int count, int current) noexcept {
     int row = -1;
-    const wchar_t* locked = ourRow(index, &row) ? lockReason(gShown, row, kNrBuild) : nullptr;
+    const wchar_t* locked = ourRow(index, &row) ? lockReason(gShown, row, gNrBuild) : nullptr;
     wchar_t text[1024];
     if (locked) {
         _snwprintf_s(text, _countof(text), _TRUNCATE, L"Indisponible : %ls. %ls", locked, desc);
         desc = text;
         setRowField("bIsLocked", L"1");
     }
+    // Pass 282: the game draws a locked row like any other (owner, 2026-12-15):
+    // mark it in its name.
+    wchar_t title[256];
+    if (locked) { _snwprintf_s(title, _countof(title), _TRUNCATE, L"[INDISPONIBLE] %ls", name); name = title; }
     WStr n, d; assign(n, name); assign(d, desc);
     GArray list{};
     for (int i = 0; i < count; ++i) {
@@ -501,6 +504,7 @@ const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus
 // Preferences only, deliberately not advertised as available inference.
 const wchar_t* const kNrRequest[] = {L"D\u00e9sactiv\u00e9", L"Pre-SR (exp\u00e9rimental)", L"Post-SR (exp\u00e9rimental)"};
 const wchar_t* const kNrStrength[]={L"0 %",L"25 %",L"50 %",L"75 %",L"100 %"};
+const wchar_t* const kNrMix[]={L"0 %",L"25 %",L"50 %",L"75 %",L"100 %",L"Comparaison : NR \u00e0 gauche, jeu \u00e0 droite"};
 const wchar_t* const kNrLimit[]={L"5 %",L"10 %",L"20 %",L"40 %",L"60 %",L"80 %",L"100 %"};
 const wchar_t* const kNrHighlights[]={L"Forte",L"Standard",L"L\u00e9g\u00e8re",L"Aucune"};
 const wchar_t* const kNrMethod[]={L"Auto (photom\u00e9trique en HDR)",L"Classique (ancien)"};
@@ -604,7 +608,7 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 40, L"DLSS NR - Hybride",
         L"Ind\u00e9pendant : d\u00e9sactiv\u00e9 conserve SR D3D12, Pre-SR ou Post-SR ajoute NR. Tous les modes DLSS, lanceur Hybrid Menu requis. Activer ou changer : relance. D\u00e9sactiver : imm\u00e9diat.", kNrRequest, 3, gShown.nrHybrid);
     addSelector(kFirstIndex + 42,L"DLSS NR - intensit\u00e9",
-        L"M\u00e9lange du r\u00e9sultat NR avec l'image de r\u00e9f\u00e9rence. 0 % suspend l'inf\u00e9rence NR sans relancer le jeu. Commun aux trois m\u00e9thodes si NR actif.",kNrStrength,5,gShown.nrStrength);
+        L"M\u00e9lange du r\u00e9sultat NR avec l'image de r\u00e9f\u00e9rence. 0 % suspend l'inf\u00e9rence NR sans relancer le jeu. Comparaison : moiti\u00e9 gauche avec NR, moiti\u00e9 droite sans. Commun aux trois m\u00e9thodes si NR actif.",kNrMix,6,gShown.nrStrength);
     addSelector(kFirstIndex + 43,L"DLSS NR - limite de variation",
         L"Borne maximale de correction RGB, r\u00e9duite ensemble pour limiter les changements de teinte. 100 % recommand\u00e9 (effet complet du mod\u00e8le). La protection lumineuse reste ind\u00e9pendante.",kNrLimit,7,gShown.nrLimit);
     addSelector(kFirstIndex + 44,L"DLSS NR - protection lumineuse",
@@ -744,7 +748,7 @@ void offerRestart() noexcept {
 
 void applyOurs(int row, uint32_t value) noexcept {
     // Pass 279: a locked row keeps its value (its selector should not move).
-    if (lockReason(gShown, row, kNrBuild)) {
+    if (lockReason(gShown, row, gNrBuild)) {
         if (!sameSettings(withValue(gShown, row, int(value)), gShown)) logLine("menu_locked_ignored row=%d value=%u", row, value);
         return;
     }
@@ -1699,6 +1703,7 @@ void logMods(const Settings& s) noexcept {
     logLine("mods_menu hd_textures=%d lighting=%d water_color=%d applied=%s", s.hdTextures, s.lighting, s.waterColor, applied);
 }
 
+void setNrBuild(bool nr) noexcept { gNrBuild = nr; }
 HRESULT install(const Settings& active, bool diagnostic) noexcept {
     static std::atomic<bool> once{false};
     if (once.exchange(true)) return S_FALSE;

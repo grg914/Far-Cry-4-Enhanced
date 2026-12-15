@@ -16,7 +16,7 @@ int main() {
     using fc4menu::detail::Group;
     // Exercise every pair of persisted controls, including nonzero defaults.
     constexpr int maxValue[]{5,3,2,3,1,2,1,2,2,2,2,2,2,2,4,1,1,1,2,2,2,1,5,
-                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,3,1,4,4,4,5,4,4,4,1,2,1,1,2};
+                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,5,6,3,1,4,4,4,5,4,4,4,1,2,1,1,2};
     static_assert(sizeof(maxValue)/sizeof(int)==kRows && kRows<=64);
     for(int a=0;a<kRows;++a) for(int b=a+1;b<kRows;++b) {
         for(int x=0;x<=maxValue[a];++x) for(int y=0;y<=maxValue[b];++y) {
@@ -163,7 +163,7 @@ int main() {
     check(ourRow(0x7E2B,&row)&&row==42&&ourRow(0x7E2C,&row)&&row==43&&ourRow(0x7E2D,&row)&&row==44,"NR guard IDs");
     check(s.nrStrength==4&&s.nrLimit==6&&s.nrHighlights==2,"Pass 281 guard defaults");
     s=withValue(s,42,3);s=withValue(s,43,2);s=withValue(s,44,0);
-    check(s.nrStrength==3&&s.nrLimit==2&&s.nrHighlights==0&&withValue(s,42,5).nrStrength==3&&withValue(s,43,7).nrLimit==2&&withValue(s,44,4).nrHighlights==0&&withValue(s,44,3).nrHighlights==3,"NR guard limits");
+    check(s.nrStrength==3&&s.nrLimit==2&&s.nrHighlights==0&&withValue(s,42,6).nrStrength==3&&withValue(s,42,5).nrStrength==5&&withValue(s,43,7).nrLimit==2&&withValue(s,44,4).nrHighlights==0&&withValue(s,44,3).nrHighlights==3,"NR guard limits");
     check(withValue(s,43,4).nrLimit==4&&withValue(s,43,5).nrLimit==5&&withValue(s,43,6).nrLimit==6,"extended NR limits preserve row ID");
     s=withValue(s,43,6); // includes persisted 100% in round-trip below
     check(ourRow(0x7E2E,&row)&&row==45&&ourRow(0x7E32,&row)&&row==49,"photometric IDs");

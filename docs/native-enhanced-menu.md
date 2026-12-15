@@ -901,6 +901,23 @@ next frame only, so the first shot showed one 1440p frame.
 - `frame_miss` adds `anchor_rts`, `target_ambiguous`, `learned`;
   `anchor_adopted` adds `why` and `fs`.
 
+## Pass 282 — trial fixes: NR rows, locked rows, aim dot, counter (2026-12-15)
+
+Trial 796d2b0: NR rows could not be changed, no row looked locked, the dot
+showed in the main menu, no counter or dot in mode Désactivé, NR showed no
+visible change and cost ~7-8 ms GPU (dlss segment 10-12 ms vs 3.3 ms SR).
+
+- `enhanced_menu.cpp` is built into the runtime library, which never sees the
+  proxy's `FC4_DIRECT_HYBRID_EXPERIMENT`: the NR build locked every NR row.
+  The proxy now calls `fc4menu::setNrBuild(true)`.
+- The game draws a `bIsLocked` row like any other: the name now starts with
+  `[INDISPONIBLE]`.
+- NR mix value 5 = comparison: full NR on the left half, the game on the right
+  (negative strength in both resolve shaders).
+- Aim dot hidden while the mouse cursor shows (menus), logged as
+  `aim_dot_cursor shown=`; drawn in mode Désactivé too; 8/10-bit sRGB formats.
+- Counter: same formats; `meter_skip hr= fmt=` logged when it cannot draw.
+
 ## Pass 281 — NR visible and without the per-frame CPU wait (2026-12-15)
 
 Owner trials on 2ace671 / b941dde: NR changed nothing visible; NR off (hybrid

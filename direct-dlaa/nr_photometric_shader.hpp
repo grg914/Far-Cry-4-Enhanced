@@ -94,7 +94,8 @@ void resolve(uint3 id:SV_DispatchThreadID){
     float3 n=Candidate.Load(int3(id.xy,0)).rgb;
     // Preserve negative HDR samples, invalid output, original alpha,
     // and exact identity; no replacement of scene exposure/white point.
-    if(Strength==0||(DetailTransfer==0&&ColorTransfer==0)||!all(isfinite(r.rgb))||any(r.rgb<0)||
+    // Pass 282: negative strength = comparison, original on the right half.
+    if(Strength==0||(Strength<0&&id.x>=w/2)||(DetailTransfer==0&&ColorTransfer==0)||!all(isfinite(r.rgb))||any(r.rgb<0)||
        !all(isfinite(n))||any(n<0)||any(n>1)){
         Result[id.xy]=r;return;
     }
@@ -104,7 +105,7 @@ void resolve(uint3 id:SV_DispatchThreadID){
     float3 pl=decodeSrgb(p),nl=decodeSrgb(n);
     float peak=max(peak3(pl),peak3(nl));
     float fade=saturate((FadeEnd-peak)/(FadeEnd-FadeStart));
-    float weight=Strength*fade*fade*(3.0-2.0*fade);
+    float weight=abs(Strength)*fade*fade*(3.0-2.0*fade);
     float3 delta=(nl-pl)*(white/shoulderScale(normalized));
     // Independent luminance and chroma components. A zero chroma
     // contribution preserves original RGB ratios. Default 1/1 is the

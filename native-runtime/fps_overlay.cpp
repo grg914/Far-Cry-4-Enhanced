@@ -78,7 +78,9 @@ HRESULT FpsOverlay::draw(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* 
     back->GetDevice(owner.ReleaseAndGetAddressOf());if(owner.Get()!=d)return E_INVALIDARG;
     D3D11_TEXTURE2D_DESC td{};back->GetDesc(&td);
     if(td.ArraySize!=1||td.MipLevels!=1||td.SampleDesc.Count!=1||td.SampleDesc.Quality||
-       (td.Format!=DXGI_FORMAT_B8G8R8A8_UNORM&&td.Format!=DXGI_FORMAT_R8G8B8A8_UNORM))return S_FALSE;
+       (td.Format!=DXGI_FORMAT_B8G8R8A8_UNORM&&td.Format!=DXGI_FORMAT_R8G8B8A8_UNORM&&
+        td.Format!=DXGI_FORMAT_B8G8R8A8_UNORM_SRGB&&td.Format!=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB&&
+        td.Format!=DXGI_FORMAT_R10G10B10A2_UNORM))return S_FALSE; // Pass 282: any 8/10-bit display format
     const UINT scale=td.Height>=1440?3:td.Height>=720?2:1;
     const UINT w=W*scale,h=H*scale,margin=8*scale;
     if(td.Width<w+2*margin||td.Height<h+2*margin)return S_FALSE;

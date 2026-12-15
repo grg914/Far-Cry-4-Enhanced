@@ -4579,7 +4579,16 @@ void drawMeter(IDXGISwapChain* chain,ID3D11Device* d,ID3D11DeviceContext* c,int 
     overlay.presented();
     overlay.setTag(tag);
     overlay.setLatency(gLatencyMs);
-    if(overlay.draw(d,c,chain)==S_OK)++meterDraws;
+    const HRESULT hr=overlay.draw(d,c,chain);
+    if(hr==S_OK){++meterDraws;return;}
+    // Pass 282: the counter did not show in mode Désactivé (2026-12-15): say why, once.
+    static int skips{};
+    if(skips<3){
+        ++skips;DXGI_SWAP_CHAIN_DESC sd{};chain->GetDesc(&sd);
+        char line[160];std::snprintf(line,sizeof(line),"meter_skip hr=0x%08lx fmt=%d size=%ux%u lite=%d\r\n",
+            static_cast<unsigned long>(hr),int(sd.BufferDesc.Format),sd.BufferDesc.Width,sd.BufferDesc.Height,int(gLite.load()));
+        logRaw(line);
+    }
 }
 
 // Pass 279 (owner, 2026-12-15): a small dot at the centre of the final image,
@@ -4590,18 +4599,34 @@ void drawMeter(IDXGISwapChain* chain,ID3D11Device* d,ID3D11DeviceContext* c,int 
 std::atomic<unsigned> gAimDot{0};
 unsigned gAimDotSince = 1000;
 uint64_t gAimDotDraws = 0;
+// Pass 282: the dot also showed in the main menu (its 3D background is a
+// published DLSS frame). The menus show the mouse cursor, gameplay hides it.
+unsigned gCursorLogs = 0;
+bool gCursorWas = false;
+bool cursorShown() noexcept {
+    CURSORINFO ci{}; ci.cbSize = sizeof(ci);
+    const bool shown = GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor;
+    if (shown != gCursorWas && gCursorLogs < 40) {
+        ++gCursorLogs; char line[64]; std::snprintf(line, sizeof(line), "aim_dot_cursor shown=%d\r\n", int(shown)); logRaw(line);
+    }
+    gCursorWas = shown;
+    return shown;
+}
+bool dotFormat(DXGI_FORMAT f) noexcept {
+    return f == DXGI_FORMAT_B8G8R8A8_UNORM || f == DXGI_FORMAT_R8G8B8A8_UNORM || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
+        f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f == DXGI_FORMAT_R10G10B10A2_UNORM;
+}
 void drawAimDot(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c, bool inPlay) noexcept {
     gAimDotSince = inPlay ? 0 : gAimDotSince < 1000 ? gAimDotSince + 1 : 1000;
     const unsigned size = gAimDot.load(std::memory_order_relaxed);
-    if (!size || gAimDotSince > 30 || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) return;
+    if (!size || gAimDotSince > 30 || cursorShown() || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) return;
     Inside inside;
     ComPtr<ID3D11DeviceContext1> c1;
     if (FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf())))) return;
     ComPtr<ID3D11Texture2D> back;
     if (FAILED(chain->GetBuffer(0, IID_PPV_ARGS(back.GetAddressOf())))) return;
     D3D11_TEXTURE2D_DESC td{}; realDesc(back.Get(), &td);
-    if (td.SampleDesc.Count != 1 || td.ArraySize != 1 || td.Width < 64 || td.Height < 64 ||
-        (td.Format != DXGI_FORMAT_B8G8R8A8_UNORM && td.Format != DXGI_FORMAT_R8G8B8A8_UNORM)) return;
+    if (td.SampleDesc.Count != 1 || td.ArraySize != 1 || td.Width < 64 || td.Height < 64 || !dotFormat(td.Format)) return;
     ComPtr<ID3D11RenderTargetView> rtv;
     if (FAILED(d->CreateRenderTargetView(back.Get(), nullptr, rtv.GetAddressOf()))) return;
     const LONG cx = LONG(td.Width / 2), cy = LONG(td.Height / 2), h = LONG(size / 2);
@@ -5163,6 +5188,7 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
         finalPost(chain,gLiteDevice.Get(),c.Get());
         const bool tracking=needNativeMarkers(gReflexLevel.load(),gDriverLevel.applied,gCounterMode.load());
         if(!tracking){gLatencyMs=0.;gDriverLevel.since=reflex::frame+1;}
+        drawAimDot(chain,gLiteDevice.Get(),c.Get(),true); // Pass 282: mode Désactivé too
         drawMeter(chain,gLiteDevice.Get(),c.Get(),-1);
         const bool marks=tracking&&reflex::begin(chain);
         HRESULT hr;
