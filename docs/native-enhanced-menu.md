@@ -1228,3 +1228,32 @@ from the FarCry4-DLSS mod (MIT, see external-source-registry.md); our code.
   `hdr_capture slot=`, `dx12_present_failed`, `menu_apply_display`.
 - Test: warp_dx12_present_test (curve, SDR and forced-HDR frames, resize;
   skipped where WARP cannot share between D3D11 and D3D12).
+
+## Pass 284 — mode Désactivé per-chain rates, dot always on, grade highlights (2026-12-15)
+
+Trial ac1c0b7 (19:02 Enhanced Quality, 19:12 mode Désactivé): still no counter
+or dot in mode Désactivé (the one bound chain ran at ~1100 fps, GPU ~0.6 ms, in
+play), the dot vanished whenever the mouse moved, and strong contrast or
+saturation made some lights (red candle glows) far too bright.
+
+- Mode Désactivé: no single bound chain any more. Every chain gets an id
+  (private data, no COM reference) and a smoothed present interval. We draw
+  (final pass, dot, counter) on each chain of the drawing device that presents
+  at a game rate (interval >= 2 ms after 8 presents) and skip faster ones. If
+  only a chain of another device presents at a game rate for 2 s, the drawing
+  device follows it (final pass and counter are recreated). Pacing and Reflex
+  markers follow one primary chain. Logs `lite_chain_seen id= same_device=
+  size= fmt= visible= foreground= windowed= swap= buffers=` (first sight),
+  `lite_chains primary= id:fps=:dev=:size=:drawn=:fast=` (~10 s),
+  `lite_chain primary=`, `lite_device_switch`.
+- Aim dot: the Windows cursor moves in play too, so the Pass 283 cursor rule
+  hid the dot. Removed: the dot shows in play whenever the row is on, hidden
+  only while the right mouse button is held.
+- Grade (post pass on the DLSS output): the contrast gain fades back to 1x
+  between luminance 1 and 4, and saturation / vibrance never lift a channel
+  above the pixel's brightest channel (in the compressed HDR space 0.9 -> 0.99
+  is x9 -> x99 once expanded). Final-image pass with HDR: contrast slope fades
+  to 1 at both ends, same channel cap.
+- NR rows need the NR build (`-HybridExperiment`, launched with `-Hybrid Menu
+  -ConfirmExperimentalHybrid`); with NR off it runs the native route. Test
+  blocks now always use it.

@@ -29,7 +29,10 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         c = clamp(c + (4 * c - n - s - w - e) * 0.25 * Sharpen * sqrt(room), lo, hi);
     }
     if (Exposure != 0) c = Hdr ? squash(expand(c) * exp2(Exposure)) : saturate(c * exp2(Exposure / 2.2));
-    if (Contrast != 0) c = saturate(0.5 + (c - 0.5) * (1 + Contrast));
+    // Pass 284: in HDR (compressed values) a straight line pushes highlights to
+    // ~1, i.e. x100 once expanded: the slope fades to 1 at both ends instead.
+    if (Contrast != 0) c = Hdr ? saturate(c + 2 * Contrast * (c - 0.5) * (c > 0.5 ? 1 - c : c)) : saturate(0.5 + (c - 0.5) * (1 + Contrast));
+    float top = max(c.r, max(c.g, c.b));
     if (Vibrance > 0) {
         float l = dot(c, float3(0.2126, 0.7152, 0.0722));
         float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
@@ -39,6 +42,7 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         float l = dot(c, float3(0.2126, 0.7152, 0.0722));
         c = saturate(l + (c - l) * (1 + Saturation));
     }
+    if (Hdr) c = min(c, top); // Pass 284: no channel above the pixel's brightest one
     return float4(expand(c), c4.a);
 }
 )";

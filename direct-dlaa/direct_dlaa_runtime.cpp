@@ -2456,7 +2456,9 @@ RWTexture2D<float> DepthOut : register(u1);
 // neighbours' min/max. Vibrance: saturation raised most on dull colours.
 // Pass 272: then our grade, on the linear scene before the game's tone
 // mapping: exposure (x 2^EV), contrast around mid grey (0.18) in log space on
-// the luminance (hues kept), saturation around the luminance.
+// the luminance (hues kept), saturation around the luminance. Pass 284: the
+// contrast gain fades back to 1x between luminance 1 and 4, and saturation /
+// vibrance never lift a channel above the pixel's brightest one (highlights).
 // Pass 283: first, "sparks": where the DLSS input (render size) holds a small
 // isolated highlight (brighter than 1.0 and than 3x its 4 neighbours) that the
 // output lost, the output goes back toward the input's colour (HDR scene only).
@@ -2497,9 +2499,16 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (Gain != 1 || Contrast != 0) {
         float3 x = expand(c) * Gain;
         float l = dot(x, float3(0.2126, 0.7152, 0.0722));
-        if (Contrast != 0 && l > 1e-5) x *= 0.18 * pow(l / 0.18, 1 + Contrast) / l;
+        if (Contrast != 0 && l > 1e-5) {
+            float f = 0.18 * pow(min(l, 1.0) / 0.18, 1 + Contrast) / min(l, 1.0);
+            x *= lerp(f, 1.0, saturate(log2(max(l, 1.0)) * 0.5)); // Pass 284: back to 1x at l >= 4
+        }
         c = squash(x);
     }
+    // Pass 284: a channel may not rise above the brightest channel it had: in
+    // the compressed HDR space 0.9 -> 0.99 is x9 -> x99 once expanded (the red
+    // candle glows of trial 2026-12-15 19:02 with saturation "fort").
+    float top = max(c.r, max(c.g, c.b));
     if (Vibrance > 0) {
         float l = dot(c, float3(0.2126, 0.7152, 0.0722));
         float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
@@ -2509,6 +2518,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         float l = dot(c, float3(0.2126, 0.7152, 0.0722));
         c = saturate(l + (c - l) * (1 + Saturation));
     }
+    if (Ldr == 0) c = min(c, top);
     Dst[p] = float4(expand(c), c4.a);
 }
 )";
@@ -4602,8 +4612,12 @@ void gpuOnPresent() noexcept {
 }
 void finalPost(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c) noexcept;
 uint64_t meterDraws{};
+std::atomic<bool> gMeterReset{false}; // Pass 284: the drawing device changed (mode Désactivé)
 void drawMeter(IDXGISwapChain* chain,ID3D11Device* d,ID3D11DeviceContext* c,int tag) noexcept {
-    static fc4native::FpsOverlay overlay;
+    static fc4native::FpsOverlay* overlayPtr=new (std::nothrow) fc4native::FpsOverlay();
+    if(gMeterReset.exchange(false)){delete overlayPtr;overlayPtr=new (std::nothrow) fc4native::FpsOverlay();}
+    if(!overlayPtr)return;
+    fc4native::FpsOverlay& overlay=*overlayPtr;
     static int previous{};
     const int counter=gCounterMode.load(std::memory_order_relaxed);
     if(counter!=previous){overlay.resetTiming();previous=counter;}
@@ -4634,37 +4648,10 @@ void drawMeter(IDXGISwapChain* chain,ID3D11Device* d,ID3D11DeviceContext* c,int 
 std::atomic<unsigned> gAimDot{0};
 unsigned gAimDotSince = 1000;
 uint64_t gAimDotDraws = 0;
-// Pass 282: the dot also showed in the main menu (its 3D background is a
-// published DLSS frame). Pass 283 (trial 2026-12-15 18:26): the game hides the
-// Windows cursor everywhere and draws its own menu cursor (MouseCursor.feu) at
-// the Windows cursor position, so "cursor shown" never saw the menus. FC64
-// imports neither ClipCursor nor SetCursorPos: in play the mouse is read through
-// DirectInput and the Windows cursor stays put; in a menu it moves with the
-// mouse. The dot is hidden while the Windows cursor is visible with a shape,
-// or moved in the last 40 presents.
-unsigned gCursorLogs = 0;
-unsigned gCursorStill = 1000;
-POINT gCursorPos{};
-bool gCursorInit = false;
-int gCursorWas = -1;
-bool cursorShown() noexcept {
-    CURSORINFO ci{}; ci.cbSize = sizeof(ci);
-    if (!GetCursorInfo(&ci)) return false;
-    const bool shown = (ci.flags & CURSOR_SHOWING) && ci.hCursor;
-    const bool moved = gCursorInit && (ci.ptScreenPos.x != gCursorPos.x || ci.ptScreenPos.y != gCursorPos.y);
-    gCursorPos = ci.ptScreenPos; gCursorInit = true;
-    gCursorStill = moved ? 0 : gCursorStill < 1000 ? gCursorStill + 1 : 1000;
-    const bool menu = shown || gCursorStill < 40;
-    const int state = int(menu) | int(shown) << 1 | int((ci.flags & CURSOR_SHOWING) != 0) << 2 | int(ci.hCursor != nullptr) << 3;
-    if (state != gCursorWas && gCursorLogs < 80) {
-        ++gCursorLogs; char line[128];
-        std::snprintf(line, sizeof(line), "aim_dot_cursor menu=%d shown=%d flags=%lu shape=%d at=%ld,%ld\r\n",
-            int(menu), int(shown), static_cast<unsigned long>(ci.flags), int(ci.hCursor != nullptr), ci.ptScreenPos.x, ci.ptScreenPos.y);
-        logRaw(line);
-    }
-    gCursorWas = state;
-    return menu;
-}
+// Pass 284 (owner, trial 2026-12-15 19:02): the game moves the Windows cursor
+// in play too, so the "menu cursor" rule of Pass 283 hid the dot whenever the
+// mouse moved. The owner prefers the dot always on (or off in the menu): no
+// cursor rule any more, only the right mouse button (aiming) hides it.
 bool dotFormat(DXGI_FORMAT f) noexcept {
     return f == DXGI_FORMAT_B8G8R8A8_UNORM || f == DXGI_FORMAT_R8G8B8A8_UNORM || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
         f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f == DXGI_FORMAT_R10G10B10A2_UNORM;
@@ -4672,7 +4659,7 @@ bool dotFormat(DXGI_FORMAT f) noexcept {
 void drawAimDot(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c, bool inPlay) noexcept {
     gAimDotSince = inPlay ? 0 : gAimDotSince < 1000 ? gAimDotSince + 1 : 1000;
     const unsigned size = gAimDot.load(std::memory_order_relaxed);
-    if (!size || gAimDotSince > 30 || cursorShown() || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) return;
+    if (!size || gAimDotSince > 30 || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) return;
     Inside inside;
     ComPtr<ID3D11DeviceContext1> c1;
     if (FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf())))) return;
@@ -5209,87 +5196,146 @@ void recordPacing(HRESULT hr,bool alternate,bool native) noexcept {
         sample.p50,sample.p95,sample.p99,sample.maxMs);
     logRaw(line);
 }
-// Tag one native swapchain without retaining a COM reference or accepting
-// a different chain at a recycled address. Do not bind the full gR owner.
-// Pass 283 (trial 2026-12-15 18:34, mode Désactivé): the first chain to
-// present was not the game's picture (it kept presenting at ~1100 fps after
-// the intro), so the counter and the dot were drawn into a chain nobody sees.
-// The bound chain is now the best one of the device: visible window first,
-// then the foreground window, then the larger back buffer. A tag holds a
-// generation number, so a chain that loses the binding is passed through.
-std::atomic<unsigned> liteGen{};
-std::atomic<DWORD> liteThread{};
-HWND liteWindow{};
-UINT64 liteArea{};
-unsigned liteProbe{};
-unsigned liteBinds{};
-SRWLOCK liteLock = SRWLOCK_INIT; // our draws on the immediate context, one chain at a time
-constexpr GUID liteTag{0xabe7dd32,0xa177,0x46fe,{0x95,0xdb,0xb3,0xa1,0xf1,0x69,0xd1,0x20}};
-unsigned liteScore(HWND w) noexcept {
-    if(!w||!IsWindow(w))return 0;
-    return (IsWindowVisible(w)&&!IsIconic(w)?2u:0u)+(GetForegroundWindow()==w?1u:0u);
-}
-bool nativeChain(IDXGISwapChain* chain,bool bindFirst) noexcept {
-    if(!chain||!gLiteDevice||gDead.load())return false;
-    const unsigned gen=liteGen.load();
-    unsigned tag{};UINT bytes=sizeof(tag);
-    if(gen&&chain->GetPrivateData(liteTag,&bytes,&tag)==S_OK&&bytes==sizeof(tag)&&tag==gen){
-        liteThread.store(GetCurrentThreadId(),std::memory_order_relaxed);return true;
-    }
-    // Another chain of the device: look at it now and then, never every present.
-    if(!bindFirst||(gen&&(++liteProbe&31u)))return false;
-    ComPtr<ID3D11Device> d;
-    DXGI_SWAP_CHAIN_DESC desc{};
-    if(!chainDevice(chain,d)||d.Get()!=gLiteDevice.Get()||FAILED(chain->GetDesc(&desc))||
-       !desc.OutputWindow||!desc.BufferDesc.Width||!desc.BufferDesc.Height)return false;
-    const UINT64 area=UINT64(desc.BufferDesc.Width)*desc.BufferDesc.Height;
-    const unsigned mine=liteScore(desc.OutputWindow);
-    if(gen){
-        const unsigned bound=liteScore(liteWindow);
-        if(mine<bound||(mine==bound&&area<=liteArea))return false;
-    }
-    const unsigned next=gen+1u?gen+1u:1u;
-    if(FAILED(chain->SetPrivateData(liteTag,sizeof(next),&next)))return false;
-    AcquireSRWLockExclusive(&liteLock);
-    unsigned expected=gen;
-    const bool won=liteGen.compare_exchange_strong(expected,next);
-    if(won){
-        liteWindow=desc.OutputWindow;liteArea=area;liteThread.store(GetCurrentThreadId());
-        presentWindow.clear();
-        if(gFinalPost)gFinalPost->release();
-        gDisplayW=desc.BufferDesc.Width;gDisplayH=desc.BufferDesc.Height;
-    }
-    ReleaseSRWLockExclusive(&liteLock);
-    if(won&&liteBinds<16){
-        ++liteBinds;char line[192];
-        std::snprintf(line,sizeof(line),"lite_chain bind=%u size=%ux%u fmt=%d visible=%d foreground=%d windowed=%d swap=%d buffers=%u\r\n",
-            next,desc.BufferDesc.Width,desc.BufferDesc.Height,int(desc.BufferDesc.Format),int(mine>=2),int(mine&1u),
-            int(desc.Windowed),int(desc.SwapEffect),desc.BufferCount);
+// Mode Désactivé: which chain gets the counter, the dot and the final pass.
+// Pass 283 bound ONE chain (the best visible one of the first device) and the
+// trial of 2026-12-15 19:12 showed it was the wrong one: in play it presented
+// at ~1100 fps with ~0.6 ms of GPU per frame (an empty picture), and the game's
+// own picture never went through it (no other chain of that device ever won the
+// binding, and chains of another device were never even looked at).
+// Pass 284: every chain is tagged with an id (private data, no COM reference)
+// and keeps its own present rate. We draw on each chain of the drawing device
+// that presents at a game rate (smoothed interval >= 2 ms, i.e. <= 500 fps,
+// after 8 presents) and skip the fast empty ones. If only a chain of another
+// device presents at a game rate for 2 s, the drawing device follows it.
+// Every chain is logged once (lite_chain_seen) and the rates every ~10 s.
+struct LiteChain { unsigned id{}; const void* dev{}; LONGLONG last{}; double ema{}; unsigned presents{}, drawn{}, fastSkips{}; UINT w{}, h{}; };
+constexpr unsigned kLiteChains = 8;
+LiteChain liteChains[kLiteChains];
+unsigned liteNextId{};
+unsigned liteSeenLogs{}, liteRateLogs{}, liteSwitches{};
+unsigned litePrimary{};             // chain whose presents feed pacing and Reflex markers
+LONGLONG liteLastDraw{}, liteLastRates{}, liteFreq{};
+SRWLOCK liteLock = SRWLOCK_INIT;    // our draws on the immediate context, one chain at a time
+constexpr GUID liteTag{0xabe7dd32,0xa177,0x46fe,{0x95,0xdb,0xb3,0xa1,0xf1,0x69,0xd1,0x21}};
+constexpr double kLiteFastMs = 2.0;
+constexpr unsigned kLiteWarm = 8;
+int liteVisible(HWND w) noexcept {return w&&IsWindow(w)&&IsWindowVisible(w)&&!IsIconic(w)?1:0;}
+LiteChain* liteSlot(IDXGISwapChain* chain,bool create) noexcept {
+    unsigned id{};UINT bytes=sizeof(id);
+    if(chain->GetPrivateData(liteTag,&bytes,&id)==S_OK&&bytes==sizeof(id)&&id)
+        for(auto& e:liteChains)if(e.id==id)return &e;
+    if(!create)return nullptr;
+    // New chain (or one whose slot was recycled): oldest slot.
+    LiteChain* slot=&liteChains[0];
+    for(auto& e:liteChains){if(!e.id){slot=&e;break;}if(e.last<slot->last)slot=&e;}
+    id=++liteNextId?liteNextId:++liteNextId;
+    if(FAILED(chain->SetPrivateData(liteTag,sizeof(id),&id)))return nullptr;
+    ComPtr<ID3D11Device> d;DXGI_SWAP_CHAIN_DESC desc{};
+    const bool haveDev=chainDevice(chain,d);
+    (void)chain->GetDesc(&desc);
+    *slot=LiteChain{};slot->id=id;slot->dev=haveDev?d.Get():nullptr;
+    slot->w=desc.BufferDesc.Width;slot->h=desc.BufferDesc.Height;
+    if(liteSeenLogs<24){
+        ++liteSeenLogs;char line[224];
+        std::snprintf(line,sizeof(line),"lite_chain_seen id=%u same_device=%d size=%ux%u fmt=%d visible=%d foreground=%d windowed=%d swap=%d buffers=%u\r\n",
+            id,int(haveDev&&d.Get()==gLiteDevice.Get()),desc.BufferDesc.Width,desc.BufferDesc.Height,int(desc.BufferDesc.Format),
+            liteVisible(desc.OutputWindow),int(desc.OutputWindow&&GetForegroundWindow()==desc.OutputWindow),int(desc.Windowed),int(desc.SwapEffect),desc.BufferCount);
         logRaw(line);
     }
-    return won;
+    return slot;
+}
+void liteRates(LONGLONG now) noexcept {
+    if(liteRateLogs>=60||now-liteLastRates<liteFreq*10)return;
+    liteLastRates=now;++liteRateLogs;
+    char line[512];int k=std::snprintf(line,sizeof(line),"lite_chains primary=%u",litePrimary);
+    for(const auto& e:liteChains){
+        if(!e.id||k<=0||k>=int(sizeof(line))-80)continue;
+        k+=std::snprintf(line+k,sizeof(line)-size_t(k)," %u:fps=%.0f:dev=%d:size=%ux%u:drawn=%u:fast=%u",e.id,e.ema>0.?1000./e.ema:0.,
+            int(e.dev==gLiteDevice.Get()),e.w,e.h,e.drawn,e.fastSkips);
+    }
+    if(k>0&&k<int(sizeof(line))-3){std::snprintf(line+k,sizeof(line)-size_t(k),"\r\n");logRaw(line);}
+}
+// Called under liteLock. True: draw on this chain with gLiteDevice.
+bool liteDraws(IDXGISwapChain* chain,bool& primary) noexcept {
+    primary=false;
+    if(!chain||!gLiteDevice||gDead.load())return false;
+    LiteChain* e=liteSlot(chain,true);
+    if(!e)return false;
+    LARGE_INTEGER now{};QueryPerformanceCounter(&now);
+    if(!liteFreq){LARGE_INTEGER f{};QueryPerformanceFrequency(&f);liteFreq=f.QuadPart?f.QuadPart:1;}
+    if(e->presents){
+        const double dt=double(now.QuadPart-e->last)*1000./double(liteFreq);
+        e->ema=e->presents<2?dt:e->ema*0.9+dt*0.1;
+    }
+    e->last=now.QuadPart;
+    if(e->presents<0xffffffffu)++e->presents;
+    liteRates(now.QuadPart);
+    const bool gameRate=e->presents>kLiteWarm&&e->ema>=kLiteFastMs;
+    if(!gameRate){if(e->presents>kLiteWarm)++e->fastSkips;return false;}
+    if(e->dev!=gLiteDevice.Get()){
+        // Another device presents at a game rate while ours has drawn nothing for 2 s.
+        if(e->presents<120||now.QuadPart-liteLastDraw<liteFreq*2)return false;
+        ComPtr<ID3D11Device> d;
+        if(!chainDevice(chain,d)||d.Get()!=e->dev)return false;
+        gLiteDevice=d;presentWindow.clear();
+        if(gFinalPost){gFinalPost->release();delete gFinalPost;gFinalPost=nullptr;}
+        gMeterReset.store(true);
+        if(liteSwitches<8){
+            ++liteSwitches;char line[128];
+            std::snprintf(line,sizeof(line),"lite_device_switch id=%u size=%ux%u fps=%.0f\r\n",e->id,e->w,e->h,1000./e->ema);
+            logRaw(line);
+        }
+    }
+    // Pacing and Reflex follow one chain; another takes over after 0.5 s of silence.
+    LiteChain* p=nullptr;
+    for(auto& c:liteChains)if(c.id&&c.id==litePrimary)p=&c;
+    if(!p||p->dev!=gLiteDevice.Get()||now.QuadPart-p->last>liteFreq/2){
+        if(litePrimary!=e->id){
+            litePrimary=e->id;presentWindow.clear();
+            DXGI_SWAP_CHAIN_DESC desc{};
+            if(SUCCEEDED(chain->GetDesc(&desc))&&desc.BufferDesc.Width&&desc.BufferDesc.Height){
+                gDisplayW=desc.BufferDesc.Width;gDisplayH=desc.BufferDesc.Height;
+            }
+            char line[96];std::snprintf(line,sizeof(line),"lite_chain primary=%u fps=%.0f\r\n",e->id,1000./e->ema);
+            if(liteRateLogs<60)logRaw(line);
+        }
+    }
+    primary=litePrimary==e->id;
+    ++e->drawn;liteLastDraw=now.QuadPart;
+    return true;
+}
+bool liteOwns(IDXGISwapChain* chain) noexcept {
+    if(!chain||!gLiteDevice)return false;
+    AcquireSRWLockExclusive(&liteLock);
+    const LiteChain* e=liteSlot(chain,false);
+    const bool own=e&&e->dev==gLiteDevice.Get();
+    ReleaseSRWLockExclusive(&liteLock);
+    return own;
 }
 HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags) {
     const bool outer = !tInside;
     if(flags&DXGI_PRESENT_TEST){Inside inside;return oPresent(chain,sync,flags);}
     if (gLite.load(std::memory_order_relaxed)) {
         Inside inside;
-        if(!outer||!nativeChain(chain,true))return oPresent(chain,sync,flags);
+        if(!outer)return oPresent(chain,sync,flags);
         AcquireSRWLockExclusive(&liteLock);
         struct Unlock{~Unlock(){ReleaseSRWLockExclusive(&liteLock);}} unlock;
+        bool primary=false;
+        if(!liteDraws(chain,primary))return oPresent(chain,sync,flags);
         ComPtr<ID3D11DeviceContext> c;
         gLiteDevice->GetImmediateContext(c.GetAddressOf());
         if(!c)return oPresent(chain,sync,flags);
         finalPost(chain,gLiteDevice.Get(),c.Get());
-        const bool tracking=needNativeMarkers(gReflexLevel.load(),gDriverLevel.applied,gCounterMode.load());
-        if(!tracking){gLatencyMs=0.;gDriverLevel.since=reflex::frame+1;}
+        const bool tracking=primary&&needNativeMarkers(gReflexLevel.load(),gDriverLevel.applied,gCounterMode.load());
+        if(primary&&!tracking){gLatencyMs=0.;gDriverLevel.since=reflex::frame+1;}
         drawAimDot(chain,gLiteDevice.Get(),c.Get(),true); // Pass 282: mode Désactivé too
         drawMeter(chain,gLiteDevice.Get(),c.Get(),-1);
-        const bool marks=tracking&&reflex::begin(chain);
+        // Reflex stays on the device it started on.
+        const bool marks=tracking&&(!reflex::tried||reflex::device.Get()==gLiteDevice.Get())&&reflex::begin(chain);
         HRESULT hr;
-        const bool ours=presentOurs(chain,gLiteDevice.Get(),c.Get(),sync,flags,hr);
+        const bool ours=primary&&presentOurs(chain,gLiteDevice.Get(),c.Get(),sync,flags,hr);
         if(!ours)hr=oPresent(chain,sync,flags);
-        recordPacing(hr,ours,true);
+        if(primary)recordPacing(hr,ours,true);
         if(marks)reflex::finish(hr);
         return hr;
     }
@@ -5321,7 +5367,7 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
 void noteDisplay(IDXGISwapChain* chain) noexcept;
 HRESULT STDMETHODCALLTYPE hkResizeBuffers(IDXGISwapChain* chain, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT flags) {
     if (gLite.load()) {
-        const bool own=!tInside&&nativeChain(chain,false);
+        const bool own=!tInside&&liteOwns(chain);
         if(own)presentWindow.clear();
         if(own&&gFinalPost)gFinalPost->release();
         Inside inside;
