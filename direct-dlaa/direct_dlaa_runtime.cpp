@@ -15,6 +15,9 @@
 #include "../native-runtime/final_post.hpp"
 #include "../native-runtime/dx12_present.hpp"
 #include <d3d11_1.h>
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #include <d3dcompiler.h>
 #include <bcrypt.h>
 #include <wrl/client.h>
@@ -3396,7 +3399,22 @@ struct CbPending { void* data{}; UINT width{}; void* real{}; }; // real: the dri
 // write-combined mapping in one go and scanned for size pairs from the copy.
 // Reading the mapping itself (uncached) cost CPU time on every update.
 std::unordered_map<ID3D11Resource*, std::vector<uint32_t>> gCbShadow;
-std::unordered_map<ID3D11Resource*, CbPending> gCbMapped;
+// Pass 280: constant buffers mapped and not yet unmapped, usually one or two.
+// A small table instead of a hash map: no node allocation per Map/Unmap
+// (about 3000 of each per frame in play). Full: the buffer is not tracked
+// and the game writes straight to the driver's mapping, as without the mod.
+struct CbMappedTable {
+    struct Entry { ID3D11Resource* r; CbPending p; };
+    Entry e[16]{}; unsigned n{};
+    bool empty() const noexcept { return !n; }
+    CbPending* find(ID3D11Resource* r) noexcept { for (unsigned i = 0; i < n; ++i) if (e[i].r == r) return &e[i].p; return nullptr; }
+    CbPending* add(ID3D11Resource* r) noexcept {
+        if (CbPending* p = find(r)) return p;
+        if (n == 16) return nullptr;
+        e[n] = Entry{r, {}}; return &e[n++].p;
+    }
+    void erase(ID3D11Resource* r) noexcept { for (unsigned i = 0; i < n; ++i) if (e[i].r == r) { e[i] = e[--n]; return; } }
+} gCbMapped;
 unsigned gCbPatchedBuffers = 0;
 ID3D11Buffer* constantBuffer(ID3D11Resource* r, UINT* width) noexcept {
     if (!r) return nullptr;
@@ -3452,7 +3470,25 @@ bool mayHoldSize(const uint32_t* words, size_t n) noexcept {
     }
     const uint32_t b0 = f.bits[0], b1 = f.bits[1], b2 = f.bits[2], b3 = f.bits[3];
     const float lo0 = f.lo[0], hi0 = f.hi[0], lo1 = f.lo[1], hi1 = f.hi[1];
-    for (size_t i = 0; i + 1 < n; ++i) {
+    size_t i = 0;
+#if defined(_M_X64) || defined(__SSE2__)
+    // Pass 280: four words at a time (same tests as below; NaN compares false
+    // in both). The game updates about 3000 constant buffers per frame.
+    {
+        const __m128i B0 = _mm_set1_epi32(int(b0)), B1 = _mm_set1_epi32(int(b1)), B2 = _mm_set1_epi32(int(b2)), B3 = _mm_set1_epi32(int(b3));
+        const __m128 L0 = _mm_set1_ps(lo0), H0 = _mm_set1_ps(hi0), L1 = _mm_set1_ps(lo1), H1 = _mm_set1_ps(hi1);
+        for (; i + 5 <= n; i += 4) { // words i..i+3, all below n - 1
+            const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(words + i));
+            const __m128i eq = _mm_or_si128(_mm_or_si128(_mm_cmpeq_epi32(v, B0), _mm_cmpeq_epi32(v, B1)),
+                                            _mm_or_si128(_mm_cmpeq_epi32(v, B2), _mm_cmpeq_epi32(v, B3)));
+            const __m128 x = _mm_castsi128_ps(v);
+            const __m128 in = _mm_or_ps(_mm_and_ps(_mm_cmpge_ps(x, L0), _mm_cmple_ps(x, H0)),
+                                        _mm_and_ps(_mm_cmpge_ps(x, L1), _mm_cmple_ps(x, H1)));
+            if (_mm_movemask_ps(_mm_or_ps(in, _mm_castsi128_ps(eq)))) return true;
+        }
+    }
+#endif
+    for (; i + 1 < n; ++i) {
         const uint32_t w = words[i];
         if (w == b0 || w == b1 || w == b2 || w == b3) return true;
         float x; std::memcpy(&x, &w, 4);
@@ -3483,14 +3519,16 @@ HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT 
         UINT w = 0;
         if (constantBuffer(r, &w)) {
             try {
-                CbPending p{m->pData, w, nullptr};
-                if (type == D3D11_MAP_WRITE_DISCARD && !sub && w >= 16 && w % 4 == 0) {
-                    if (gCbShadow.size() > 4096 && gCbMapped.empty()) gCbShadow.clear();
-                    auto& shadow = gCbShadow[r];
-                    shadow.resize(w / 4); // contents undefined after DISCARD: nothing to preserve
-                    p.real = m->pData; p.data = shadow.data(); m->pData = shadow.data();
+                if (CbPending* slot = gCbMapped.add(r)) {
+                    CbPending p{m->pData, w, nullptr};
+                    if (type == D3D11_MAP_WRITE_DISCARD && !sub && w >= 16 && w % 4 == 0) {
+                        if (gCbShadow.size() > 4096 && gCbMapped.n == 1) gCbShadow.clear();
+                        auto& shadow = gCbShadow[r];
+                        shadow.resize(w / 4); // contents undefined after DISCARD: nothing to preserve
+                        p.real = m->pData; p.data = shadow.data(); m->pData = shadow.data();
+                    }
+                    *slot = p;
                 }
-                gCbMapped[r] = p;
             } catch (...) {}
         }
     }
@@ -3505,16 +3543,16 @@ void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s
     // Not onRender(): a shadow handed out at Map must reach the driver even
     // if the runtime died or is inside its own work in between.
     if (gCfg.quality && gR && owner() && c == gR->ctx.Get() && !gCbMapped.empty()) {
-        auto it = gCbMapped.find(r);
-        if (it != gCbMapped.end()) {
-            if (it->second.real) {
-                std::memcpy(it->second.real, it->second.data, it->second.width); // the game's data reaches the driver first
+        if (const CbPending* found = gCbMapped.find(r)) {
+            const CbPending it = *found;
+            gCbMapped.erase(r);
+            if (it.real) {
+                std::memcpy(it.real, it.data, it.width); // the game's data reaches the driver first
                 if(gCfg.latewarpCapture&&onRender(c))
-                    gR->warpCamera.noteShadowBeforeUnmap(c,r,sub,it->second.data,it->second.width,
+                    gR->warpCamera.noteShadowBeforeUnmap(c,r,sub,it.data,it.width,
                         gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);
             }
-            if (onRender(c)) noteConstants(static_cast<ID3D11Buffer*>(r), it->second.data, it->second.width);
-            gCbMapped.erase(it);
+            if (onRender(c)) noteConstants(static_cast<ID3D11Buffer*>(r), it.data, it.width);
         }
     }
     { CpuOrig o; oUnmap(c, r, sub); }
