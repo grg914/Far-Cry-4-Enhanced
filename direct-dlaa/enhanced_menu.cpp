@@ -32,6 +32,7 @@
 //              0x26cfb00): +0x10 SkipMips, +0x14 AlwaysMip0Loading.
 //              Two such objects in the dump (both written here).
 #include "enhanced_menu.hpp"
+#include "karma_meter_policy.hpp"
 #include "nr_hdr_guard_policy.hpp"
 #include "nr_model_policy.hpp"
 #ifdef _WIN32
@@ -1544,28 +1545,126 @@ void guardedApplyStream() noexcept {
 // negative or the rank ran away, puts the points to 0 and the rank back
 // just below the last sane one, which ends the loop on its next step (the
 // karma itself lives elsewhere; only the meter's display state is touched).
+// Pass 288: the fix itself (the watchdog above stays as a last resort). The
+// meter's slot 9 (FC64 0x12e7240, same in both vtables) shows the karma popup
+// and returns false when the player turned the karma indicator off
+// (GamerProfile KarmaIndicatorEnabled="0": the known freeze that the "turn
+// the karma indicator on" workaround avoids); 0x12c2b10 then adds the change
+// and runs the rank loop at once. Each meter found by the scans gets a copy
+// of its vtable (data only, as for the options pages) whose slot 9 calls the
+// game's, then, only when it returned false, looks up the rank table the same
+// way 0x12c2b10 does next (0xdfadc0 type, 0x724220 lookup, record +0x30:
+// cumulative ranks +0xa8, count +0xb0) and sets the meter's points so that
+// the game's own add lands in [0, steps left - 1] (fc4karma::decide): a loss
+// shows an empty bar, a gain past the last rank a full one, and the loop
+// always ends. The real karma score and its progression are not touched;
+// the popup path (indicator on) is unchanged.
 constexpr uint32_t kRvaKarmaVtable = 0x287ff50, kRvaKarmaVtableBase = 0x287ff00;
+constexpr uint32_t kRvaKarmaShow = 0x12e7240, kRvaKarmaType = 0xdfadc0, kRvaKarmaLookup = 0x724220;
+constexpr uint32_t kKarmaSlotShow = 0x48 / 8, kKarmaBaseSlots = 10, kKarmaMaxSlots = 64;
 constexpr size_t kKarmaPoints = 0x144, kKarmaRank = 0x154, kKarmaEnd = 0x1a8;
-struct KarmaMeter { unsigned char* at; uintptr_t vt; uint32_t lastRank; };
+using KarmaShowFn = uint8_t (__fastcall*)(void*, void*, int32_t, int32_t, uint32_t, uint8_t);
+using KarmaTypeFn = void* (__fastcall*)();
+using KarmaLookupFn = void* (__fastcall*)(void*, const void*);
+KarmaShowFn oKarmaShow{};
+KarmaTypeFn gKarmaType{};
+KarmaLookupFn gKarmaLookup{};
+// [0] is the word before the game's vtable; objects point at [1].
+void* gKarmaTables[2][kKarmaMaxSlots + 1]{};
+bool gKarmaHook = false;
+std::atomic<unsigned> gKarmaGuards{0}, gKarmaCalls{0};
+struct KarmaMeter { unsigned char* at; uintptr_t vt; uintptr_t mine; uint32_t lastRank; };
 constexpr unsigned kMaxMeters = 8;
 KarmaMeter gMeters[kMaxMeters]{};
 std::atomic<unsigned> gMeterCount{0};
 std::atomic<unsigned> gKarmaRepairs{0};
+void karmaGuard(void* meter, void* ctx, int32_t delta) noexcept {
+    auto* m = static_cast<unsigned char*>(meter);
+    auto* c = static_cast<unsigned char*>(ctx);
+    if (!m || !c) return;
+    auto* a = *reinterpret_cast<unsigned char* const*>(c + 8);
+    if (!a) return;
+    void* container = *reinterpret_cast<void* const*>(a + 0x10);
+    auto* type = static_cast<unsigned char*>(gKarmaType());
+    if (!type || !container) return;
+    auto* record = static_cast<unsigned char*>(gKarmaLookup(container, type + 0x18));
+    if (!record) return;
+    auto* table = *reinterpret_cast<unsigned char* const*>(record + 0x30);
+    if (!table) return;
+    const uint32_t count = *reinterpret_cast<const uint32_t*>(table + 0xb0);
+    const auto* ranks = *reinterpret_cast<const int32_t* const*>(table + 0xa8);
+    auto* points = reinterpret_cast<volatile uint32_t*>(m + kKarmaPoints);
+    auto* rank = reinterpret_cast<volatile uint32_t*>(m + kKarmaRank);
+    const uint32_t p = *points, r = *rank;
+    const fc4karma::Decision d = fc4karma::decide(p, delta, r, ranks, count);
+    if (d.action == fc4karma::Action::none) return;
+    if (d.action == fc4karma::Action::setPoints) *points = d.points;
+    else *rank = count;  // no step left at all: the game's own check (rank >= count) skips the loop
+    const unsigned k = gKarmaGuards.fetch_add(1) + 1;
+    if (k <= 30) logLine("karma_guard n=%u change=%d points=%u rank=%u ranks=%u shown=%lld action=%s", k, delta, p, r, count,
+        static_cast<long long>(d.target), d.action == fc4karma::Action::setPoints ? "points" : "skip");
+}
+uint8_t __fastcall hkKarmaShow(void* meter, void* ctx, int32_t delta, int32_t a4, uint32_t a5, uint8_t a6) {
+    const uint8_t shown = oKarmaShow(meter, ctx, delta, a4, a5, a6);
+    const unsigned n = gKarmaCalls.fetch_add(1) + 1;
+    if (n <= 12) logLine("karma_change n=%u change=%d popup=%d", n, delta, int(shown));
+    if (!shown) {
+#ifdef _MSC_VER
+        __try { karmaGuard(meter, ctx, delta); } __except (EXCEPTION_EXECUTE_HANDLER) { logLine("karma_guard_failed exception"); }
+#else
+        karmaGuard(meter, ctx, delta);
+#endif
+    }
+    return shown;
+}
+// Copies a game vtable (its slots up to the first word that is not code in
+// FC64, at most kKarmaMaxSlots) with slot 9 replaced.
+bool buildKarmaTable(void** out, const void* const* game, uint32_t maxSlots) noexcept {
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(gBase + reinterpret_cast<const IMAGE_DOS_HEADER*>(gBase)->e_lfanew);
+    const auto* sec = IMAGE_FIRST_SECTION(nt);
+    const unsigned char* codeLo = nullptr; const unsigned char* codeHi = nullptr;
+    for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; ++i)
+        if (sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) {
+            const unsigned char* lo = gBase + sec[i].VirtualAddress, *hi = lo + sec[i].Misc.VirtualSize;
+            if (!codeLo || lo < codeLo) codeLo = lo;
+            if (!codeHi || hi > codeHi) codeHi = hi;
+        }
+    if (!codeLo) return false;
+    out[0] = const_cast<void*>(game[-1]);
+    uint32_t n = 0;
+    for (; n < maxSlots; ++n) {
+        const auto* f = static_cast<const unsigned char*>(game[n]);
+        if (f < codeLo || f >= codeHi) break;
+        out[1 + n] = const_cast<void*>(game[n]);
+    }
+    if (n <= kKarmaSlotShow || game[kKarmaSlotShow] != gBase + kRvaKarmaShow) return false;
+    out[1 + kKarmaSlotShow] = reinterpret_cast<void*>(&hkKarmaShow);
+    return true;
+}
 void noteMeter(uintptr_t* p) noexcept {
     auto* at = reinterpret_cast<unsigned char*>(p);
     const unsigned n = gMeterCount.load();
     for (unsigned i = 0; i < n; ++i) if (gMeters[i].at == at) return;
     const uint32_t rank = *reinterpret_cast<const uint32_t*>(at + kKarmaRank);
     if (n >= kMaxMeters || rank > 64) return;
-    gMeters[n] = {at, *p, rank};
+    const uintptr_t vt = *p;
+    uintptr_t mine = 0;
+    if (gKarmaHook) {
+        void** table = vt == uintptr_t(gBase + kRvaKarmaVtable) ? gKarmaTables[0] : gKarmaTables[1];
+        if (InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(p), LONG64(uintptr_t(&table[1])), LONG64(vt)) == LONG64(vt))
+            mine = uintptr_t(&table[1]);
+    }
+    gMeters[n] = {at, vt, mine, rank};
     gMeterCount = n + 1;
-    logLine("karma_meter n=%u at=%p rank=%u points=%u", n + 1, static_cast<void*>(at), rank, *reinterpret_cast<const uint32_t*>(at + kKarmaPoints));
+    logLine("karma_meter n=%u at=%p rank=%u points=%u guarded=%d", n + 1, static_cast<void*>(at), rank,
+        *reinterpret_cast<const uint32_t*>(at + kKarmaPoints), mine ? 1 : 0);
 }
 void watchMeters() noexcept {
     for (unsigned i = 0, n = gMeterCount.load(); i < n; ++i) {
         KarmaMeter& m = gMeters[i];
         if (!m.at) continue;
-        if (*reinterpret_cast<const volatile uintptr_t*>(m.at) != m.vt) { m.at = nullptr; continue; }
+        const uintptr_t now = *reinterpret_cast<const volatile uintptr_t*>(m.at);
+        if (now != m.vt && (!m.mine || now != m.mine)) { m.at = nullptr; continue; }
         auto* points = reinterpret_cast<volatile uint32_t*>(m.at + kKarmaPoints);
         auto* rank = reinterpret_cast<volatile uint32_t*>(m.at + kKarmaRank);
         const uint32_t p = *points, r = *rank;
@@ -1972,6 +2071,20 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
         const auto* karmaBase = reinterpret_cast<void* const*>(gBase + kRvaKarmaVtableBase);
         const auto inImage = [](const void* f) { return f >= gBase && f < gBase + kImageSize; };
         if (inImage(karma[9]) && inImage(karmaBase[9])) {
+            oKarmaShow = reinterpret_cast<KarmaShowFn>(gBase + kRvaKarmaShow);
+            gKarmaType = reinterpret_cast<KarmaTypeFn>(gBase + kRvaKarmaType);
+            gKarmaLookup = reinterpret_cast<KarmaLookupFn>(gBase + kRvaKarmaLookup);
+            // The four functions the guard relies on, byte for byte as in the owner's build.
+            static const unsigned char kShow[] = {0x44, 0x89, 0x4c, 0x24, 0x20, 0x44, 0x89, 0x44, 0x24, 0x18, 0x48, 0x89, 0x54, 0x24, 0x10, 0x55};
+            static const unsigned char kType[] = {0x48, 0x83, 0xec, 0x28, 0x48, 0x83, 0x3d, 0x84, 0xaf, 0x03, 0x02, 0x00, 0x0f, 0x85, 0x81, 0x00};
+            static const unsigned char kLookup[] = {0x48, 0x89, 0x5c, 0x24, 0x18, 0x56, 0x48, 0x83, 0xec, 0x20, 0xf7, 0x41, 0x60, 0x00, 0x00, 0x10};
+            static const unsigned char kLoop[] = {0xff, 0x87, 0x54, 0x01, 0x00, 0x00, 0x8b, 0x97, 0x54, 0x01, 0x00, 0x00, 0x29, 0x87, 0x44, 0x01};
+            static const unsigned char kStep[] = {0x4c, 0x8b, 0x41, 0x30, 0x33, 0xc0, 0x41, 0x3b, 0x90, 0xb0, 0x00, 0x00, 0x00, 0x73, 0x2c, 0x85};
+            const bool same = std::memcmp(gBase + kRvaKarmaShow, kShow, 16) == 0 && std::memcmp(gBase + kRvaKarmaType, kType, 16) == 0 &&
+                std::memcmp(gBase + kRvaKarmaLookup, kLookup, 16) == 0 && std::memcmp(gBase + 0x12c2bd2, kLoop, 16) == 0 &&
+                std::memcmp(gBase + 0x144ced0, kStep, 16) == 0;
+            gKarmaHook = same && buildKarmaTable(gKarmaTables[0], karma, kKarmaMaxSlots) && buildKarmaTable(gKarmaTables[1], karmaBase, kKarmaBaseSlots);
+            logLine("karma_guard_ready hook=%d", gKarmaHook ? 1 : 0);
             if (HANDLE w = CreateThread(nullptr, 0, &watchThread, nullptr, 0, nullptr)) CloseHandle(w);
         } else logLine("karma_meter_skipped vtable_differs");
     }

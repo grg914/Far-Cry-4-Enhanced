@@ -1333,3 +1333,40 @@ stores it under another name than its archive path (one entry, three
 videos). Logs `menu_apply_golden no_intro= / sharp_sights=`, `mods_menu ...
 no_intro= sharp_sights=`. Disable Objects Flashing is not taken: it patches
 FC64.dll on disk. Next free row 63 = 0x7E40 (the menu test allows 64 rows).
+
+## Pass 288 — karma meter freeze fixed at its cause (2026-12-15)
+
+Known Far Cry 4 bug (also on consoles, PCGamingWiki): with the karma
+indicator off (`GamerProfile.xml` `KarmaIndicatorEnabled="0"`), losing karma
+(hitting an ally) can freeze the game; players work around it by turning the
+indicator on. Owner: keep the indicator off and never freeze.
+
+The loop (owner's dump, Pass 286): meter slot 9 (FC64 0x12e7240) shows the
+popup and returns false when the indicator is off; 0x12c2b10 then does
+`points += change` on an unsigned field (+0x144) and moves up ranks while the
+points cover `step(rank)` (0x144ced0: difference of the cumulative table,
+0 past the last rank). Invariant needed for the loop to end: after the add,
+0 <= points < sum of the steps left. Broken by a loss larger than the points
+(wraps to ~4 billion) and by a gain past the last rank (step 0 forever).
+
+Fix (`direct-dlaa/karma_meter_policy.hpp`, `fc4karma::decide`): each meter
+found by the scans gets a copy of its vtable (data only, like the options
+pages; both vtables share slot 9) whose slot 9 calls the game's and, only
+when it returned false, looks the rank table up the same way 0x12c2b10 does
+next (0xdfadc0, 0x724220, record +0x30) and sets the meter's points so that
+the game's own add lands in [0, steps left - 1]: a loss shows an empty bar of
+the current rank, a gain past the last rank a full bar. Finite cases (every
+case that would end anyway) are left exactly to the game. The real karma
+score and its progression, the popup path (indicator on) and the rest of the
+HUD are not touched; independent of the DLSS mode (the menu module runs in
+every mode, Désactivé included). The function bytes are checked first
+(`karma_guard_ready hook=`), and the Pass 286 watchdog stays as a last resort.
+
+Tests (`enhanced_menu_test`, owner's table 1000 ... 16000): the dump case
+hangs unguarded; losses below, equal to and above the points; a rank change;
+a gain past the last rank; broken points; a rank past the table; a table
+without steps; and a sweep of every rank, points and change (-20000..20000)
+where the guarded loop always ends and no finite case is changed. Logs
+`karma_meter ... guarded=`, `karma_change n= change= popup=` (first 12),
+`karma_guard n= change= points= rank= ranks= shown= action=` (first 30).
+In game: hit an ally with the indicator off and on, at low and high points.
