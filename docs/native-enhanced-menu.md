@@ -901,6 +901,30 @@ next frame only, so the first shot showed one 1440p frame.
 - `frame_miss` adds `anchor_rts`, `target_ambiguous`, `learned`;
   `anchor_adopted` adds `why` and `fs`.
 
+## Pass 276 — NR and the D3D12 backend in every DLSS mode (2026-12-15)
+
+Owner's request: NR must be selectable with every DLSS mode and preset, and
+with every method. Before, the Hybrid launcher, `menuHybridRequest`,
+`admitHybrid` and the D3D12 backend all required Quality (the backend even
+required the exact optimal Quality render size).
+
+- `menuHybridRequest` / `admitHybrid`: modes 0-4 (DLAA, Quality, Balanced,
+  Performance, Ultra Performance); 5 (game's own picture) stays off.
+- `hybrid_pre_backend.cpp`: DLSS mode from the render scale (same thresholds as
+  `direct_ngx_backend.cpp`), render size checked against NGX's dynamic range
+  (DLAA: exact size), `InPerfQualityValue` and the preset hint of that mode,
+  default preset K (L in Ultra Performance) like the native backend.
+- Reduced / deferred NR need an output 1x..2x the render size: in DLAA and
+  Ultra Performance they fall back to full-extent NR (`hybrid_nr_extent_full`)
+  instead of stopping the backend.
+- `run_direct_dlaa.ps1 -Hybrid Menu` no longer requires `-Mode Qualite` (the
+  saved menu decides the mode anyway).
+- The DX12 presenter row is independent: NR runs on the hybrid backend's own
+  D3D12 device with either presentation path. In DLAA the NR row "Enhanced"
+  applies whatever the method (DLAA has a single pipeline).
+- Not done: NR inside the pure D3D11 path. The 2026-12-13 discovery saw the NR
+  feature (id 18) on D3D11, but creation/evaluation on D3D11 is unproven.
+
 ## Pass 275 — Moteur blue band, DX12 display refused, 400-nit HDR white (2026-12-15)
 
 Base: gpt-test T119 (00a5ae0, GPT's 119 commits on main 996fea6), merged into main.

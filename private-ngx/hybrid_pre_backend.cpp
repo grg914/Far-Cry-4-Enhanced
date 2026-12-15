@@ -327,7 +327,8 @@ public:
     // Process-lifetime owner. Never switch to the native backend or re-init
     // another NGX session after uncertain create/evaluate/retirement.
     HRESULT prepare(ID3D11DeviceContext* c,UINT w,UINT h,UINT ow,UINT oh) noexcept override {
-        if(broken_||!c||w<64||h<36||ow<=w||oh<=h)return E_INVALIDARG;
+        // Pass 276: DLAA (render == output) is admitted like the native backend.
+        if(broken_||!c||w<64||h<36||ow<w||oh<h)return E_INVALIDARG;
         try {
             if(attempted_) {
                 if(!session_||!transport_||!fc4nr::sameObject(c,context_.Get())||!modules(true))
@@ -347,7 +348,14 @@ public:
                 session_=true;
             }
             w_=w;h_=h;ow_=ow;oh_=oh;
-            if((reduced_||deferred_)&&!nrReducedExtent(w_,h_,ow_,oh_))return stop(E_INVALIDARG);
+            // Reduced / deferred NR need an output 1x..2x the render size. In
+            // DLAA or Ultra Performance keep NR at its full extent instead of
+            // stopping the whole backend (no picture, no native fallback).
+            if((reduced_||deferred_)&&!nrReducedExtent(w_,h_,ow_,oh_)) {
+                char line[160]{};std::snprintf(line,sizeof(line),"hybrid_nr_extent_full reduced=%d deferred=%d render=%ux%u output=%ux%u\r\n",
+                    int(reduced_),int(deferred_),w_,h_,ow_,oh_);note(line);
+                reduced_=deferred_=false;
+            }
             if(!allocateFeatures())return stop(E_FAIL);
             HRESULT hr=S_OK;
             if(nrEnabled_) {hr=transport_->setup(&createNR,this);if(FAILED(hr))return stop(hr);
@@ -561,9 +569,25 @@ private:
         if(!broken_) {char line[120]{};std::snprintf(line,sizeof(line),"hybrid_backend_terminal hr=0x%08lx\r\n",static_cast<unsigned long>(hr));note(line);}
         ready_=false;broken_=true;return hr;
     }
-    static char requestedPreset() {
+    // Same default as the native backend: K, or L in Ultra Performance.
+    char requestedPreset() const {
         const auto value=env(L"FC4_DIRECT_DLAA_PRESET");
-        return value.empty()?qualityPreset(0):value.size()==1?qualityPreset(value[0]):0;
+        if(value.empty())return perf_==NVSDK_NGX_PerfQuality_Value_UltraPerformance?'L':qualityPreset(0);
+        return value.size()==1?qualityPreset(value[0]):0;
+    }
+    // Pass 276: DLSS mode from the runtime's render scale, as in direct_ngx_backend.cpp.
+    static NVSDK_NGX_PerfQuality_Value perfFor(UINT w,UINT h,UINT ow,UINT oh) noexcept {
+        if(ow==w&&oh==h)return NVSDK_NGX_PerfQuality_Value_DLAA;
+        const double ratio=double(ow)/double(w);
+        return ratio<1.62?NVSDK_NGX_PerfQuality_Value_MaxQuality:ratio<1.86?NVSDK_NGX_PerfQuality_Value_Balanced:
+            ratio<2.5?NVSDK_NGX_PerfQuality_Value_MaxPerf:NVSDK_NGX_PerfQuality_Value_UltraPerformance;
+    }
+    const char* presetHint() const noexcept {
+        return perf_==NVSDK_NGX_PerfQuality_Value_DLAA?NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA:
+            perf_==NVSDK_NGX_PerfQuality_Value_MaxQuality?NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality:
+            perf_==NVSDK_NGX_PerfQuality_Value_Balanced?NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced:
+            perf_==NVSDK_NGX_PerfQuality_Value_MaxPerf?NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance:
+            NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance;
     }
     HRESULT changePreset() noexcept {
         try {
@@ -649,11 +673,16 @@ private:
         if(!ok(NVSDK_NGX_D3D12_GetCapabilityParameters(&nrMap_))||!nrMap_)return false;
         int srAvailable=0;
         if(!ok(NVSDK_NGX_Parameter_GetI(nrMap_,NVSDK_NGX_Parameter_SuperSampling_Available,&srAvailable))||srAvailable!=1)return false;
-        // First candidate deliberately limited to exact optimal Quality
-        // geometry; no DLAA/Balanced/Performance change to existing backend.
+        // Pass 276: every DLSS mode. DLAA needs the exact optimal size; an
+        // upscaling mode needs the render size inside NGX's dynamic range
+        // (same rule as the native D3D11 backend, so both admit the same sizes).
+        perf_=perfFor(w_,h_,ow_,oh_);
         UINT rw=0,rh=0,maxw=0,maxh=0,minw=0,minh=0;float sharp=0;
-        if(!ok(NGX_DLSS_GET_OPTIMAL_SETTINGS(nrMap_,ow_,oh_,NVSDK_NGX_PerfQuality_Value_MaxQuality,
-            &rw,&rh,&maxw,&maxh,&minw,&minh,&sharp))||rw!=w_||rh!=h_||w_<minw||h_<minh||w_>maxw||h_>maxh)return false;
+        if(!ok(NGX_DLSS_GET_OPTIMAL_SETTINGS(nrMap_,ow_,oh_,perf_,&rw,&rh,&maxw,&maxh,&minw,&minh,&sharp)))return false;
+        if(perf_==NVSDK_NGX_PerfQuality_Value_DLAA?(rw!=w_||rh!=h_):(w_<minw||h_<minh||w_>maxw||h_>maxh)) {
+            char line[192]{};std::snprintf(line,sizeof(line),"hybrid_render_size_refused %ux%u optimal=%ux%u min=%ux%u max=%ux%u perf=%d\r\n",
+                w_,h_,rw,rh,minw,minh,maxw,maxh,int(perf_));note(line);return false;
+        }
         preset_=requestedPreset();if(!preset_)return false;
         if(!nrEnabled_)return true;
         modelSnapshot_=qualifyNr_?nrModelPack(4,4,0,0):nrModelSnapshot();
@@ -733,10 +762,10 @@ private:
             NVSDK_NGX_DLSS_Create_Params create{};
             create.Feature.InWidth=b.w_;create.Feature.InHeight=b.h_;
             create.Feature.InTargetWidth=b.ow_;create.Feature.InTargetHeight=b.oh_;
-            create.Feature.InPerfQualityValue=NVSDK_NGX_PerfQuality_Value_MaxQuality;
+            create.Feature.InPerfQualityValue=b.perf_;
             create.InFeatureCreateFlags=NVSDK_NGX_DLSS_Feature_Flags_MVLowRes|NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
             if(!b.ldr_)create.InFeatureCreateFlags|=NVSDK_NGX_DLSS_Feature_Flags_IsHDR|NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
-            NVSDK_NGX_Parameter_SetUI(b.srMap_,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
+            NVSDK_NGX_Parameter_SetUI(b.srMap_,b.presetHint(),
                 b.preset_=='K'?NVSDK_NGX_DLSS_Hint_Render_Preset_K:b.preset_=='L'?NVSDK_NGX_DLSS_Hint_Render_Preset_L:NVSDK_NGX_DLSS_Hint_Render_Preset_M);
             return ok(NGX_D3D12_CREATE_DLSS_EXT(list,1,1,&b.sr_,b.srMap_,&create))&&b.sr_&&b.sr_!=b.nr_&&(!b.nr2_||b.sr_!=b.nr2_)&&b.modules(true)?S_OK:E_FAIL;
         }catch(...){return E_FAIL;}
@@ -928,6 +957,7 @@ private:
     ComPtr<ID3D12Resource> nrReadback_,nrFirstReadback_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT nrLayout_{};
     UINT64 nrReadbackBytes_{};unsigned nrAuditFrame_{};std::vector<std::uint16_t> nrPrior_;
     bool qualifyNr_{},continuousNr_{},photometric_{},reduced_{},deferred_{},whiteHistoryValid_{};
+    NVSDK_NGX_PerfQuality_Value perf_{NVSDK_NGX_PerfQuality_Value_MaxQuality};
     unsigned modelPreset_{},passes_{1};
     std::uint32_t guardSnapshot_{UINT32_MAX},modelSnapshot_{UINT32_MAX},photoSnapshot_{UINT32_MAX};
     const BackendInputs* current_{};UINT w_{},h_{},ow_{},oh_{};

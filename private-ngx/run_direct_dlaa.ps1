@@ -77,8 +77,8 @@ if ($Uninstall) {
 
 # ---------------------------------------------------------------- build selection
 $hybridRequested = $Hybrid -ne 'Off'
-if ($hybridRequested -and (-not $ConfirmExperimentalHybrid -or $Mode -ne 'Qualite' -or $Stage -ne 'complet' -or $Diag -or $KeepFull -or $SansJitter)) {
-    throw 'Hybrid experimental trial requires explicit consent, Qualite, complet, jitter and no diagnostics.'
+if ($hybridRequested -and (-not $ConfirmExperimentalHybrid -or $Stage -ne 'complet' -or $Diag -or $KeepFull -or $SansJitter)) {
+    throw 'Hybrid experimental trial requires explicit consent, complet, jitter and no diagnostics (any DLSS mode or DLAA, Pass 276).'
 }
 $repo = Ordinary-Directory (Join-Path $PSScriptRoot '..')
 $commit = (& git -C $repo rev-parse HEAD).Trim()
@@ -167,7 +167,7 @@ if ($hybridRequested) {
     }
     $hybridRuntime=Join-Path $session 'runtime-nr'
     New-FC4HybridRuntimeSet $hybridRuntime $rows
-    Write-Host 'Hybrid experimental runtime set staged. Saved menu must be Qualite; NR optional in Menu. Latewarp discovery only, no evaluation.'
+    Write-Host 'Hybrid experimental runtime set staged. Any saved DLSS mode or DLAA; NR optional in Menu. Latewarp discovery only, no evaluation.'
 }
 
 # Capture-only trials may stage a separate exact SR/Latewarp pair. This
