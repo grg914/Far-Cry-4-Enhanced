@@ -1531,16 +1531,76 @@ void guardedApplyStream() noexcept {
 #endif
 }
 
+// Pass 286: guard against the game's own freeze of the 19:49 trial. The HUD
+// karma meter (object at HUD +0x878, vtables 0x287ff50 / base 0x287ff00,
+// constructors 0x12c8030 / 0x12c7e00) adds the karma change to the points
+// of its current rank (+0x144, unsigned) and then, in FC64 0x12c2b10, moves
+// up a rank while the points cover the next rank's step (0x144ced0, 0 past
+// the 8th rank). A loss (-50 for hitting a friendly with the machete in the
+// owner's dump) larger than the points made them "negative" (0xfffe88ce),
+// so the loop never ended (rank 0x531b7951 at the dump) and the main thread
+// waited for it forever. FC64 code cannot be patched (Pass 242), so a light
+// watchdog thread reads each meter every 50 ms and, when the points went
+// negative or the rank ran away, puts the points to 0 and the rank back
+// just below the last sane one, which ends the loop on its next step (the
+// karma itself lives elsewhere; only the meter's display state is touched).
+constexpr uint32_t kRvaKarmaVtable = 0x287ff50, kRvaKarmaVtableBase = 0x287ff00;
+constexpr size_t kKarmaPoints = 0x144, kKarmaRank = 0x154, kKarmaEnd = 0x1a8;
+struct KarmaMeter { unsigned char* at; uintptr_t vt; uint32_t lastRank; };
+constexpr unsigned kMaxMeters = 8;
+KarmaMeter gMeters[kMaxMeters]{};
+std::atomic<unsigned> gMeterCount{0};
+std::atomic<unsigned> gKarmaRepairs{0};
+void noteMeter(uintptr_t* p) noexcept {
+    auto* at = reinterpret_cast<unsigned char*>(p);
+    const unsigned n = gMeterCount.load();
+    for (unsigned i = 0; i < n; ++i) if (gMeters[i].at == at) return;
+    const uint32_t rank = *reinterpret_cast<const uint32_t*>(at + kKarmaRank);
+    if (n >= kMaxMeters || rank > 64) return;
+    gMeters[n] = {at, *p, rank};
+    gMeterCount = n + 1;
+    logLine("karma_meter n=%u at=%p rank=%u points=%u", n + 1, static_cast<void*>(at), rank, *reinterpret_cast<const uint32_t*>(at + kKarmaPoints));
+}
+void watchMeters() noexcept {
+    for (unsigned i = 0, n = gMeterCount.load(); i < n; ++i) {
+        KarmaMeter& m = gMeters[i];
+        if (!m.at) continue;
+        if (*reinterpret_cast<const volatile uintptr_t*>(m.at) != m.vt) { m.at = nullptr; continue; }
+        auto* points = reinterpret_cast<volatile uint32_t*>(m.at + kKarmaPoints);
+        auto* rank = reinterpret_cast<volatile uint32_t*>(m.at + kKarmaRank);
+        const uint32_t p = *points, r = *rank;
+        if (p < 0x80000000u && r <= 64) { m.lastRank = r; continue; }
+        *points = 0;
+        *rank = m.lastRank - 1;  // the loop's next step adds 1 back (0 - 1 wraps to the rank 0 step)
+        const unsigned k = gKarmaRepairs.fetch_add(1) + 1;
+        if (k <= 20) logLine("karma_meter_repair n=%u at=%p points=0x%x rank=%u back_to=%u", k, static_cast<void*>(m.at), p, r, m.lastRank);
+    }
+}
+std::atomic<bool> gWatchRun{true};
+DWORD WINAPI watchThread(void*) {
+    while (gWatchRun.load(std::memory_order_relaxed)) {
+#ifdef _MSC_VER
+        __try { watchMeters(); } __except (EXCEPTION_EXECUTE_HANDLER) { gMeterCount = 0; logLine("karma_meter_failed exception"); }
+#else
+        watchMeters();
+#endif
+        Sleep(50);
+    }
+    return 0;
+}
+
 unsigned scanRegion(uintptr_t* p, size_t n, uintptr_t vtable, uintptr_t vtable2, uintptr_t mine) noexcept {
     const uintptr_t cfgVtable = gStreamOk ? uintptr_t(gBase + kRvaConfigVtable) : 0, texRes = uintptr_t(gBase + kRvaTexResVtable);
     const uintptr_t engVtable = gStreamOk ? uintptr_t(gBase + kRvaEngineVtable) : 0, worldVt = uintptr_t(gBase + kRvaWorldVtable),
         zoneVt = uintptr_t(gBase + kRvaZoneVtable), decalVt = gStreamOk ? uintptr_t(gBase + kRvaDecalVtable) : 0,
         weaponVt = gStreamOk ? uintptr_t(gBase + kRvaWeaponVtable) : 0;
+    const uintptr_t karmaVt = gStreamOk ? uintptr_t(gBase + kRvaKarmaVtable) : 0, karmaBase = gStreamOk ? uintptr_t(gBase + kRvaKarmaVtableBase) : 0;
     unsigned hits = 0;
     for (size_t i = 0; i < n; ++i) {
         const uintptr_t v = p[i];
         if (v == cfgVtable && i + kCfgEnd / 8 < n && p[i + kCfgTexRes / 8] == texRes) { noteConfig(p + i); noteWater(reinterpret_cast<unsigned char*>(p + i)); continue; }
         if (v == weaponVt && i + kWeaponSize / 8 < n) { noteWeapon(p + i); continue; }
+        if ((v == karmaVt || v == karmaBase) && v && i + kKarmaEnd / 8 < n) { noteMeter(p + i); continue; }
         if (v == engVtable && i + kEngEnd / 8 < n && p[i + kEngWorld / 8] == worldVt && p[i + kEngZone / 8] == zoneVt) { noteEngine(p + i); continue; }
         if (v == decalVt && i + kDecalEnd / 8 < n && *reinterpret_cast<const uint32_t*>(p + i + kDecalKey / 8) == kBloodKey) { noteBlood(p + i); continue; }
         if (v != vtable || i + 0x128 / 8 >= n || p[i + 0x128 / 8] != vtable2) continue;
@@ -1562,7 +1622,21 @@ unsigned guardedScan(uintptr_t* p, size_t n, uintptr_t vtable, uintptr_t vtable2
 // to 1 MB are scanned every 250 ms and every region every 15 s.
 constexpr size_t kSmallRegion = 0x100000;
 size_t gLastScanned = 0;
-unsigned scanOnce(bool smallOnly) noexcept {
+// Pass 286: small regions already read are remembered (base, size,
+// protection), so a slow sweep only reads the new ones: options page objects
+// are created in fresh small regions. A full sweep still reads them all.
+constexpr size_t kSeenSlots = 1u << 16;
+uint64_t gSeen[kSeenSlots]{};
+size_t gSeenCount = 0;
+bool seenBefore(uint64_t key) noexcept {
+    if (!key) key = 1;
+    if (gSeenCount > kSeenSlots / 2) { std::memset(gSeen, 0, sizeof(gSeen)); gSeenCount = 0; }
+    for (size_t i = size_t(key * 0x9E3779B97F4A7C15ull >> 48);; i = (i + 1) & (kSeenSlots - 1)) {
+        if (gSeen[i] == key) return true;
+        if (!gSeen[i]) { gSeen[i] = key; ++gSeenCount; return false; }
+    }
+}
+unsigned scanSmall(bool onlyNew) noexcept {
     const uintptr_t vtable = uintptr_t(gBase + kRvaVtable), vtable2 = uintptr_t(gBase + kRvaVtable2), mine = uintptr_t(&gTable[0]);
     unsigned hits = 0;
     size_t scanned = 0;
@@ -1570,7 +1644,9 @@ unsigned scanOnce(bool smallOnly) noexcept {
     for (uintptr_t at = 0x10000; at < 0x7FFFFFFF0000ull && VirtualQuery(reinterpret_cast<void*>(at), &m, sizeof(m)) == sizeof(m);
          at = uintptr_t(m.BaseAddress) + m.RegionSize) {
         if (m.State != MEM_COMMIT || m.Type != MEM_PRIVATE || !readable(m.Protect) || m.RegionSize < 0x200) continue;
-        if (smallOnly && m.RegionSize > kSmallRegion) continue;
+        if (m.RegionSize > kSmallRegion) continue;
+        const uint64_t key = uint64_t(uintptr_t(m.BaseAddress)) ^ (uint64_t(m.RegionSize) << 40) ^ (uint64_t(m.Protect) << 32);
+        if (seenBefore(key) && onlyNew) continue;
         scanned += m.RegionSize;
         hits += guardedScan(static_cast<uintptr_t*>(m.BaseAddress), m.RegionSize / sizeof(uintptr_t), vtable, vtable2, mine);
     }
@@ -1583,11 +1659,12 @@ unsigned scanOnce(bool smallOnly) noexcept {
 // for signatures/objects crossing the chunk boundary.
 constexpr size_t kLargeChunk=16ull*1024*1024,kLargeBudget=64ull*1024*1024,kLargeOverlap=64ull*1024;
 static_assert(kCfgEnd<kLargeOverlap&&kWeaponSize<kLargeOverlap&&kEngEnd<kLargeOverlap&&kDecalEnd<kLargeOverlap);
-unsigned scanLargeSlice(bool& wrapped) noexcept {
-    static uintptr_t cursor=0x10000;
+uintptr_t gLargeCursor=0x10000;
+unsigned scanLargeSlice(bool& wrapped,size_t budget) noexcept {
+    uintptr_t& cursor=gLargeCursor;
     constexpr uintptr_t end=0x7FFFFFFF0000ull;
     const uintptr_t vtable=uintptr_t(gBase+kRvaVtable),vtable2=uintptr_t(gBase+kRvaVtable2),mine=uintptr_t(&gTable[0]);
-    size_t budget=kLargeBudget;unsigned hits=0;
+    unsigned hits=0;
     wrapped=false;
     for(unsigned queries=0;queries<4096&&budget;){
         if(cursor>=end){cursor=0x10000;wrapped=true;break;}
@@ -1609,30 +1686,97 @@ unsigned scanLargeSlice(bool& wrapped) noexcept {
     }
     return hits;
 }
+// Pass 286 (trial 2026-12-15 19:49): this thread used ~4 min of CPU in a
+// 25 min session (150-280 MB read every 250 ms). Owner: it must cost nothing.
+// FC64.dll memory cannot be written (Pass 242), so the options page objects
+// still have to be found by reading memory, but only when it can matter:
+// - fast (as before: small regions every 250 ms, large ones 64 MB a time):
+//   the first seconds, while no DLSS/DLAA frame is published (loading screens,
+//   menus without a 3D picture) and for 10 s after the game's options rows
+//   change (an options page was just built);
+// - catch-up: once play resumes after >= 3 s without a published frame
+//   (a load), one full pass over the large regions, for the config objects
+//   and weapon properties the load created;
+// - otherwise (play, and mode Desactive which publishes no frame): every 2 s
+//   only the small regions not read before (all of them every 30 s), and a
+//   16 MB/s trickle over the large regions only when a weapon row is set
+//   (weapon properties also appear in play) or in mode Desactive.
+// Logs `menu_scan_state` (first 60 changes) and every ~5 min
+// `menu_scan_cost ms= fast= slow= idle= catchups=`.
 DWORD WINAPI scanThread(void*) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE);
     Sleep(5000);
-    unsigned logged = 0;
+    const auto* rowCount = reinterpret_cast<const volatile uint32_t*>(gBase + kRvaRowCount);
+    uint32_t lastRows = *rowCount;
+    unsigned logged = 0, stateLogs = 0, fastRounds = 0, slowRounds = 0, idleRounds = 0, catchups = 0;
+    ULONGLONG menuUntil = 0, lastPlay = 0, lastCost = GetTickCount64();
+    bool catchUp = true, catchWrapped = false, wasPlay = false;  // startup: one full pass
+    uintptr_t catchStart = gLargeCursor;
+    int lastState = -1;
+    double costMs = 0.;
     bool tiles[3]{};
     static const uint32_t kTilePages[3] = {0x0, 0xb, 0x1d};  // main menu PROFIL, pause, Valley of the Yetis pause
     static const char* const kTileNames[3] = {"profile", "pause", "pause_dlc"};
     for (unsigned round = 0;; ++round) {
-        for (int i = 0; i < 3; ++i) if (!tiles[i]) tiles[i] = guardedInsertTile(kTilePages[i], kTileNames[i]);
-        bool full=false;
+        if (round < 3 || round % 8 == 0)
+            for (int i = 0; i < 3; ++i) if (!tiles[i]) tiles[i] = guardedInsertTile(kTilePages[i], kTileNames[i]);
+        const ULONGLONG now = GetTickCount64();
+        const uint32_t rows = *rowCount;
+        if (rows != lastRows) { lastRows = rows; menuUntil = now + 10000; }
+        const bool lite = gLaunchMode == 5;
+        const bool play = !lite && fc4direct::inPlay(1500);
+        if (play && !wasPlay && lastPlay && now - lastPlay >= 3000 && !catchUp) {
+            catchUp = true; catchWrapped = false; catchStart = gLargeCursor; ++catchups;
+        }
+        if (play) lastPlay = now;
+        wasPlay = play;
+        const bool weapons = gScanSettings.weaponFov != 0 || gScanSettings.adsSens != 0 || gScanSettings.adsZoom != 0;
+        const bool fast = round < 3 || now < menuUntil || (!lite && !play);
+        const bool sweep = round % 8 == 0;
+        // 0 fast, 1 catch-up, 2 slow sweep, 3 idle
+        const int state = fast ? 0 : catchUp ? 1 : sweep ? 2 : 3;
+        const int cls = state < 2 ? state : 2;
+        if (cls != lastState) {
+            lastState = cls;
+            if (stateLogs < 60) {
+                ++stateLogs;
+                logLine("menu_scan_state %s round=%u play=%d lite=%d", cls == 0 ? "fast" : cls == 1 ? "catch_up" : "slow", round, play ? 1 : 0, lite ? 1 : 0);
+            }
+        }
+        bool full = false;
         LARGE_INTEGER a{}, b{}, f{}; QueryPerformanceCounter(&a);
-        unsigned hits = scanOnce(true);
-        hits+=scanLargeSlice(full);
+        unsigned hits = 0;
+        if (state == 0 || state == 1) {
+            ++fastRounds;
+            hits = scanSmall(state == 1);
+            hits += scanLargeSlice(full, kLargeBudget);
+        } else if (state == 2) {
+            ++slowRounds;
+            hits = scanSmall(round % 120 != 0);
+            if (weapons || lite) hits += scanLargeSlice(full, 2 * kLargeChunk);
+        } else ++idleRounds;
+        if (catchUp && (state <= 2)) {
+            if (full) catchWrapped = true;
+            if (catchWrapped && gLargeCursor >= catchStart) { catchUp = false; if (stateLogs < 60) { ++stateLogs; logLine("menu_scan_catch_up_done round=%u", round); } }
+        }
         QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f);
+        const double ms = double(b.QuadPart - a.QuadPart) * 1000.0 / double(f.QuadPart);
+        costMs += ms;
+        if (now - lastCost >= 300000 && logged < 200) {
+            ++logged; lastCost = now;
+            logLine("menu_scan_cost ms=%.0f fast=%u slow=%u idle=%u catchups=%u", costMs, fastRounds, slowRounds, idleRounds, catchups);
+            costMs = 0.; fastRounds = slowRounds = idleRounds = 0;
+        }
         if (hits) gPages += hits;
         {
             std::lock_guard<std::mutex> lock(gScanLock);
             gScanSettings = gPublished;
         }
         guardedApplyStream();
-        if ((hits || round < 3 || (full && round < 180)) && logged < 120) {
+        if (state != 3 && (hits || round < 3 || (full && round < 180)) && logged < 120) {
             ++logged;
             logLine("menu_scan round=%u full=%d new_pages=%u pages=%u mb=%zu ms=%.1f", round, full ? 1 : 0, hits, gPages.load(),
-                gLastScanned >> 20, double(b.QuadPart - a.QuadPart) * 1000.0 / double(f.QuadPart));
+                gLastScanned >> 20, ms);
         }
         Sleep(250);
     }
@@ -1822,6 +1966,14 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
         const auto* terrain = reinterpret_cast<void* const*>(gBase + kRvaTerrainVtable);
         gStreamOk = cfg[0] == gBase + 0x14ac70 && tex[3] == gBase + 0x129420 && terrain[3] == gBase + 0x130e30;
         if (!gStreamOk) logLine("stream_skipped vtable_differs");
+    }
+    if (gStreamOk) {
+        const auto* karma = reinterpret_cast<void* const*>(gBase + kRvaKarmaVtable);
+        const auto* karmaBase = reinterpret_cast<void* const*>(gBase + kRvaKarmaVtableBase);
+        const auto inImage = [](const void* f) { return f >= gBase && f < gBase + kImageSize; };
+        if (inImage(karma[9]) && inImage(karmaBase[9])) {
+            if (HANDLE w = CreateThread(nullptr, 0, &watchThread, nullptr, 0, nullptr)) CloseHandle(w);
+        } else logLine("karma_meter_skipped vtable_differs");
     }
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
