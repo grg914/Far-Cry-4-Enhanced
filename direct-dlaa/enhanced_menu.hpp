@@ -46,7 +46,7 @@ struct Settings {
     int hdTextures{0}; // Pass 267: HD textures and tree models from the owner's Improved Graphics zip: 0 game, 1 on (next launch, fc4e_mods.ps1)
     int dx12{0};     // Pass 269: our Direct3D 12 presentation (needed by HDR): 0 off, 1 on (next launch)
     int hdr{0};      // Pass 269: HDR output on the Direct3D 12 presentation (Windows HDR on): 0 off, 1 on (live)
-    int hdrWhite{0}; // Pass 269: HDR paper white: 0 Windows "SDR content brightness", 1..5 = 100/150/200/250/300 nits (live)
+    int hdrWhite{0}; // Pass 269: HDR paper white: 0 Windows "SDR content brightness", 1..5 = 100/150/200/250/300 nits, 6 = 400 nits (live)
     int contrast{0};   // Pass 272: our contrast: 0 game, 1 light, 2 strong, 3 reduced (live)
     int saturation{0}; // Pass 272: our saturation: 0 game, 1 light, 2 strong, 3 reduced (live)
     int exposure{0};   // Pass 272: our exposure: 0 game, 1..4 = -0.5/-0.25/+0.25/+0.5 EV (live)

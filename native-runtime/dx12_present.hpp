@@ -67,7 +67,12 @@ struct HdrSources {
 // Only a failed HWND creation with no returned chain may select the
 // composition fallback. No release or alteration of the game's chain.
 inline bool dx12CompositionFallback(HRESULT hr,bool returnedChain) noexcept {
-    return hr==E_ACCESSDENIED&&!returnedChain;
+    // The 2026-12-13 trial refused the HWND chain (the game's own chain owns
+    // the window); the exact code was not logged. Accept the refusal codes
+    // DXGI documents for a window already in use or a flip chain it will not
+    // create there; never a device loss or a bad descriptor.
+    return !returnedChain&&(hr==E_ACCESSDENIED||hr==DXGI_ERROR_ACCESS_DENIED||
+        hr==DXGI_ERROR_INVALID_CALL||hr==DXGI_ERROR_UNSUPPORTED);
 }
 constexpr bool presenterFenceReached(std::uint64_t done,std::uint64_t target) noexcept {
     return done != UINT64_MAX && done >= target;

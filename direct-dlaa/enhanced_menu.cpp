@@ -88,7 +88,7 @@ constexpr SettingField kFields[] = {
     {"water", &Settings::water, 1},
     {"dx12", &Settings::dx12, 1},
     {"hdr", &Settings::hdr, 1},
-    {"hdr_white", &Settings::hdrWhite, 5},
+    {"hdr_white", &Settings::hdrWhite, 6},
     {"dlss_route", &Settings::route, 2},
     {"contrast", &Settings::contrast, 3},
     {"saturation", &Settings::saturation, 3},
@@ -214,7 +214,8 @@ float zoomedFov(float gameDegrees, float zoom) noexcept {
     return 2.f * std::atan(std::tan(gameDegrees * 0.5f * rad) / zoom) / rad;
 }
 int waterScale(int water) noexcept { return water == 1 ? 2 : 1; }
-float hdrPaperNits(int hdrWhite) noexcept { return hdrWhite >= 1 && hdrWhite <= 5 ? 50.f + 50.f * float(hdrWhite) : 0.f; }
+// 6 = 400 nits (owner's Odyssey G70B, HDR400): white as bright as the screen's peak.
+float hdrPaperNits(int hdrWhite) noexcept { return hdrWhite >= 1 && hdrWhite <= 5 ? 50.f + 50.f * float(hdrWhite) : hdrWhite == 6 ? 400.f : 0.f; }
 float sharpenAmount(int sharpen) noexcept { return sharpen == 1 ? 0.35f : sharpen == 2 ? 0.7f : 0.f; }
 float vibranceAmount(int vibrance) noexcept { return vibrance == 1 ? 0.15f : vibrance == 2 ? 0.3f : 0.f; }
 float contrastAmount(int contrast) noexcept { return contrast == 1 ? 0.1f : contrast == 2 ? 0.2f : contrast == 3 ? -0.1f : 0.f; }
@@ -411,7 +412,7 @@ const wchar_t* const kAdsZoom[] = {L"Jeu d'origine", L"x1,25", L"x1,5", L"x2"};
 const wchar_t* const kWater[] = {L"Jeu d'origine", L"Haute (x2)"};
 const wchar_t* const kHd[] = {L"Jeu d'origine", L"Activ\u00e9"};
 const wchar_t* const kOnOff[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9"};
-const wchar_t* const kHdrWhite[] = {L"Comme Windows", L"100 nits", L"150 nits", L"200 nits", L"250 nits", L"300 nits"};
+const wchar_t* const kHdrWhite[] = {L"Comme Windows", L"100 nits", L"150 nits", L"200 nits", L"250 nits", L"300 nits", L"400 nits"};
 const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus rapide)", L"Hybride (exp\u00e9rimental)"};
 // Preferences only, deliberately not advertised as available inference.
 const wchar_t* const kNrRequest[] = {L"D\u00e9sactiv\u00e9", L"Pre-SR (exp\u00e9rimental)", L"Post-SR (exp\u00e9rimental)"};
@@ -495,7 +496,7 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 27, L"Enhanced : HDR",
         L"Far Cry Enhanced. Sortie HDR : lumi\u00e8res et ciel plus intenses jusqu'au maximum de l'\u00e9cran. Demande l'affichage DX12 et le HDR activ\u00e9 dans Windows. Appliqu\u00e9 tout de suite.", kOnOff, 2, gShown.hdr);
     addSelector(kFirstIndex + 28, L"Enhanced : luminosit\u00e9 HDR",
-        L"Far Cry Enhanced. Luminosit\u00e9 des blancs et de l'interface en HDR. Comme Windows : r\u00e9glage \u00ab luminosit\u00e9 du contenu SDR \u00bb de Windows. Appliqu\u00e9 tout de suite.", kHdrWhite, 6, gShown.hdrWhite);
+        L"Far Cry Enhanced. Luminosit\u00e9 des blancs et de l'interface en HDR. Les lumi\u00e8res montent toujours jusqu'au maximum de l'\u00e9cran (lu dans Windows). Comme Windows : r\u00e9glage \u00ab luminosit\u00e9 du contenu SDR \u00bb de Windows. Appliqu\u00e9 tout de suite.", kHdrWhite, 7, gShown.hdrWhite);
     // Pass 272: our grade (ideas from SweetFX Ultra Realism and Golden Path; our own shader and values).
     addSelector(kFirstIndex + 30, L"Enhanced : contraste",
         L"Far Cry Enhanced. Contraste de l'image (voir \u00ab nettet\u00e9 et vibrance sur \u00bb). Tous les modes. Appliqu\u00e9 tout de suite.", kGrade, 4, gShown.contrast);

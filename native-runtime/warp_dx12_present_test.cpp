@@ -14,6 +14,8 @@ namespace {
 int curveChecks() {
     using namespace fc4native;
     if(!dx12CompositionFallback(E_ACCESSDENIED,false)||dx12CompositionFallback(E_ACCESSDENIED,true)||
+       !dx12CompositionFallback(DXGI_ERROR_ACCESS_DENIED,false)||!dx12CompositionFallback(DXGI_ERROR_INVALID_CALL,false)||
+       dx12CompositionFallback(DXGI_ERROR_DEVICE_REMOVED,false)||
        dx12CompositionFallback(E_INVALIDARG,false)||dx12CompositionFallback(S_OK,false))return 39;
     if(presenterFenceReached(UINT64_MAX,1)||presenterFenceReached(4,5)||
        !presenterFenceReached(5,5)||!presenterFenceReached(6,5))return 40;

@@ -569,6 +569,7 @@ struct Render {
     ComPtr<ID3D11ShaderResourceView> subresSmallView, subresLargeView;
     unsigned subresRtLogs{}, subresRunLogs{}, subresSkipLogs{};
     uint64_t subresRuns{}, subresEnlargedFrames{}, subresPreparedFrames{};
+    uint64_t subresLateJitterEnds{}; // Pass 275: frames whose scene jitter was still on at the enlarged picture (no anchor seen)
     LARGE_INTEGER lastPresent{}, frequency{};
     bool foreignPresentLogged{};
     float frameMs{16.6f};
@@ -3103,10 +3104,86 @@ void subresPrepare() noexcept {
     gR->subresPrepared = true; ++gR->subresPreparedFrames;
 }
 bool hdrCopy(int i, ID3D11Resource* src, DXGI_FORMAT view) noexcept;
+// Pass 275: edge probe of the Moteur route (blue band at the bottom and
+// right). Four times per run, the bottom 16 rows and right 16 columns of the
+// game's small picture, of the game's own enlarged picture and of ours are
+// copied to staging textures and read a few frames later without waiting:
+// mean colour of the 2 outermost rows/columns against 4 rows/columns further
+// in. Tells whether a band comes from the engine or from our DLSS output.
+struct EdgeProbe {
+    ComPtr<ID3D11Texture2D> strip[3][2]; // source (0 small, 1 game enlarged, 2 ours) x (0 bottom, 1 right)
+    DXGI_FORMAT format[3]{};
+    bool pending{}; unsigned shots{}, waits{}; uint64_t frame{};
+} gEdge;
+constexpr uint64_t kEdgeShotRuns[]{240, 1200, 3600, 9000};
+bool edgeCopy(ID3D11Texture2D* src, int k) noexcept {
+    if (!src) return false;
+    D3D11_TEXTURE2D_DESC d{}; realDesc(src, &d);
+    if (d.Width < 32 || d.Height < 32 || d.SampleDesc.Count != 1) return false;
+    for (int e = 0; e < 2; ++e) {
+        D3D11_TEXTURE2D_DESC t{}; t.Width = e ? 16 : d.Width; t.Height = e ? d.Height : 16; t.MipLevels = t.ArraySize = t.SampleDesc.Count = 1;
+        t.Format = d.Format; t.Usage = D3D11_USAGE_STAGING; t.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        gEdge.strip[k][e].Reset();
+        if (FAILED(gR->device->CreateTexture2D(&t, nullptr, gEdge.strip[k][e].GetAddressOf()))) return false;
+        const D3D11_BOX box = e ? D3D11_BOX{d.Width - 16, 0, 0, d.Width, d.Height, 1} : D3D11_BOX{0, d.Height - 16, 0, d.Width, d.Height, 1};
+        oCopySubresourceRegion(gR->ctx.Get(), gEdge.strip[k][e].Get(), 0, 0, 0, 0, src, 0, &box);
+    }
+    gEdge.format[k] = d.Format;
+    return true;
+}
+void edgeMean(const D3D11_MAPPED_SUBRESOURCE& m, UINT w, UINT h, bool right, bool outer, DXGI_FORMAT f, int rgb[3]) noexcept {
+    const bool bgra = f == DXGI_FORMAT_B8G8R8A8_TYPELESS || f == DXGI_FORMAT_B8G8R8A8_UNORM || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    // outer: the 2 rows/columns at the screen edge; inner: 4 rows/columns 10..13 from it.
+    const UINT from = outer ? 14 : 2, to = outer ? 16 : 6;
+    uint64_t sum[3]{}, n = 0;
+    for (UINT y = 0; y < h; ++y) for (UINT x = 0; x < w; ++x) {
+        const UINT along = right ? x : y;
+        if (along < from || along >= to) continue;
+        const auto* p = static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch + size_t(x) * 4;
+        sum[0] += bgra ? p[2] : p[0]; sum[1] += p[1]; sum[2] += bgra ? p[0] : p[2]; ++n;
+    }
+    for (int i = 0; i < 3; ++i) rgb[i] = n ? int(sum[i] / n) : -1;
+}
+void edgePoll() noexcept {
+    if (!gEdge.pending || !oMap || !oUnmap) return;
+    if (gR->frameNo < gEdge.frame + 3) return;
+    static const char* const names[3]{"small", "game_enlarged", "ours"};
+    bool ready = true;
+    for (int k = 0; k < 3 && ready; ++k) for (int e = 0; e < 2 && ready; ++e) {
+        if (!gEdge.strip[k][e]) continue;
+        D3D11_MAPPED_SUBRESOURCE m{};
+        const HRESULT hr = oMap(gR->ctx.Get(), gEdge.strip[k][e].Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+        if (hr == DXGI_ERROR_WAS_STILL_DRAWING) { ready = false; break; }
+        if (SUCCEEDED(hr)) oUnmap(gR->ctx.Get(), gEdge.strip[k][e].Get(), 0);
+    }
+    if (!ready && ++gEdge.waits < 120) return;
+    for (int k = 0; k < 3; ++k) {
+        int v[2][2][3]{};
+        bool ok = true;
+        for (int e = 0; e < 2; ++e) {
+            if (!gEdge.strip[k][e]) { ok = false; break; }
+            D3D11_TEXTURE2D_DESC t{}; gEdge.strip[k][e]->GetDesc(&t);
+            D3D11_MAPPED_SUBRESOURCE m{};
+            if (FAILED(oMap(gR->ctx.Get(), gEdge.strip[k][e].Get(), 0, D3D11_MAP_READ, 0, &m))) { ok = false; break; }
+            edgeMean(m, t.Width, t.Height, e == 1, true, gEdge.format[k], v[e][0]);
+            edgeMean(m, t.Width, t.Height, e == 1, false, gEdge.format[k], v[e][1]);
+            oUnmap(gR->ctx.Get(), gEdge.strip[k][e].Get(), 0);
+        }
+        if (!ok) continue;
+        char line[256]; std::snprintf(line, sizeof(line),
+            "subres_edges shot=%u frame=%llu src=%s bottom_edge=%d,%d,%d bottom_inner=%d,%d,%d right_edge=%d,%d,%d right_inner=%d,%d,%d\r\n",
+            gEdge.shots, (unsigned long long)gEdge.frame, names[k], v[0][0][0], v[0][0][1], v[0][0][2], v[0][1][0], v[0][1][1], v[0][1][2],
+            v[1][0][0], v[1][0][1], v[1][0][2], v[1][1][0], v[1][1][1], v[1][1][2]);
+        logRaw(line);
+    }
+    for (auto& a : gEdge.strip) for (auto& t : a) t.Reset();
+    gEdge.pending = false; gEdge.waits = 0;
+}
 // The game has drawn its enlarged picture: DLSS replaces it. why: what triggered it.
 void subresRun(const char* why) noexcept {
     Inside inside;
     gR->subresRan = true;
+    edgePoll();
     ComPtr<ID3D11Texture2D> smallTex = gR->subresSmall, largeTex = gR->subresLarge;
     const UINT draws = gR->subresLargeDraws;
     gR->subresLarge.Reset();
@@ -3123,6 +3200,8 @@ void subresRun(const char* why) noexcept {
     ID3D11ShaderResourceView* largeView = (ld.BindFlags & D3D11_BIND_SHADER_RESOURCE) ? subresView(largeTex.Get(), lf, gR->subresLargeViewTex, gR->subresLargeView) : nullptr;
     if (!smallView) { subresSkip("small_view"); return; }
     auto* c = gR->ctx.Get();
+    const bool edgeShot = !gEdge.pending && gEdge.shots < 4 && std::strcmp(why, "present") != 0 && gR->subresRuns >= kEdgeShotRuns[gEdge.shots] &&
+        edgeCopy(smallTex.Get(), 0) && edgeCopy(largeTex.Get(), 1); // before our picture replaces the game's
     SegScope seg(segDlss);
     struct alignas(16) P { UINT w, h, keepAlpha, encode; };
     const UINT encode = gR->subresLargeSrgb && !gR->subresSmallSrgb ? 1u : !gR->subresLargeSrgb && gR->subresSmallSrgb ? 2u : 0u;
@@ -3185,6 +3264,7 @@ void subresRun(const char* why) noexcept {
         }
     }
     gR->published = true; ++gR->st.copies; ++gR->subresRuns;
+    if (edgeShot && edgeCopy(largeTex.Get(), 2)) { gEdge.pending = true; gEdge.frame = gR->frameNo; ++gEdge.shots; }
     // Present fallback may already contain HUD. Never take it as a pre-HUD candidate.
     if(std::strcmp(why,"present")!=0)captureWarpCandidate(largeTex.Get(),LatewarpCapture::Seam::engineEnlarge);
     if (gR->subresRunLogs < 8) {
@@ -3228,9 +3308,17 @@ void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStenci
     const auto picture = subresPicture(d.Width,d.Height,gR->width,gR->height,
         outputWidth(),outputHeight(),count,gR->subresSmall.Get()!=nullptr);
     if (picture == SubresPicture::unrelated) return;
-    if (!gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
+    // Pass 275: a render-size LDR target does not end the scene jitter any
+    // more. In the 2026-12-13 Moteur trial one (BGRA8, no depth) came right
+    // after the motion pass, BEFORE the depth-tested HDR passes (RGBA16 +
+    // main depth) and before the anchor: those passes ran unjittered over a
+    // jittered depth, the mismatch that gave the old bottom bar (Pass 200-205)
+    // and the blue band at the bottom and right of the screen with Moteur.
+    // The anchor ends the jitter, as with Enhanced; the enlarged picture is
+    // the safety net for a frame whose anchor was not recognised.
     if (picture == SubresPicture::renderPicture) { gR->subresSmall = tex; gR->subresSmallSrgb = srgb; }
     else if (picture == SubresPicture::outputPicture) {
+        if (!gR->postAnchor) { gR->postAnchor = true; refreshViewports(); ++gR->subresLateJitterEnds; }
         gR->subresLarge = tex; gR->subresLargeDraws = 0; gR->subresLargeSrgb = srgb;
     }
 }
@@ -4618,9 +4706,9 @@ void onPresent(IDXGISwapChain* chain) noexcept {
             (unsigned long long)gVtDrawsDeferred.load(), gVtContexts.load(), (unsigned long long)gVtPatches.load(), gVtFull.load() ? 1 : 0);
         logRaw(line);
         if (gCfg.subres) { // Pass 271
-            std::snprintf(line, sizeof(line), "subres_summary runs=%llu enlarged=%llu prepared=%llu scene=%ux%u display=%ux%u failed=%d\r\n",
+            std::snprintf(line, sizeof(line), "subres_summary runs=%llu enlarged=%llu prepared=%llu scene=%ux%u display=%ux%u failed=%d late_jitter_end=%llu\r\n",
                 (unsigned long long)gR->subresRuns, (unsigned long long)gR->subresEnlargedFrames, (unsigned long long)gR->subresPreparedFrames,
-                gR->width, gR->height, gDisplayW.load(), gDisplayH.load(), gR->subresFailed ? 1 : 0);
+                gR->width, gR->height, gDisplayW.load(), gDisplayH.load(), gR->subresFailed ? 1 : 0, (unsigned long long)gR->subresLateJitterEnds);
             logRaw(line);
         }
         if (gVignetteShaders.load()) { // Pass 272

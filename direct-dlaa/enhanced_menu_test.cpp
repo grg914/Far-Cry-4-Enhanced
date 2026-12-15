@@ -14,7 +14,7 @@ int main() {
     using fc4menu::detail::Group;
     // Exercise every pair of persisted controls, including nonzero defaults.
     constexpr int maxValue[]{5,3,2,3,1,2,1,2,2,2,2,2,2,2,4,1,1,1,2,2,2,1,5,
-                             5,3,1,1,1,5,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,2,1,4,4,4,5,4,4,4,1,2,1,1};
+                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,2,1,4,4,4,5,4,4,4,1,2,1,1};
     static_assert(sizeof(maxValue)/sizeof(int)==kRows && kRows<=64);
     for(int a=0;a<kRows;++a) for(int b=a+1;b<kRows;++b) {
         for(int x=0;x<=maxValue[a];++x) for(int y=0;y<=maxValue[b];++y) {
@@ -124,8 +124,9 @@ int main() {
     s = withValue(s, 26, 1); check(s.dx12 == 1 && s.water == 1, "dx12");
     s = withValue(s, 27, 1); check(s.hdr == 1, "hdr");
     s = withValue(s, 28, 5); check(s.hdrWhite == 5, "hdr white");
-    s = withValue(s, 28, 6); check(s.hdrWhite == 5, "hdr white range");
-    check(hdrPaperNits(0) == 0.f && hdrPaperNits(1) == 100.f && hdrPaperNits(3) == 200.f && hdrPaperNits(5) == 300.f && hdrPaperNits(6) == 0.f, "hdr paper nits");
+    s = withValue(s, 28, 7); check(s.hdrWhite == 5, "hdr white range");
+    check(withValue(s, 28, 6).hdrWhite == 6, "hdr white 400");
+    check(hdrPaperNits(0) == 0.f && hdrPaperNits(1) == 100.f && hdrPaperNits(3) == 200.f && hdrPaperNits(5) == 300.f && hdrPaperNits(6) == 400.f && hdrPaperNits(7) == 0.f, "hdr paper nits");
     s = withValue(s, 29, 1); check(s.route == 1 && s.hdrWhite == 5, "dlss route");
     check(withValue(s, 29, 2).route == 2, "hybrid route");
     s = withValue(s, 29, 3); check(s.route == 1, "dlss route range");
