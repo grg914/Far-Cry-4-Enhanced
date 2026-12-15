@@ -1,0 +1,85 @@
+// Pass 289: Frame Warp GPU split / publish on WARP (no NGX).
+#include "framewarp_pass.hpp"
+#include <cstdio>
+#include <cstring>
+#include <vector>
+using Microsoft::WRL::ComPtr;
+namespace {
+constexpr UINT W = 64, H = 36, DW = 32, DH = 18;
+HRESULT texture(ID3D11Device* d, DXGI_FORMAT f, UINT w, UINT h, const void* data, UINT pitch, UINT bind, ComPtr<ID3D11Texture2D>& t) {
+    D3D11_TEXTURE2D_DESC desc{}; desc.Width = w; desc.Height = h; desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = f; desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = bind;
+    D3D11_SUBRESOURCE_DATA init{data, pitch, 0};
+    return d->CreateTexture2D(&desc, data ? &init : nullptr, t.GetAddressOf());
+}
+bool readback(ID3D11Device* d, ID3D11DeviceContext* c, ID3D11Texture2D* src, UINT bytesPerPixel, std::vector<unsigned char>& out) {
+    D3D11_TEXTURE2D_DESC desc{}; src->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING; desc.BindFlags = 0; desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ; desc.MiscFlags = 0;
+    ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(d->CreateTexture2D(&desc, nullptr, staging.GetAddressOf()))) return false;
+    c->CopyResource(staging.Get(), src);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(c->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    out.resize(size_t(desc.Width) * desc.Height * bytesPerPixel);
+    for (UINT y = 0; y < desc.Height; ++y) std::memcpy(out.data() + size_t(y) * desc.Width * bytesPerPixel, static_cast<unsigned char*>(m.pData) + size_t(y) * m.RowPitch, desc.Width * bytesPerPixel);
+    c->Unmap(staging.Get(), 0);
+    return true;
+}
+bool hud(UINT x, UINT y) { return x >= 4 && x < 20 && y >= 2 && y < 10; }
+}
+int main() {
+    ComPtr<ID3D11Device> d; ComPtr<ID3D11DeviceContext> c;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, d.GetAddressOf(), nullptr, c.GetAddressOf()))) return 77;
+    // Compose output (BGRA8, as FC4's) and the final back buffer (RGBA8) with a HUD box.
+    std::vector<unsigned char> bgra(W * H * 4), rgba(W * H * 4);
+    for (UINT y = 0; y < H; ++y)
+        for (UINT x = 0; x < W; ++x) {
+            const unsigned char r = (unsigned char)(x * 3), g = (unsigned char)(y * 5), b = (unsigned char)(x + y);
+            unsigned char* p = &bgra[(y * W + x) * 4]; p[0] = b; p[1] = g; p[2] = r; p[3] = 255;
+            unsigned char* q = &rgba[(y * W + x) * 4];
+            q[0] = hud(x, y) ? 250 : r; q[1] = hud(x, y) ? 250 : g; q[2] = hud(x, y) ? 10 : b; q[3] = 255;
+            if (x == 40 && y == 20) q[0] = (unsigned char)(r + 1); // 1/255 noise: scene, not HUD
+        }
+    std::vector<float> depth(DW * DH);
+    for (UINT i = 0; i < DW * DH; ++i) depth[i] = float(i) / float(DW * DH);
+    ComPtr<ID3D11Texture2D> compose, back, depthTex, backBgra;
+    if (FAILED(texture(d.Get(), DXGI_FORMAT_B8G8R8A8_UNORM, W, H, bgra.data(), W * 4, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, compose)) ||
+        FAILED(texture(d.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, W, H, rgba.data(), W * 4, D3D11_BIND_RENDER_TARGET, back)) ||
+        FAILED(texture(d.Get(), DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, W, H, bgra.data(), W * 4, D3D11_BIND_RENDER_TARGET, backBgra)) ||
+        FAILED(texture(d.Get(), DXGI_FORMAT_R32_FLOAT, DW, DH, depth.data(), DW * 4, D3D11_BIND_SHADER_RESOURCE, depthTex))) return 2;
+    ComPtr<ID3D11ShaderResourceView> depthSrv;
+    if (FAILED(d->CreateShaderResourceView(depthTex.Get(), nullptr, depthSrv.GetAddressOf()))) return 3;
+    fc4fw::FrameWarpPass pass;
+    if (FAILED(pass.initialize(d.Get()))) return 4;
+    D3D11_TEXTURE2D_DESC cd{}, bd{}, bd2{}; compose->GetDesc(&cd); back->GetDesc(&bd); backBgra->GetDesc(&bd2);
+    if (!pass.captureHudless(c.Get(), compose.Get(), cd) || FAILED(pass.ensureSurfaces(W, H))) return 5;
+    ComPtr<ID3D11DeviceContext1> c1; if (FAILED(c.As(&c1))) return 6;
+    ComPtr<ID3DDeviceContextState> old;
+    c1->SwapDeviceContextState(pass.scratch(), old.GetAddressOf());
+    const HRESULT split = pass.split(c.Get(), back.Get(), bd, depthSrv.Get(), DW, DH);
+    const HRESULT pub = pass.publish(c.Get(), back.Get(), bd);
+    const HRESULT pub2 = pass.publish(c.Get(), backBgra.Get(), bd2);
+    c1->ClearState(); c1->SwapDeviceContextState(old.Get(), nullptr);
+    if (FAILED(split) || FAILED(pub) || FAILED(pub2)) { std::printf("split=0x%08lx publish=0x%08lx/0x%08lx\n", (unsigned long)split, (unsigned long)pub, (unsigned long)pub2); return 7; }
+    std::vector<unsigned char> scene, ui, outBack, outBgra, motion, output; std::vector<unsigned char> depthOut;
+    if (!readback(d.Get(), c.Get(), pass.scene(), 4, scene) || !readback(d.Get(), c.Get(), pass.ui(), 4, ui) ||
+        !readback(d.Get(), c.Get(), pass.depth(), 4, depthOut) || !readback(d.Get(), c.Get(), pass.motion(), 4, motion) ||
+        !readback(d.Get(), c.Get(), pass.output(), 4, output) || !readback(d.Get(), c.Get(), back.Get(), 4, outBack) || !readback(d.Get(), c.Get(), backBgra.Get(), 4, outBgra)) return 8;
+    unsigned bad = 0;
+    for (UINT y = 0; y < H; ++y)
+        for (UINT x = 0; x < W; ++x) {
+            const UINT i = (y * W + x) * 4;
+            // Scene = compose picture in RGBA order; UI = final picture, alpha 1 on the HUD only.
+            if (scene[i] != bgra[i + 2] || scene[i + 1] != bgra[i + 1] || scene[i + 2] != bgra[i] || scene[i + 3] != 255) ++bad;
+            if (ui[i] != rgba[i] || ui[i + 1] != rgba[i + 1] || ui[i + 2] != rgba[i + 2] || ui[i + 3] != (hud(x, y) ? 255 : 0)) ++bad;
+            float z; std::memcpy(&z, &depthOut[(y * W + x) * 4], 4);
+            if (z != depth[(y / 2) * DW + x / 2]) ++bad;
+            if (motion[i] || motion[i + 1] || motion[i + 2] || motion[i + 3]) ++bad;
+            // NGX did not run here: both publish paths must reproduce the output texture.
+            if (std::memcmp(&outBack[i], &output[i], 4)) ++bad;
+            if (outBgra[i] != output[i + 2] || outBgra[i + 1] != output[i + 1] || outBgra[i + 2] != output[i] || outBgra[i + 3] != 255) ++bad;
+        }
+    if (bad) { std::printf("framewarp pass: %u wrong values\n", bad); return 9; }
+    std::printf("warp_framewarp_pass ok\n");
+    return 0;
+}

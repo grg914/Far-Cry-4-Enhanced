@@ -65,9 +65,9 @@ public:
         if(session_==fc4warp::SessionState::warpOnly)return E_ACCESSDENIED;
         HRESULT hr = init(c,false);
         if (FAILED(hr)) { broken_ = true; return hr; }
-        // Future warp caller must retire its own handles before SR changes.
-        if(latewarp_.hasMap()||latewarp_.hasFeature()||
-           (warpSubmission_.state()!=fc4warp::Submission::State::idle&&!warpSubmission_.ready(c)))return E_FAIL;
+        // Pass 289: a new SR feature (mode / preset change) first drops the
+        // live Frame Warp feature; it is created again at the next warp.
+        dropWarp(c);
         releaseFeature();
         UINT rw = 0, rh = 0, maxw = 0, maxh = 0, minw = 0, minh = 0; float sharp = 0;
         // DLAA: render size == output size. Quality: the render size chosen by
@@ -168,19 +168,22 @@ public:
            !latewarp_.updateOther(c,params_,feature_,caps_))return false;
         // Caller proof covers its HUD/publication work; the backend also
         // requires its own completed event for prior SDK operations.
-        if(!warpSubmission_.ready(c))return false;
+        if(!boundary.live&&!warpSubmission_.ready(c))return false;
         const auto action=latewarp_.plan(c,w,h,boundary.previousWorkRetired);
         if(action==fc4warp::ExtentAction::refuse||!ensureWarpModules(c))return false;
         if(action==fc4warp::ExtentAction::reuse)return warpModulesExact();
         if(action==fc4warp::ExtentAction::retireThenCreate){
+            if(boundary.live){dropWarp(c);return false;} // created again next frame
             (void)retireLatewarp(c,true);return false; // recreate only after release event
         }
-        if(!warpSubmission_.begin(c))return false;
+        if(!(boundary.live?warpSubmission_.beginLive(c):warpSubmission_.begin(c)))return false;
         NVSDK_NGX_Result result{};
         if(!latewarp_.allocate(c,warpModulesExact(),result)||!warpModulesExact()||!healthy(c)||
            !latewarp_.create(c,w,h,true,result)||!warpModulesExact()||!healthy(c)){
+            char line[112];std::snprintf(line,sizeof(line),"ngx_latewarp_create_failed %ux%u result=0x%08x\r\n",w,h,unsigned(result));note(line);
             quarantineWarp();return false;
         }
+        {char line[96];std::snprintf(line,sizeof(line),"ngx_latewarp_created %ux%u\r\n",w,h);note(line);}
         if(!warpSubmission_.end(c)){quarantineWarp();return false;}
         return true; // creation submitted; evaluation waits for its event without blocking
 
@@ -194,11 +197,12 @@ public:
         // Caller must supply qualified transparent UI; external HUD separate.
         // No live proof of UI or motion semantics currently exists.
         if(!warpModulesExact()||!healthy(c)){quarantineWarp();return false;}
-        if(!warpSubmission_.begin(c))return false;
+        if(!(boundary.live?warpSubmission_.beginLive(c):warpSubmission_.begin(c)))return false;
         fc4warp::D3D11Feature::Input held{};
         if(!warpSubmission_.retain(c,in,held)){warpSubmission_.cancelUnused(c);return false;}
         NVSDK_NGX_Result result{};
         if(!latewarp_.evaluate(c,held,true,result)||!warpModulesExact()||!healthy(c)){
+            char line[96];std::snprintf(line,sizeof(line),"ngx_latewarp_evaluate_failed result=0x%08x\r\n",unsigned(result));note(line);
             quarantineWarp();return false;
         }
         if(!warpSubmission_.end(c)){quarantineWarp();return false;}
@@ -217,14 +221,21 @@ public:
         return false; // release submitted; next nonblocking poll confirms retirement
     }
     void release(ID3D11DeviceContext* c) noexcept override {
-        if(latewarp_.hasMap()||latewarp_.hasFeature()||
-           (warpSubmission_.state()!=fc4warp::Submission::State::idle&&!warpSubmission_.ready(c))){
-            note("ngx_sr_release_refused_warp_not_retired\r\n");return;
-        }
+        dropWarp(c); // Pass 289
         releaseFeature();
     }
 
 private:
+    // Pass 289: release the live warp feature and its map now. D3D11 keeps
+    // the GPU resources alive until queued work completes; the SDK handles
+    // are not used again. A failure only disables Frame Warp.
+    void dropWarp(ID3D11DeviceContext* c) noexcept {
+        if(!latewarp_.hasMap()&&!latewarp_.hasFeature())return;
+        if(!sessionOwner(c)||!latewarp_.releaseRetired(c,warpModulesExact(),true)){
+            quarantineWarp();note("ngx_latewarp_drop_failed frame_warp_off\r\n");return;
+        }
+        note("ngx_latewarp_dropped\r\n");
+    }
     void quarantineWarp() noexcept {latewarp_.quarantine();warpSubmission_.quarantine();}
     static bool healthy(ID3D11DeviceContext* c) noexcept {
         if(!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
@@ -276,7 +287,14 @@ private:
             return warpDiscovered_&&warpModulesExact();
         }
         warpAttempted_=true;
-        if(!loadedFromPinnedPath(directory_+L"nvngx_dlss.dll")||!pinWarp())return false;
+        if(!loadedFromPinnedPath(directory_+L"nvngx_dlss.dll")){note("ngx_latewarp_refused sr_not_pinned_path\r\n");return false;}
+        if(!pinWarp()){
+            // Pass 289: say why (the exact reviewed SR / Latewarp pair is required).
+            note(std::strcmp(FC4_NGX_PINNED_DLL_SHA256,"d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e")!=0?
+                "ngx_latewarp_refused sr_not_reviewed_pair\r\n":!warpPinned_?"ngx_latewarp_refused latewarp_dll_missing_or_other_hash\r\n":
+                "ngx_latewarp_refused module_conflict\r\n");
+            return false;
+        }
         ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
         ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;
         if(!device||FAILED(device.As(&dx))||FAILED(dx->GetAdapter(adapter.GetAddressOf())))return false;

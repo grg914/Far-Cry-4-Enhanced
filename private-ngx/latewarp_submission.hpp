@@ -40,6 +40,17 @@ public:
         }
         state_=State::open;return true;
     }
+    // Pass 289 live Frame Warp: one evaluation per presented frame, on
+    // persistent private surfaces the caller keeps for the process. NGX
+    // copies the matrices on the CPU during EvaluateFeature, so the previous
+    // event need not have completed: poll it once (no wait) and reopen.
+    bool beginLive(ID3D11DeviceContext* c)noexcept {
+        if(state_==State::pending&&owns(c)){
+            (void)ready(c);
+            if(state_==State::pending){state_=State::open;return true;}
+        }
+        return begin(c);
+    }
     // The qualified caller supplies four readable float4x4 matrices.
     // Copy them into stable owned storage before the SDK receives pointers.
     bool retain(ID3D11DeviceContext* c,const Input& in,Input& held)noexcept {
