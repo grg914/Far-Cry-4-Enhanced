@@ -69,6 +69,8 @@ add_executable(latewarp_camera_policy_test ../direct-dlaa/latewarp_camera_policy
 add_test(NAME latewarp_camera_policy COMMAND latewarp_camera_policy_test)
 add_executable(framewarp_live_test ../direct-dlaa/framewarp_live_test.cpp)
 add_test(NAME framewarp_live COMMAND framewarp_live_test)
+add_executable(menu_pacing_test ../direct-dlaa/menu_pacing_test.cpp)
+add_test(NAME menu_pacing COMMAND menu_pacing_test)
 add_executable(latewarp_parameter_contract_test ../private-ngx/latewarp_parameter_contract_test.cpp)
 add_test(NAME latewarp_parameter_contract COMMAND latewarp_parameter_contract_test)
 add_executable(hybrid_launch_policy_test ../direct-dlaa/hybrid_launch_policy_test.cpp)
