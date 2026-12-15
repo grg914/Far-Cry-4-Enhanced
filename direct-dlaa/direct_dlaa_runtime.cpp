@@ -152,6 +152,10 @@ struct HdrCapture {
     DXGI_FORMAT viewFormat[4]{};
     ComPtr<ID3D11Texture2D> composeOutput;
     fc4native::HdrSourceStamp stamp;
+    // Pass 277 (2026-12-15 trial: dx12 composition=1 but sources=0 in every
+    // sample, so no highlight expansion): why the Present-time join fails.
+    uint64_t composeFrame{}; unsigned frameComposes{}, composesMax{};
+    uint64_t joinOk{}, joinPending{}, joinNone{}, joinFrame{}, joinScene{}, joinOutput{}, keptFirst{};
     void invalidate() noexcept {
         fresh[0]=fresh[1]=fresh[2]=fresh[3]=false;stamp.clear();composeOutput.Reset();
     }
@@ -4927,6 +4931,12 @@ bool hdrCopy(int i, ID3D11Resource* src, DXGI_FORMAT view) noexcept {
 }
 void hdrBeforeCompose() noexcept { // after the runtime's view swaps: t0 is what the compose pass reads
     Inside inside;
+    if(gHdrCap.composeFrame!=gR->frameNo){gHdrCap.composeFrame=gR->frameNo;gHdrCap.frameComposes=0;}
+    if(++gHdrCap.frameComposes>gHdrCap.composesMax)gHdrCap.composesMax=gHdrCap.frameComposes;
+    // Pass 277: a later draw of a compose-role shader in the same frame
+    // (another view, a menu layer) used to restart the capture and could
+    // leave no complete pair at Present. Keep the frame's first complete one.
+    if(gHdrCap.stamp.matches(gR->lastChain,gR->frameNo)){++gHdrCap.keptFirst;return;}
     // Never pair inputs from different compose draws, even within one frame.
     gHdrCap.invalidate();
     if(!gR->lastChainOurs||!gR->lastChain)return;
@@ -4963,6 +4973,14 @@ bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c,
     fc4native::HdrSources s{};
     const bool have = o.hdr&&sourceFrameValid&&!gDead.load(std::memory_order_relaxed)&&
         cap.stamp.matches(chain,sourceFrame)&&cap.fresh[0]&&cap.fresh[2]&&cap.srv[0]&&cap.srv[2];
+    if(o.hdr&&sourceFrameValid){
+        if(have)++cap.joinOk;
+        else if(cap.stamp.pending)++cap.joinPending;
+        else if(!cap.stamp.complete)++cap.joinNone;
+        else if(!cap.stamp.matches(chain,sourceFrame))++cap.joinFrame;
+        else if(!cap.fresh[0]||!cap.srv[0])++cap.joinScene;
+        else ++cap.joinOutput;
+    }
     const unsigned reference=have&&cap.fresh[3]&&cap.srv[3]?3u:2u;
     if (have) { s.scene = cap.srv[0].Get(); s.sdr = cap.srv[reference].Get(); if (cap.fresh[1]) s.bloom = cap.srv[1].Get(); }
     // Read existing HDR capture metadata only; no additional copy/readback,
@@ -4995,6 +5013,12 @@ bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c,
         std::snprintf(line, sizeof(line), "dx12 frames=%llu size=%ux%u format=%d tearing=%d display_hdr=%d hdr=%d paper=%.0f peak=%.0f max_lum=%.0f hdr_frames=%llu expanded=%llu sources=%d present_ms=%.2f lite=%d composition=%d samples=%u wait_cpu_ms=%.3f swap_cpu_ms=%.3f max_cpu_ms=%.3f\r\n",
             st.frames, st.width, st.height, st.format, st.tearing ? 1 : 0, st.displayHdr ? 1 : 0, o.hdr ? 1 : 0, double(st.paperNits), double(st.peakNits),
             double(st.maxLuminance), st.hdrFrames, st.expandedFrames, have ? 1 : 0, st.copyMs, gLite.load() ? 1 : 0,st.composition?1:0,st.samples,st.waitMs,st.swapMs,st.maxMs);
+        logRaw(line);
+        // Pass 277: expansion needs a complete compose pair AND peak > paper x 1.05.
+        std::snprintf(line,sizeof(line),"hdr_join ok=%llu pending=%llu none=%llu frame=%llu scene=%llu output=%llu kept_first=%llu composes_max=%u headroom=%d\r\n",
+            (unsigned long long)cap.joinOk,(unsigned long long)cap.joinPending,(unsigned long long)cap.joinNone,(unsigned long long)cap.joinFrame,
+            (unsigned long long)cap.joinScene,(unsigned long long)cap.joinOutput,(unsigned long long)cap.keptFirst,cap.composesMax,
+            st.peakNits>st.paperNits*1.05f?1:0);
         logRaw(line);
     }
     hr = r;
