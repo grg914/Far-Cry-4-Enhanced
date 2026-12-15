@@ -32,6 +32,7 @@
 //              0x26cfb00): +0x10 SkipMips, +0x14 AlwaysMip0Loading.
 //              Two such objects in the dump (both written here).
 #include "enhanced_menu.hpp"
+#include "enhanced_menu_text.hpp"
 #include "karma_meter_policy.hpp"
 #include "nr_hdr_guard_policy.hpp"
 #include "nr_model_policy.hpp"
@@ -250,15 +251,15 @@ float groupFactor(Group g, int value, int field) noexcept {
 // its arrows) with the reason first in their description.
 const wchar_t* lockReason(const Settings& s, int row, bool nrBuild) noexcept {
     const bool off = s.mode == 5;
-    const wchar_t* kOff = L"mode DLSS Désactivé (jeu d'origine)";
+    const wchar_t* kOff = L"mode DLSS D\u00e9sactiv\u00e9 (jeu d'origine)";
     switch (row) {
     case 1: case 16: case 33: return off ? kOff : nullptr;
     // Pass 283: exposure is only for the HDR scene of Enhanced and DLAA.
-    case 59: return off ? kOff : s.mode >= 1 && s.mode <= 4 && s.route == 1 ? L"Moteur : image déjà en SDR" : nullptr;
-    case 58: return off ? kOff : s.mode >= 1 && s.mode <= 4 && s.route == 1 ? L"Moteur : image déjà en SDR, sans exposition" :
+    case 59: return off ? kOff : s.mode >= 1 && s.mode <= 4 && s.route == 1 ? L"Moteur : image d\u00e9j\u00e0 en SDR" : nullptr;
+    case 58: return off ? kOff : s.mode >= 1 && s.mode <= 4 && s.route == 1 ? L"Moteur : image d\u00e9j\u00e0 en SDR, sans exposition" :
         s.mode >= 1 && s.mode <= 4 && s.route == 2 ? L"Hybride : exposition automatique de DLSS" : nullptr;
     case 17: return off ? L"sans DLSS ni DLAA, toujours sur l'image finale" : nullptr;
-    case 29: return off ? kOff : s.mode == 0 ? L"en DLAA, la méthode ne change rien" : nullptr;
+    case 29: return off ? kOff : s.mode == 0 ? L"en DLAA, la m\u00e9thode ne change rien" : nullptr;
     case 27: return s.dx12 ? nullptr : L"activez d'abord l'affichage DX12";
     case 28: return !s.dx12 ? L"activez d'abord l'affichage DX12" : !s.hdr ? L"activez d'abord le HDR" : nullptr;
     // Pass 289: Frame Warp runs live on the Enhanced method only (D3D11 NGX, SDR).
@@ -272,17 +273,17 @@ const wchar_t* lockReason(const Settings& s, int row, bool nrBuild) noexcept {
     if (!nrBuild) return L"demande la version NR du mod (build Hybride)";
     if (off) return kOff;
     const int method = s.mode == 0 || s.route == 0 ? 0 : s.route == 1 ? 1 : 2;
-    if (row == 36) return method == 0 ? nullptr : L"réglage de la méthode Enhanced et du DLAA";
-    if (row == 37) return method == 1 ? nullptr : L"réglage de la méthode Moteur";
-    if (row == 40) return method == 2 ? nullptr : L"réglage de la méthode Hybride";
+    if (row == 36) return method == 0 ? nullptr : L"r\u00e9glage de la m\u00e9thode Enhanced et du DLAA";
+    if (row == 37) return method == 1 ? nullptr : L"r\u00e9glage de la m\u00e9thode Moteur";
+    if (row == 40) return method == 2 ? nullptr : L"r\u00e9glage de la m\u00e9thode Hybride";
     const int nr = fc4nr::methodPreference(s.mode, s.route, {s.nrEnhanced, s.nrMotor, s.nrHybrid});
-    if (nr < 1 || nr > 2) return L"NR désactivé pour la méthode actuelle";
+    if (nr < 1 || nr > 2) return L"NR d\u00e9sactiv\u00e9 pour la m\u00e9thode actuelle";
     if (row <= 44) return nullptr;
     // Pass 281: model tuning and preset apply to every NR method.
     if ((row >= 46 && row <= 49) || row == 54) return nullptr;
-    if (method == 1) return L"Moteur : image déjà en SDR, rendu NR Classique";
+    if (method == 1) return L"Moteur : image d\u00e9j\u00e0 en SDR, rendu NR Classique";
     if (row == 45) return nullptr;
-    if (s.nrPhotometric) return L"demande la méthode de rendu NR Auto (photométrique)";
+    if (s.nrPhotometric) return L"demande la m\u00e9thode de rendu NR Auto (photom\u00e9trique)";
     if (row == 53) return nr == 2 ? nullptr : L"Post-SR seulement";
     if (row == 55) return nr == 1 ? nullptr : L"Pre-SR seulement";
     return nullptr;
@@ -471,23 +472,65 @@ void setRowField(const char* key, const wchar_t* value) noexcept {
     WStr v; assign(v, value);
     gSetField(&k, &v); // releases both
 }
+// Pass 292 (owner, 2026-12-15): the menu follows the game's language, French
+// when the game is in French, English for every other language. Ubisoft
+// Connect gives the game its language; Windows' display language otherwise.
+bool gEnglish = false;
+bool gLanguageKnown = false;
+using UplayLanguageFn = const char* (__cdecl*)();
+bool readUplayLanguage(UplayLanguageFn fn, char* out, size_t cap) noexcept {
+#ifdef _MSC_VER
+    __try {
+#endif
+        const char* tag = fn();
+        if (!tag) return false;
+        size_t i = 0;
+        for (; i + 1 < cap && tag[i] && tag[i] >= 0x20 && tag[i] < 0x7f; ++i) out[i] = tag[i];
+        out[i] = 0;
+        return i >= 2;
+#ifdef _MSC_VER
+    } __except (EXCEPTION_EXECUTE_HANDLER) { out[0] = 0; return false; }
+#endif
+}
+void detectLanguage() noexcept {
+    if (gLanguageKnown) return;
+    gLanguageKnown = true;
+    char tag[32]{};
+    const char* source = "windows";
+    const wchar_t* const kUplay[] = {L"uplay_r1_loader64.dll", L"uplay_r164.dll"};
+    for (const wchar_t* dll : kUplay) {
+        const HMODULE m = GetModuleHandleW(dll);
+        const auto fn = m ? reinterpret_cast<UplayLanguageFn>(GetProcAddress(m, "UPLAY_INSTALLER_GetLanguageUtf8")) : nullptr;
+        if (fn && readUplayLanguage(fn, tag, sizeof tag)) { source = "uplay"; break; }
+    }
+    if (!tag[0]) {
+        const LANGID id = GetUserDefaultUILanguage();
+        std::snprintf(tag, sizeof tag, "%s-0x%04x", PRIMARYLANGID(id) == LANG_FRENCH ? "fr" : "xx", unsigned(id));
+    }
+    gEnglish = englishFor(tag);
+    logLine("menu_language source=%s value=%s english=%d", source, tag, gEnglish ? 1 : 0);
+}
+const wchar_t* tr(const wchar_t* fr) noexcept { return translate(fr, gEnglish); }
+
 void addSelector(uint32_t index, const wchar_t* name, const wchar_t* desc, const wchar_t* const* values, int count, int current) noexcept {
+    detectLanguage();
+    name = tr(name); desc = tr(desc);
     int row = -1;
     const wchar_t* locked = ourRow(index, &row) ? lockReason(gShown, row, gNrBuild) : nullptr;
     wchar_t text[1024];
     if (locked) {
-        _snwprintf_s(text, _countof(text), _TRUNCATE, L"Indisponible : %ls. %ls", locked, desc);
+        _snwprintf_s(text, _countof(text), _TRUNCATE, gEnglish ? L"Unavailable: %ls. %ls" : L"Indisponible : %ls. %ls", tr(locked), desc);
         desc = text;
         setRowField("bIsLocked", L"1");
     }
     // Pass 282: the game draws a locked row like any other (owner, 2026-12-15):
     // mark it in its name.
     wchar_t title[256];
-    if (locked) { _snwprintf_s(title, _countof(title), _TRUNCATE, L"[INDISPONIBLE] %ls", name); name = title; }
+    if (locked) { _snwprintf_s(title, _countof(title), _TRUNCATE, gEnglish ? L"[UNAVAILABLE] %ls" : L"[INDISPONIBLE] %ls", name); name = title; }
     WStr n, d; assign(n, name); assign(d, desc);
     GArray list{};
     for (int i = 0; i < count; ++i) {
-        WStr v; assign(v, values[i]);
+        WStr v; assign(v, tr(values[i]));
         void* slot = gInsert(&list, static_cast<char*>(list.data) + size_t(list.count) * sizeof(void*), 1);
         gCopy(static_cast<WStr*>(slot), &v);
         release(v);
@@ -729,7 +772,7 @@ void base64Utf16(const wchar_t* text, wchar_t* out, size_t cap) noexcept {
 std::atomic<bool> gAsking{false};
 DWORD WINAPI restartThread(void*) {
     const int answer = MessageBoxW(nullptr,
-        L"Ce r\u00e9glage sera appliqu\u00e9 au prochain lancement du jeu.\n\nRelancer Far Cry 4 maintenant ?",
+        tr(L"Ce r\u00e9glage sera appliqu\u00e9 au prochain lancement du jeu.\n\nRelancer Far Cry 4 maintenant ?"),
         L"Far Cry Enhanced", MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND);
     if (answer != IDYES) { logLine("menu_restart declined"); gAsking = false; return 0; }
     if (gSettingsDirty.load()) { logLine("menu_restart refused_unsaved"); gAsking = false; return 0; }
