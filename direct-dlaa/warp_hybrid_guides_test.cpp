@@ -252,14 +252,18 @@ bool reducedPixels(ID3D11Device* d,ID3D11DeviceContext* c) {
     ComPtr<ID3D11Buffer> cb;if(FAILED(d->CreateBuffer(&bd,nullptr,cb.GetAddressOf())))return false;
     const auto p=nrGuardParameters(nrGuardPack(4,6,1));
     auto run=[&](unsigned phase,P* dst,UINT dw,UINT dh,float x=0.f,float y=0.f){
+        if(phase>=sizeof(shader)/sizeof(shader[0])||!dst||dw!=(phase?w:sw)||dh!=(phase?h:sh))return false;
         const Params constants{p,x,y,0,0};c->UpdateSubresource(cb.Get(),0,nullptr,&constants,0,0);c->CSSetConstantBuffers(0,1,cb.GetAddressOf());
         ID3D11ShaderResourceView* reads[]{sr[0].Get(),phase?sr[1].Get():nullptr,phase?sr[2].Get():nullptr};
         c->CSSetShaderResources(0,3,reads);c->CSSetUnorderedAccessViews(0,1,ur[phase?1:0].GetAddressOf(),nullptr);
-        c->CSSetShader(shader[phase].Get(),nullptr,0);c->Dispatch(1,1,1);c->ClearState();c->CopyResource(t[phase?5:4].Get(),t[phase?3:1].Get());
-        D3D11_MAPPED_SUBRESOURCE map{};if(FAILED(c->Map(t[4+phase].Get(),0,D3D11_MAP_READ,0,&map)))return false;
+        // Residual (1) and deferred (2) both write the full-resolution target.
+        // Use the same staging resource for CopyResource, Map and Unmap.
+        auto* staging=t[phase?5:4].Get();
+        c->CSSetShader(shader[phase].Get(),nullptr,0);c->Dispatch(1,1,1);c->ClearState();c->CopyResource(staging,t[phase?3:1].Get());
+        D3D11_MAPPED_SUBRESOURCE map{};if(FAILED(c->Map(staging,0,D3D11_MAP_READ,0,&map)))return false;
         bool ok=map.pData&&map.RowPitch>=dw*sizeof(P);
         if(ok)for(UINT y=0;y<dh;++y)std::memcpy(dst+y*dw,static_cast<const unsigned char*>(map.pData)+y*map.RowPitch,dw*sizeof(P));
-        c->Unmap(t[4+phase].Get(),0);return ok;
+        c->Unmap(staging,0);return ok;
     };
     if(!run(0,reducedBase.data(),sw,sh))return false;
     // First area is [0,1.5]^2, exact weights 1,.5,.5,.25.
