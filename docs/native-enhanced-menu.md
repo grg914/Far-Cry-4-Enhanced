@@ -1314,3 +1314,22 @@ points to 0 and the rank to one below the last sane rank: the loop's next
 step ends it (a stall of at most ~50 ms). Only the meter's display state is
 touched. Logs `karma_meter n= at= rank= points=`, `karma_meter_repair`,
 `karma_meter_skipped`.
+
+## Pass 287 — Golden Path startup videos and sharper sights rows (2026-12-15)
+
+Owner: take the rest of the Golden Path packages proposed on 2026-12-15.
+Two more packages of the owner's own Golden Path file, merged into patch_hd
+at launch by `private-ngx/fc4e_mods.ps1` like Mouse Fix (next launch):
+
+- row 61, 0x7E3E "Enhanced : sans vidéos de démarrage" (ini `no_intro`): No
+  Startup Videos, its empty video under the three logo videos' paths
+  (nvidia, ubisoftlogo, fcc_logoshort_wsound);
+- row 62, 0x7E3F "Enhanced : viseurs plus nets" (ini `sharp_sights`): Ceano's
+  Sharper Vanilla Sights, 5 sight textures (handguns, rifles, recurve bow;
+  sniper scopes unchanged).
+
+A pinned golden file may now name its zip entry (`entry`) when the package
+stores it under another name than its archive path (one entry, three
+videos). Logs `menu_apply_golden no_intro= / sharp_sights=`, `mods_menu ...
+no_intro= sharp_sights=`. Disable Objects Flashing is not taken: it patches
+FC64.dll on disk. Next free row 63 = 0x7E40 (the menu test allows 64 rows).

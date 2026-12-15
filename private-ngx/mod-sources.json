@@ -292,6 +292,80 @@
       "sha256": "455ba5649d8acdfe0bf3f0782fae3a766a8428ce2cb6818d6103cb5dfdca90be"
      }
     ]
+   },
+   "no_intro": {
+    "title": "No Startup Videos (Amichai-Oz Yannai)",
+    "package": "AOY - No Startup Videos_FC4.a3",
+    "offset": 69158836,
+    "size": 248591,
+    "sha256": "9a836b163b3fbf490d7431b672c4055a1832c86d2f645240d6f3a93244bb3aa9",
+    "files": [
+     {
+      "path": "ui/singleplayer/video/nvidia.bik",
+      "entry": "empty.bik",
+      "key": "c4710f2280612707",
+      "size": 276,
+      "sha256": "2043d8c7c9440ca5f8de96e4232c08fefc63c8ba62cbd82e86f9afb9040e2f56"
+     },
+     {
+      "path": "ui/singleplayer/video/ubisoftlogo.bik",
+      "entry": "empty.bik",
+      "key": "1b0aee50ec5e6d10",
+      "size": 276,
+      "sha256": "2043d8c7c9440ca5f8de96e4232c08fefc63c8ba62cbd82e86f9afb9040e2f56"
+     },
+     {
+      "path": "ui/singleplayer/video/fcc_logoshort_wsound.bik",
+      "entry": "empty.bik",
+      "key": "c63725db0072791f",
+      "size": 276,
+      "sha256": "2043d8c7c9440ca5f8de96e4232c08fefc63c8ba62cbd82e86f9afb9040e2f56"
+     }
+    ]
+   },
+   "sharp_sights": {
+    "title": "Ceano's Sharper Vanilla Sights (Ceano, LinkHero95)",
+    "package": "Ceano's Sharper Vanilla Sights.a3",
+    "offset": 78744905,
+    "size": 1367583,
+    "sha256": "7a0dd469cf80f112d461ddf2fe577c283f3179bfda1baaaf45f0211a18827be2",
+    "files": [
+     {
+      "path": "graphics/_common/_textures/weapons/_shared/reticle_01.xbt",
+      "entry": "reticle_01.xbt",
+      "key": "41d3136358e57599",
+      "size": 22036,
+      "sha256": "d263838be81a3bf37839bc2d38e572aaca508109a2a0c93ad5cbc3ba3d2e9973"
+     },
+     {
+      "path": "graphics/_common/_textures/weapons/_shared/reticle_02.xbt",
+      "entry": "reticle_02.xbt",
+      "key": "41d313635a357599",
+      "size": 22036,
+      "sha256": "ade097d8bee79c828e3948c609129740dea0d88985cccafb5c923dde0a835bf8"
+     },
+     {
+      "path": "graphics/_common/_textures/weapons/_shared/reticle_03.xbt",
+      "entry": "reticle_03.xbt",
+      "key": "41d313635b857599",
+      "size": 11100,
+      "sha256": "6b1e3e7efaff990655f2a4bd3f5ac9e60dce6bcf6cf8d5195618d6f9bb55781d"
+     },
+     {
+      "path": "graphics/_common/_textures/weapons/_shared/reticle_04.xbt",
+      "entry": "reticle_04.xbt",
+      "key": "41d313635f957599",
+      "size": 22036,
+      "sha256": "30acb502667a6ab5dd838ae814992f56af8392be80809adc19de0373b1b82759"
+     },
+     {
+      "path": "graphics/_common/_textures/weapons/_shared/sight_06_d.xbt",
+      "entry": "sight_06_d.xbt",
+      "key": "3ffe9931b8fbf6d9",
+      "size": 87572,
+      "sha256": "10e6b3ed4aef8c88fef3a8fe3abb6500194b2e728be83e500f1e53e0ae99a85b"
+     }
+    ]
    }
   }
  }

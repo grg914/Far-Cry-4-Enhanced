@@ -27,6 +27,11 @@
 # Pass 285: a third one, "souris corrigee" (ini mouse_fix=1: Mouse Fix,
 # actionmaps\inputactionmapcommon.xml, mouse settings from Far Cry 3). The
 # player's own key bindings (%APPDATA% InputUserActionMap.xml) stay imported.
+# Pass 287: two more, "videos de demarrage" (ini no_intro=1: No Startup
+# Videos, the three logo videos replaced by its empty one) and "viseurs plus
+# nets" (ini sharp_sights=1: Ceano's Sharper Vanilla Sights, 5 sight
+# textures). A pinned file may name its zip entry ("entry") when the package
+# stores it under another name than its archive path.
 #
 # Same merge rules as native-builder/build.py (FAT2 version 9): the stock
 # entries are kept, then the mod's entries that are new or differ from stock.
@@ -241,9 +246,9 @@ function Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA
 function Game-Running { [bool](Get-Process -Name 'FarCry4' -ErrorAction SilentlyContinue) }
 
 # ------------------------------------------------------------------ choice
-$goldenIds = @('lighting', 'water_color', 'mouse_fix')
+$goldenIds = @('lighting', 'water_color', 'mouse_fix', 'no_intro', 'sharp_sights')
 function Read-Choice {
-    $c = [ordered]@{ graphics = 0; lighting = 0; water_color = 0; mouse_fix = 0 }
+    $c = [ordered]@{ graphics = 0; lighting = 0; water_color = 0; mouse_fix = 0; no_intro = 0; sharp_sights = 0 }
     if (Test-Path -LiteralPath $ini -PathType Leaf) {
         # Same byte limits, BOM, case, whitespace, duplicate and numeric
         # rules as fc4menu::detail::parseSettings. Never activate a package
@@ -255,7 +260,7 @@ function Read-Choice {
         if ($bytes.Length -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191) { $offset=3 }
         $text=[Text.Encoding]::ASCII.GetString($bytes,$offset,$bytes.Length-$offset)
         foreach ($line in ($text -split '[\r\n]+')) {
-            if ($line -cmatch '^[ \t]*(hd_textures|lighting|water_color|mouse_fix)[ \t]*=[ \t]*0*([01])[ \t]*$') {
+            if ($line -cmatch '^[ \t]*(hd_textures|lighting|water_color|mouse_fix|no_intro|sharp_sights)[ \t]*=[ \t]*0*([01])[ \t]*$') {
                 $key=if ($Matches[1] -ceq 'hd_textures') {'graphics'} else {$Matches[1]}
                 $c[$key]=[int]$Matches[2]
             }
@@ -263,7 +268,7 @@ function Read-Choice {
     }
     $c
 }
-function Choice-Text($c) { "hd_textures=$($c.graphics) lighting=$($c.lighting) water_color=$($c.water_color) mouse_fix=$($c.mouse_fix)" }
+function Choice-Text($c) { "hd_textures=$($c.graphics) lighting=$($c.lighting) water_color=$($c.water_color) mouse_fix=$($c.mouse_fix) no_intro=$($c.no_intro) sharp_sights=$($c.sharp_sights)" }
 
 # ------------------------------------------------------------------ sources
 function Source-Dir([string]$Id) { Join-Path $sources $Id }
@@ -370,7 +375,8 @@ function Save-GoldenPackages([IO.Stream]$Stream, [string[]]$Ids, [string]$From) 
         $ok = $true
         try {
             foreach ($f in $spec.files) {
-                $e = $zip.GetEntry($f.path)
+                $named = $f.PSObject.Properties['entry']  # strict mode: absent on most pins
+                $e = $zip.GetEntry($(if ($named) { $named.Value } else { $f.path }))
                 if (-not $e -or $e.Length -ne $f.size -or [Fc4Fat]::KeyText([Fc4Fat]::PathKey($f.path)) -ne $f.key) { $ok = $false; break }
                 $out = Join-Path $temp "$($f.key).bin"
                 [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $out)
