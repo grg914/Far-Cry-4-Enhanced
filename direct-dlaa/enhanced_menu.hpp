@@ -77,6 +77,8 @@ struct Settings {
     int aimDot{0};     // Pass 279: dot drawn by the mod at the screen centre in play: 0 off, 1 fine, 2 medium (live, all modes since Pass 283)
     int sparks{0};      // Pass 283: small bright particles (sparks, embers) kept bright after DLSS: 0 off, 1 on (live, Enhanced/DLAA)
     int mouseFix{0};   // Pass 285: Mouse Fix package of the owner's Golden Path file (input action map): 0 game, 1 on (next launch, fc4e_mods.ps1)
+    int noIntro{0};    // Pass 287: No Startup Videos package (logo videos replaced by an empty one): 0 game, 1 on (next launch, fc4e_mods.ps1)
+    int sharpSights{0}; // Pass 287: Ceano's Sharper Vanilla Sights package (5 sight textures): 0 game, 1 on (next launch, fc4e_mods.ps1)
     int dlssExposure{0}; // Pass 283: exposure given to DLSS: 0 the game's (1.0, the scene is already exposed for the tone curve), 1 DLSS auto (live, feature recreated)
 };
 
@@ -103,7 +105,7 @@ void setNrBuild(bool nr) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 61;
+constexpr int kRows = 63;
 // Row 0..59 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.

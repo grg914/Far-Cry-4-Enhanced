@@ -115,6 +115,16 @@ Better Reflections was looked at again and NOT taken as a file: it is a whole
 effect off at ultra) whose only reflection change, Ultra water reflections
 1024 -> 2048, is already our row "reflets de l'eau" (Pass 268).
 
+Pass 287 (2026-12-15), same terms: rows "sans vidéos de démarrage" (No
+Startup Videos by Amichai-Oz Yannai: its `empty.bik` under
+`ui\singleplayer\video\nvidia.bik`, `ubisoftlogo.bik` and
+`fcc_logoshort_wsound.bik`) and "viseurs plus nets" (Ceano's Sharper Vanilla
+Sights by Ceano, ported by LinkHero95: `reticle_01..04.xbt` and
+`sight_06_d.xbt` in `graphics\_common\_textures\weapons\_shared`). None of
+these keys is in Improved Graphics 1.1's patch_hd (checked), so they combine.
+Disable Objects Flashing was NOT taken: it edits FC64.dll on disk (the
+parameter name `HighLightColor3` renamed), which this project never does.
+
 ## FC4 Golden Path 1.48 — inspiration for Pass 268 (2026-12-13)
 
 Rows weapon FOV, aiming zoom and water reflections take only the idea of the
