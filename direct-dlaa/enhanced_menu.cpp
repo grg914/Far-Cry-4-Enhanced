@@ -1564,8 +1564,9 @@ void watchMeters() noexcept {
         if (k <= 20) logLine("karma_meter_repair n=%u at=%p points=0x%x rank=%u back_to=%u", k, static_cast<void*>(m.at), p, r, m.lastRank);
     }
 }
+std::atomic<bool> gWatchRun{true};
 DWORD WINAPI watchThread(void*) {
-    for (;;) {
+    while (gWatchRun.load(std::memory_order_relaxed)) {
 #ifdef _MSC_VER
         __try { watchMeters(); } __except (EXCEPTION_EXECUTE_HANDLER) { gMeterCount = 0; logLine("karma_meter_failed exception"); }
 #else
@@ -1573,6 +1574,7 @@ DWORD WINAPI watchThread(void*) {
 #endif
         Sleep(50);
     }
+    return 0;
 }
 
 unsigned scanRegion(uintptr_t* p, size_t n, uintptr_t vtable, uintptr_t vtable2, uintptr_t mine) noexcept {
