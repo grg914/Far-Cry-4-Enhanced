@@ -4544,6 +4544,41 @@ void drawMeter(IDXGISwapChain* chain,ID3D11Device* d,ID3D11DeviceContext* c,int 
     if(overlay.draw(d,c,chain)==S_OK)++meterDraws;
 }
 
+// Pass 279 (owner, 2026-12-15): a small dot at the centre of the final image,
+// for players who turn the game's crosshair off. Only while the game draws
+// its 3D picture (a DLSS/DLAA frame published in the last 30 presents: not in
+// the menus, map or loading screens) and not while the right mouse button
+// is held (aiming). Two ClearView rectangles each: no shader, no state change.
+std::atomic<unsigned> gAimDot{0};
+unsigned gAimDotSince = 1000;
+uint64_t gAimDotDraws = 0;
+void drawAimDot(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c, bool inPlay) noexcept {
+    gAimDotSince = inPlay ? 0 : gAimDotSince < 1000 ? gAimDotSince + 1 : 1000;
+    const unsigned size = gAimDot.load(std::memory_order_relaxed);
+    if (!size || gAimDotSince > 30 || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) return;
+    Inside inside;
+    ComPtr<ID3D11DeviceContext1> c1;
+    if (FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf())))) return;
+    ComPtr<ID3D11Texture2D> back;
+    if (FAILED(chain->GetBuffer(0, IID_PPV_ARGS(back.GetAddressOf())))) return;
+    D3D11_TEXTURE2D_DESC td{}; realDesc(back.Get(), &td);
+    if (td.SampleDesc.Count != 1 || td.ArraySize != 1 || td.Width < 64 || td.Height < 64 ||
+        (td.Format != DXGI_FORMAT_B8G8R8A8_UNORM && td.Format != DXGI_FORMAT_R8G8B8A8_UNORM)) return;
+    ComPtr<ID3D11RenderTargetView> rtv;
+    if (FAILED(d->CreateRenderTargetView(back.Get(), nullptr, rtv.GetAddressOf()))) return;
+    const LONG cx = LONG(td.Width / 2), cy = LONG(td.Height / 2), h = LONG(size / 2);
+    // Rounded from 5 pixels: a plus of two rectangles; the dark ring is one pixel wider.
+    const LONG k = size >= 5 ? 1 : 0;
+    const D3D11_RECT dark[2]{{cx - h - 1, cy - h - 1 + k, cx + h + 2, cy + h + 2 - k}, {cx - h - 1 + k, cy - h - 1, cx + h + 2 - k, cy + h + 2}};
+    const D3D11_RECT light[2]{{cx - h, cy - h + k, cx + h + 1, cy + h + 1 - k}, {cx - h + k, cy - h, cx + h + 1 - k, cy + h + 1}};
+    const float black[4]{0.04f, 0.04f, 0.04f, 1.f}, white[4]{0.92f, 0.92f, 0.92f, 1.f};
+    c1->ClearView(rtv.Get(), black, dark, 2);
+    c1->ClearView(rtv.Get(), white, light, 2);
+    if (++gAimDotDraws == 1) {
+        char line[96]; std::snprintf(line, sizeof(line), "aim_dot first size=%u at=%ldx%ld\r\n", size, cx, cy); logRaw(line);
+    }
+}
+
 void onPresent(IDXGISwapChain* chain) noexcept {
     if (!gR) {
         if (!bind(chain)) return;
@@ -4701,6 +4736,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (gDiagKeys) bisectKeys();
     // Pass 269: not with HDR, whose pass finds the interface where the final image differs from the composed scene.
     if (gPostFinal.load(std::memory_order_relaxed) && !gHdrCapture) finalPost(chain, gR->device.Get(), gR->ctx.Get());
+    drawAimDot(chain, gR->device.Get(), gR->ctx.Get(), report.published);
     drawMeter(chain,gR->device.Get(),gR->ctx.Get(),gDiagKeys ? bisectStepsLeft() : -1);
     if (gR->controller.mode() != before) logLine(modeName(gR->controller.mode()));
     else if (gCfg.logInterval && gR->controller.stats().presents % gCfg.logInterval == 0) logLine("tick");
@@ -5291,6 +5327,7 @@ HRESULT installFinalOnly(ID3D11Device* device, IDXGISwapChain* chain) noexcept {
 
 void setReflexLevel(int level) noexcept { gReflexLevel = level < 0 ? 0 : level > 2 ? 2 : level; }
 void setCounterMode(int mode) noexcept { gCounterMode = mode < 0 ? 0 : mode > 3 ? 3 : mode; }
+void setAimDot(unsigned pixels) noexcept { gAimDot = pixels > 9 ? 9 : pixels; }
 void requestFeatureRecreate() noexcept { gRecreateFeature = true; }
 void setDepthOfFieldOff(bool off) noexcept { gDofOff = off; }
 float cameraFovDegrees() noexcept { gFovTracking.store(true, std::memory_order_relaxed); return gCameraFovDeg.load(std::memory_order_relaxed); }

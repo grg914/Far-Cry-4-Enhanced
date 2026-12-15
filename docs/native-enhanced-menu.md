@@ -901,6 +901,36 @@ next frame only, so the first shot showed one 1440p frame.
 - `frame_miss` adds `anchor_rts`, `target_ambiguous`, `learned`;
   `anchor_adopted` adds `why` and `fs`.
 
+## Pass 279 — locked rows, aim dot (2026-12-15)
+
+Owner's requests: rows that cannot work with the options already chosen are
+shown unavailable; a small dot instead of the game's crosshair, as an extra
+option (off keeps no crosshair and no dot).
+
+- Locked rows: the options selector of the game (ActionScript C_Selector)
+  reads a row field `bIsLocked` into `m_bIsLocked` (no arrows, no change;
+  seen in the 2026-12-12 dump next to sLocCurrentValues / iCurrentValue /
+  bIsNvidia). The add-row function 0x13df890 pushes each field into global
+  arrays with 0xdc10 (narrow key) + 0x13d8700 (set field, releases key and
+  value) and commits them in 0x13de270, so a field set just before it belongs
+  to the same row. `detail::lockReason(settings, row, nrBuild)` gives the
+  reason, written first in the row description ("Indisponible : ...").
+  Values are kept; a change reaching the apply of a locked row is ignored
+  (`menu_locked_ignored`). The page shows the state of its last opening.
+  Rules: mode Désactivé locks preset, method, DOF, vignette, target of
+  sharpening, aim dot and NR; DLAA locks the method; HDR needs DX12, HDR
+  white needs HDR; Frame Warp rows are locked (no backend); NR rows need the
+  NR build, belong to the current method (DLAA = Enhanced), their settings
+  need NR on, photometric settings need the photometric method (not Moteur),
+  NR resolution is Post-SR and deferred application Pre-SR only.
+- Aim dot (row 57, 0x7E3A, ini `aim_dot`: 0 off, 1 fine 3 px, 2 medium 5 px,
+  live): white with a one-pixel dark ring, two ClearView rectangles each on
+  the back buffer after final post and before the counter, only while a
+  DLSS/DLAA frame was published in the last 30 presents and the right mouse
+  button is up (aiming). Log `aim_dot first size= at=`.
+- Not yet checked in game: that the selector greys/blocks with
+  `bIsLocked=1` on the Graphics page and the tile page.
+
 ## Pass 276 — NR and the D3D12 backend in every DLSS mode (2026-12-15)
 
 Owner's request: NR must be selectable with every DLSS mode and preset, and

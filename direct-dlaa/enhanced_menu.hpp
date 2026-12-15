@@ -74,6 +74,7 @@ struct Settings {
     int nrDeferredPre{0}; // keep original SR input, apply NR residual after SR
     int nrPasses{0}; // one or two independent model instances
     int waterColor{0}; // Pass 273: vibrant water package of the owner's Golden Path file: 0 game, 1 on (next launch, fc4e_mods.ps1)
+    int aimDot{0};     // Pass 279: dot drawn by the mod at the screen centre in play: 0 off, 1 fine, 2 medium (live, DLAA/DLSS modes)
 };
 
 #ifdef _WIN32
@@ -95,8 +96,8 @@ HRESULT install(const Settings& active, bool diagnostic = false) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 57;
-// Row 0..56 of an entry index, false for the game's own entries.
+constexpr int kRows = 58;
+// Row 0..57 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
 Settings withValue(Settings s, int row, int value) noexcept;
@@ -138,6 +139,12 @@ float zoomedFov(float gameDegrees, float zoom) noexcept;
 int waterScale(int water) noexcept;
 // Pass 269: paper white of the HDR row in nits (0: Windows SDR white).
 float hdrPaperNits(int hdrWhite) noexcept;
+// Pass 279: why a row cannot be used with the other current settings (shown
+// locked in the menu, its value kept), or nullptr when it can. nrBuild: the
+// proxy was compiled with the experimental NR (hybrid) backend.
+const wchar_t* lockReason(const Settings& s, int row, bool nrBuild) noexcept;
+// Pass 279: side of the aim dot in back buffer pixels (0: none) for a height.
+unsigned aimDotSize(int aimDot, unsigned height) noexcept;
 } // namespace detail
 
 } // namespace fc4menu

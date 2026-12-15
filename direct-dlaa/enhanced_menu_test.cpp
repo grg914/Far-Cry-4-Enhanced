@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
+#include <initializer_list>
 
 namespace {
 int failures = 0;
@@ -14,7 +16,7 @@ int main() {
     using fc4menu::detail::Group;
     // Exercise every pair of persisted controls, including nonzero defaults.
     constexpr int maxValue[]{5,3,2,3,1,2,1,2,2,2,2,2,2,2,4,1,1,1,2,2,2,1,5,
-                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,2,1,4,4,4,5,4,4,4,1,2,1,1};
+                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,2,1,4,4,4,5,4,4,4,1,2,1,1,2};
     static_assert(sizeof(maxValue)/sizeof(int)==kRows && kRows<=64);
     for(int a=0;a<kRows;++a) for(int b=a+1;b<kRows;++b) {
         for(int x=0;x<=maxValue[a];++x) for(int y=0;y<=maxValue[b];++y) {
@@ -56,7 +58,8 @@ int main() {
     check(ourRow(0x7E26, &row) && row == 37, "NR Motor");
     check(ourRow(0x7E27, &row) && row == 38, "Latewarp Enhanced");
     check(ourRow(0x7E28, &row) && row == 39, "Latewarp Motor");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E3A, &row) && !ourRow(0x48, &row), "game rows");
+    check(ourRow(0x7E3A, &row) && row == 57, "aim dot row");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E3B, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -194,7 +197,7 @@ int main() {
     // Every row independently round-trips, so schema order swaps are caught.
     for (int i = 0; i < kRows; ++i) {
         fc4menu::Settings base{};
-        const auto changed = withValue(base, i, (i == 3 || i >= 42) ? 0 : 1);
+        const auto changed = withValue(base, i, (i == 3 || (i >= 42 && i < 57)) ? 0 : 1);
         char text[4096]{};
         const auto n = formatSettings(changed, text, sizeof(text));
         fc4menu::Settings loaded{};
@@ -208,6 +211,32 @@ int main() {
             loaded.route == 1 && loaded.weaponFov == 5 && loaded.contrast == 0 && loaded.reflex == 0, "BOM whitespace malformed values");
         const char embedded[] = {'f','o','v','=','4',0,'x'};
         check(parseSettings(embedded, sizeof(embedded), loaded) == 0 && loaded.fov == 0, "embedded NUL refused");
+    }
+    {   // Pass 279: locked rows follow the other current settings.
+        fc4menu::Settings q{}; q.mode = 1;
+        check(!lockReason(q, 1, false) && !lockReason(q, 29, false) && !lockReason(q, 57, false), "quality: preset, route, dot usable");
+        check(lockReason(q, 27, true) && lockReason(q, 28, true), "hdr rows need dx12");
+        q.dx12 = 1; check(!lockReason(q, 27, true) && lockReason(q, 28, true), "hdr white needs hdr");
+        q.hdr = 1; check(!lockReason(q, 28, true), "hdr white usable");
+        check(lockReason(q, 38, true) && lockReason(q, 39, true) && lockReason(q, 41, true), "frame warp locked");
+        for (int r : {36, 37, 40, 42, 45, 50, 56}) check(lockReason(q, r, false) != nullptr, "nr rows need the nr build");
+        check(!lockReason(q, 36, true) && lockReason(q, 37, true) && lockReason(q, 40, true), "enhanced method owns nr row");
+        check(lockReason(q, 42, true) && lockReason(q, 45, true), "nr off locks its settings");
+        q.nrEnhanced = 1;
+        check(!lockReason(q, 42, true) && !lockReason(q, 44, true) && !lockReason(q, 45, true) && lockReason(q, 46, true), "nr pre: guard and method usable, photometric rows locked");
+        q.nrPhotometric = 1;
+        check(!lockReason(q, 46, true) && !lockReason(q, 55, true) && lockReason(q, 53, true), "photometric pre");
+        q.nrEnhanced = 2; check(!lockReason(q, 53, true) && lockReason(q, 55, true), "photometric post");
+        q.route = 1; check(lockReason(q, 36, true) && !lockReason(q, 37, true) && lockReason(q, 42, true), "motor method row");
+        q.nrMotor = 1; check(!lockReason(q, 42, true) && lockReason(q, 45, true) && lockReason(q, 46, true), "motor keeps classic");
+        q.route = 2; check(!lockReason(q, 40, true) && lockReason(q, 37, true), "hybrid method row");
+        fc4menu::Settings dlaa{}; dlaa.route = 1;
+        check(lockReason(dlaa, 29, true) && !lockReason(dlaa, 36, true) && lockReason(dlaa, 37, true), "dlaa: route locked, enhanced nr row");
+        fc4menu::Settings off{}; off.mode = 5;
+        for (int r : {1, 16, 17, 29, 33, 36, 57}) check(lockReason(off, r, true) != nullptr, "mode off locks dlss rows");
+        for (int r : {0, 2, 3, 12, 13, 14, 26, 30}) check(!lockReason(off, r, true), "mode off keeps the others");
+        for (int r = 0; r < kRows; ++r) { const auto* w = lockReason(off, r, false); check(!w || (w[0] && std::wcslen(w) < 120), "short reasons"); }
+        check(aimDotSize(0, 2160) == 0 && aimDotSize(1, 2160) == 3 && aimDotSize(2, 1080) == 5 && aimDotSize(3, 2160) == 0, "aim dot sizes");
     }
     std::printf(failures ? "enhanced_menu_test failed\n" : "enhanced_menu_test passed\n");
     return failures ? 1 : 0;
