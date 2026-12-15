@@ -364,7 +364,8 @@ public:
             hr=transport_->setup(&createSR,this);if(FAILED(hr))return stop(hr);
             if(!modules(true))return stop(E_FAIL);
             first_=true;ready_=true;
-            if(nrEnabled_)note("hybrid_nr_hdr_guard active configurable=1 alpha_preserved=1 reset_only=1\r\n");
+            if(nrEnabled_)note(qualifyNr_&&!continuousNr_?"hybrid_nr_hdr_guard active configurable=1 alpha_preserved=1 reset_only=1\r\n":
+                "hybrid_nr_hdr_guard active configurable=1 alpha_preserved=1 history=continuous\r\n");
             if(photometric_)note(qualifyNr_?"hybrid_nr_photometric fixed_white=1 srgb_proxy=1 private_qualification_only\r\n":
                 "hybrid_nr_photometric fixed_white=1 srgb_proxy=1 live_experimental_reset_only\r\n");
             if(reduced_){char line[160];std::snprintf(line,sizeof(line),"hybrid_nr_reduced_post model=%ux%u display=%ux%u paired_residual=1\r\n",w_,h_,ow_,oh_);note(line);}
@@ -875,7 +876,11 @@ private:
             NVSDK_NGX_Parameter_SetD3d12Resource(map,"DLSSNR.Output",result);
             NVSDK_NGX_Parameter_SetUI(map,"DLSSNR.Enabled",1u);
             NVSDK_NGX_Parameter_SetUI(map,"DLSSNR.DepthInverted",1u);
-            NVSDK_NGX_Parameter_SetUI(map,"DLSSNR.Reset",(!continuousNr_||first_||in.reset)?1u:0u);
+            // Pass 278: live NR keeps its temporal history (reset on the first frame,
+            // camera cuts, pauses and setting changes). Resetting every frame made
+            // colours flicker in the 2026-12-15 trial. The private qualification
+            // keeps its reset-only mode unless it asks for continuous history.
+            NVSDK_NGX_Parameter_SetUI(map,"DLSSNR.Reset",((qualifyNr_&&!continuousNr_)||first_||in.reset)?1u:0u);
             NVSDK_NGX_Parameter_SetF(map,"DLSSNR.MVecScaleX",sx);
             NVSDK_NGX_Parameter_SetF(map,"DLSSNR.MVecScaleY",sy);
             if(photometric_)setModelTuning(map);
