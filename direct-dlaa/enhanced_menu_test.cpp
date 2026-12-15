@@ -16,7 +16,7 @@ int main() {
     using fc4menu::detail::Group;
     // Exercise every pair of persisted controls, including nonzero defaults.
     constexpr int maxValue[]{5,3,2,3,1,2,1,2,2,2,2,2,2,2,4,1,1,1,2,2,2,1,5,
-                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,5,6,3,1,4,4,4,5,4,4,4,1,2,1,1,2};
+                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,3,1,4,4,4,5,4,4,4,1,2,1,1,2,1,1};
     static_assert(sizeof(maxValue)/sizeof(int)==kRows && kRows<=64);
     for(int a=0;a<kRows;++a) for(int b=a+1;b<kRows;++b) {
         for(int x=0;x<=maxValue[a];++x) for(int y=0;y<=maxValue[b];++y) {
@@ -59,7 +59,8 @@ int main() {
     check(ourRow(0x7E27, &row) && row == 38, "Latewarp Enhanced");
     check(ourRow(0x7E28, &row) && row == 39, "Latewarp Motor");
     check(ourRow(0x7E3A, &row) && row == 57, "aim dot row");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E3B, &row) && !ourRow(0x48, &row), "game rows");
+    check(ourRow(0x7E3B, &row) && row == 58 && ourRow(0x7E3C, &row) && row == 59 && !ourRow(0x7E3D, &row), "Pass 283 exposure and sparks rows");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E3D, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -163,7 +164,7 @@ int main() {
     check(ourRow(0x7E2B,&row)&&row==42&&ourRow(0x7E2C,&row)&&row==43&&ourRow(0x7E2D,&row)&&row==44,"NR guard IDs");
     check(s.nrStrength==4&&s.nrLimit==6&&s.nrHighlights==2,"Pass 281 guard defaults");
     s=withValue(s,42,3);s=withValue(s,43,2);s=withValue(s,44,0);
-    check(s.nrStrength==3&&s.nrLimit==2&&s.nrHighlights==0&&withValue(s,42,6).nrStrength==3&&withValue(s,42,5).nrStrength==5&&withValue(s,43,7).nrLimit==2&&withValue(s,44,4).nrHighlights==0&&withValue(s,44,3).nrHighlights==3,"NR guard limits");
+    check(s.nrStrength==3&&s.nrLimit==2&&s.nrHighlights==0&&withValue(s,42,5).nrStrength==3&&withValue(s,43,7).nrLimit==2&&withValue(s,44,4).nrHighlights==0&&withValue(s,44,3).nrHighlights==3,"NR guard limits");
     check(withValue(s,43,4).nrLimit==4&&withValue(s,43,5).nrLimit==5&&withValue(s,43,6).nrLimit==6,"extended NR limits preserve row ID");
     s=withValue(s,43,6); // includes persisted 100% in round-trip below
     check(ourRow(0x7E2E,&row)&&row==45&&ourRow(0x7E32,&row)&&row==49,"photometric IDs");
@@ -216,7 +217,7 @@ int main() {
     }
     {   // Pass 279: locked rows follow the other current settings.
         fc4menu::Settings q{}; q.mode = 1;
-        check(!lockReason(q, 1, false) && !lockReason(q, 29, false) && !lockReason(q, 57, false), "quality: preset, route, dot usable");
+        check(!lockReason(q, 1, false) && !lockReason(q, 29, false) && !lockReason(q, 57, false) && !lockReason(q, 58, false) && !lockReason(q, 59, false), "quality: preset, route, dot, exposure, sparks usable");
         check(lockReason(q, 27, true) && lockReason(q, 28, true), "hdr rows need dx12");
         q.dx12 = 1; check(!lockReason(q, 27, true) && lockReason(q, 28, true), "hdr white needs hdr");
         q.hdr = 1; check(!lockReason(q, 28, true), "hdr white usable");
@@ -231,12 +232,15 @@ int main() {
         q.nrPhotometric = 0;
         q.nrEnhanced = 2; check(!lockReason(q, 53, true) && lockReason(q, 55, true), "photometric post");
         q.route = 1; check(lockReason(q, 36, true) && !lockReason(q, 37, true) && lockReason(q, 42, true), "motor method row");
+        check(lockReason(q, 58, true) && lockReason(q, 59, true), "Pass 283: motor (SDR) locks exposure and sparks");
         q.nrMotor = 1; check(!lockReason(q, 42, true) && lockReason(q, 45, true) && !lockReason(q, 46, true) && lockReason(q, 50, true), "motor keeps classic, model rows usable");
         q.route = 2; check(!lockReason(q, 40, true) && lockReason(q, 37, true), "hybrid method row");
+        check(lockReason(q, 58, true) && !lockReason(q, 59, true), "Pass 283: hybrid keeps DLSS auto exposure");
         fc4menu::Settings dlaa{}; dlaa.route = 1;
         check(lockReason(dlaa, 29, true) && !lockReason(dlaa, 36, true) && lockReason(dlaa, 37, true), "dlaa: route locked, enhanced nr row");
         fc4menu::Settings off{}; off.mode = 5;
-        for (int r : {1, 16, 17, 29, 33, 36, 57}) check(lockReason(off, r, true) != nullptr, "mode off locks dlss rows");
+        for (int r : {1, 16, 17, 29, 33, 36, 58, 59}) check(lockReason(off, r, true) != nullptr, "mode off locks dlss rows");
+        check(!lockReason(off, 57, true), "Pass 283: aim dot in mode off");
         for (int r : {0, 2, 3, 12, 13, 14, 26, 30}) check(!lockReason(off, r, true), "mode off keeps the others");
         for (int r = 0; r < kRows; ++r) { const auto* w = lockReason(off, r, false); check(!w || (w[0] && std::wcslen(w) < 120), "short reasons"); }
         check(aimDotSize(0, 2160) == 0 && aimDotSize(1, 2160) == 3 && aimDotSize(2, 1080) == 5 && aimDotSize(3, 2160) == 0, "aim dot sizes");
