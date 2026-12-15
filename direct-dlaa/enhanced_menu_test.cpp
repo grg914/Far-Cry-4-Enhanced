@@ -16,7 +16,7 @@ int main() {
     using fc4menu::detail::Group;
     // Exercise every pair of persisted controls, including nonzero defaults.
     constexpr int maxValue[]{5,3,2,3,1,2,1,2,2,2,2,2,2,2,4,1,1,1,2,2,2,1,5,
-                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,2,1,4,4,4,5,4,4,4,1,2,1,1,2};
+                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,3,1,4,4,4,5,4,4,4,1,2,1,1,2};
     static_assert(sizeof(maxValue)/sizeof(int)==kRows && kRows<=64);
     for(int a=0;a<kRows;++a) for(int b=a+1;b<kRows;++b) {
         for(int x=0;x<=maxValue[a];++x) for(int y=0;y<=maxValue[b];++y) {
@@ -161,21 +161,23 @@ int main() {
     s = withValue(s, 40, 2);s = withValue(s, 41, 1);
     check(ourRow(0x7E29,&row)&&row==40&&ourRow(0x7E2A,&row)&&row==41&&s.nrHybrid==2&&s.latewarpHybrid==1,"hybrid preferences");
     check(ourRow(0x7E2B,&row)&&row==42&&ourRow(0x7E2C,&row)&&row==43&&ourRow(0x7E2D,&row)&&row==44,"NR guard IDs");
-    check(s.nrStrength==1&&s.nrLimit==1&&s.nrHighlights==1,"T86 defaults");
+    check(s.nrStrength==4&&s.nrLimit==6&&s.nrHighlights==2,"Pass 281 guard defaults");
     s=withValue(s,42,3);s=withValue(s,43,2);s=withValue(s,44,0);
-    check(s.nrStrength==3&&s.nrLimit==2&&s.nrHighlights==0&&withValue(s,42,5).nrStrength==3&&withValue(s,43,7).nrLimit==2&&withValue(s,44,3).nrHighlights==0,"NR guard limits");
+    check(s.nrStrength==3&&s.nrLimit==2&&s.nrHighlights==0&&withValue(s,42,5).nrStrength==3&&withValue(s,43,7).nrLimit==2&&withValue(s,44,4).nrHighlights==0&&withValue(s,44,3).nrHighlights==3,"NR guard limits");
     check(withValue(s,43,4).nrLimit==4&&withValue(s,43,5).nrLimit==5&&withValue(s,43,6).nrLimit==6,"extended NR limits preserve row ID");
     s=withValue(s,43,6); // includes persisted 100% in round-trip below
     check(ourRow(0x7E2E,&row)&&row==45&&ourRow(0x7E32,&row)&&row==49,"photometric IDs");
-    check(s.nrPhotometric==0&&s.nrModelIntensity==4&&s.nrModelStructure==4&&s.nrModelTone==0&&s.nrModelSkin==0,"legacy model defaults");
+    check(s.nrPhotometric==0&&s.nrModelIntensity==4&&s.nrModelStructure==2&&s.nrModelTone==3&&s.nrModelSkin==0,"Pass 281 model defaults");
     s=withValue(withValue(withValue(withValue(withValue(s,45,1),46,3),47,2),48,1),49,5);
     check(s.nrPhotometric==1&&s.nrModelIntensity==3&&s.nrModelStructure==2&&s.nrModelTone==1&&s.nrModelSkin==5,"independent model choices");
     check(ourRow(0x7E33,&row)&&row==50&&ourRow(0x7E35,&row)&&row==52,"photo transfer IDs");
-    check(s.nrWhitePoint==0&&s.nrDetailTransfer==4&&s.nrColorTransfer==4,"legacy photo defaults");
-    s=withValue(withValue(withValue(s,50,1),51,3),52,0);
+    check(s.nrWhitePoint==1&&s.nrDetailTransfer==4&&s.nrColorTransfer==4,"Pass 281 photo defaults");
+    s=withValue(withValue(withValue(s,50,0),51,3),52,0);
+    s=withValue(s,50,1);
     check(s.nrWhitePoint==1&&s.nrDetailTransfer==3&&s.nrColorTransfer==0,"independent photo controls");
-    check(ourRow(0x7E36,&row)&&row==53&&s.nrResolution==0,"NR work extent ID/default");
-    s=withValue(s,53,1);check(s.nrResolution==1,"NR work extent independent");
+    check(ourRow(0x7E36,&row)&&row==53&&s.nrResolution==1,"NR work extent ID/default");
+    s=withValue(s,53,0);check(s.nrResolution==0,"NR work extent independent");
+    s=withValue(s,53,1);
     check(ourRow(0x7E37,&row)&&row==54&&s.nrModelPreset==0,"NR preset ID/default");
     s=withValue(s,54,2);check(s.nrModelPreset==2,"NR preset persists");
     check(ourRow(0x7E38,&row)&&row==55&&ourRow(0x7E39,&row)&&row==56,"NR execution IDs");
@@ -192,7 +194,7 @@ int main() {
         const char old[] = "dlss_route=1\n";
         fc4menu::Settings migrated{};
         check(parseSettings(old, sizeof(old)-1, migrated)==1 && migrated.route==1 &&
-            migrated.nrEnhanced==0 && migrated.nrMotor==0 && migrated.latewarpEnhanced==0 && migrated.latewarpMotor==0 && migrated.nrHybrid==0 && migrated.latewarpHybrid==0 && migrated.nrStrength==1 && migrated.nrLimit==1 && migrated.nrHighlights==1, "legacy INI defaults NR and Latewarp off, safe guard");
+            migrated.nrEnhanced==0 && migrated.nrMotor==0 && migrated.latewarpEnhanced==0 && migrated.latewarpMotor==0 && migrated.nrHybrid==0 && migrated.latewarpHybrid==0 && migrated.nrStrength==4 && migrated.nrLimit==6 && migrated.nrHighlights==2, "legacy INI defaults NR and Latewarp off, Pass 281 guard");
     }
     // Every row independently round-trips, so schema order swaps are caught.
     for (int i = 0; i < kRows; ++i) {
@@ -223,12 +225,13 @@ int main() {
         check(!lockReason(q, 36, true) && lockReason(q, 37, true) && lockReason(q, 40, true), "enhanced method owns nr row");
         check(lockReason(q, 42, true) && lockReason(q, 45, true), "nr off locks its settings");
         q.nrEnhanced = 1;
-        check(!lockReason(q, 42, true) && !lockReason(q, 44, true) && !lockReason(q, 45, true) && lockReason(q, 46, true), "nr pre: guard and method usable, photometric rows locked");
-        q.nrPhotometric = 1;
-        check(!lockReason(q, 46, true) && !lockReason(q, 55, true) && lockReason(q, 53, true), "photometric pre");
+        check(!lockReason(q, 42, true) && !lockReason(q, 44, true) && !lockReason(q, 45, true) && !lockReason(q, 46, true) && !lockReason(q, 54, true), "nr pre: guard, method, model usable");
+        check(!lockReason(q, 50, true) && !lockReason(q, 55, true) && lockReason(q, 53, true), "photometric (auto) pre");
+        q.nrPhotometric = 1; check(lockReason(q, 50, true) && !lockReason(q, 47, true), "classic locks photometric rows only");
+        q.nrPhotometric = 0;
         q.nrEnhanced = 2; check(!lockReason(q, 53, true) && lockReason(q, 55, true), "photometric post");
         q.route = 1; check(lockReason(q, 36, true) && !lockReason(q, 37, true) && lockReason(q, 42, true), "motor method row");
-        q.nrMotor = 1; check(!lockReason(q, 42, true) && lockReason(q, 45, true) && lockReason(q, 46, true), "motor keeps classic");
+        q.nrMotor = 1; check(!lockReason(q, 42, true) && lockReason(q, 45, true) && !lockReason(q, 46, true) && lockReason(q, 50, true), "motor keeps classic, model rows usable");
         q.route = 2; check(!lockReason(q, 40, true) && lockReason(q, 37, true), "hybrid method row");
         fc4menu::Settings dlaa{}; dlaa.route = 1;
         check(lockReason(dlaa, 29, true) && !lockReason(dlaa, 36, true) && lockReason(dlaa, 37, true), "dlaa: route locked, enhanced nr row");

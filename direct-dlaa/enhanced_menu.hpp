@@ -58,18 +58,18 @@ struct Settings {
     int latewarpMotor{0};    // independent, default off
     int nrHybrid{0}; // independent third method: off, pre, post
     int latewarpHybrid{0}; // independent Frame Warp preference
-    int nrStrength{1}; // 0/25/50/75/100 percent, live
-    int nrLimit{1}; // 5/10/20/40/60/80/100 percent RGB edit bound, live
-    int nrHighlights{1}; // strong / standard / light, live
-    int nrPhotometric{0}; // 0 legacy, 1 experimental HDR proxy, restart
+    int nrStrength{4}; // 0/25/50/75/100 percent, live
+    int nrLimit{6}; // 5/10/20/40/60/80/100 percent RGB edit bound, live
+    int nrHighlights{2}; // strong / standard / light / none (Pass 281), live
+    int nrPhotometric{0}; // Pass 281: 0 auto (sRGB proxy on HDR scenes), 1 classic forced, restart
     int nrModelIntensity{4}; // 0..100%, live in photometric mode
-    int nrModelStructure{4};
-    int nrModelTone{0};
+    int nrModelStructure{2};
+    int nrModelTone{3};
     int nrModelSkin{0}; // auto, then 0..100%
-    int nrWhitePoint{0}; // fixed 1, auto, fixed .5 / 2 / 4
+    int nrWhitePoint{1}; // fixed 1, auto, fixed .5 / 2 / 4
     int nrDetailTransfer{4}; // luminance contribution 0..100%
     int nrColorTransfer{4}; // chroma contribution 0..100%
-    int nrResolution{0}; // 0 placement native, 1 render extent on photometric Post-SR
+    int nrResolution{1}; // 0 placement native, 1 render extent on photometric Post-SR
     int nrModelPreset{0}; // Auto, Original, Optimized FP8 (request)
     int nrDeferredPre{0}; // keep original SR input, apply NR residual after SR
     int nrPasses{0}; // one or two independent model instances

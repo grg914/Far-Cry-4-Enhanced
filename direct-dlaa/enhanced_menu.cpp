@@ -104,7 +104,7 @@ constexpr SettingField kFields[] = {
     {"latewarp_hybrid", &Settings::latewarpHybrid, 1},
     {"nr_strength", &Settings::nrStrength, 4},
     {"nr_limit", &Settings::nrLimit, 6},
-    {"nr_highlights", &Settings::nrHighlights, 2},
+    {"nr_highlights", &Settings::nrHighlights, 3},
     {"nr_photometric", &Settings::nrPhotometric, 1},
     {"nr_model_intensity", &Settings::nrModelIntensity, 4},
     {"nr_model_structure", &Settings::nrModelStructure, 4},
@@ -264,9 +264,11 @@ const wchar_t* lockReason(const Settings& s, int row, bool nrBuild) noexcept {
     const int nr = fc4nr::methodPreference(s.mode, s.route, {s.nrEnhanced, s.nrMotor, s.nrHybrid});
     if (nr < 1 || nr > 2) return L"NR désactivé pour la méthode actuelle";
     if (row <= 44) return nullptr;
-    if (method == 1) return L"la méthode Moteur garde le rendu NR Classique";
+    // Pass 281: model tuning and preset apply to every NR method.
+    if ((row >= 46 && row <= 49) || row == 54) return nullptr;
+    if (method == 1) return L"Moteur : image déjà en SDR, rendu NR Classique";
     if (row == 45) return nullptr;
-    if (!s.nrPhotometric) return L"demande la méthode de rendu NR Photométrique";
+    if (s.nrPhotometric) return L"demande la méthode de rendu NR Auto (photométrique)";
     if (row == 53) return nr == 2 ? nullptr : L"Post-SR seulement";
     if (row == 55) return nr == 1 ? nullptr : L"Pre-SR seulement";
     return nullptr;
@@ -500,8 +502,8 @@ const wchar_t* const kRoute[] = {L"Enhanced (qualit\u00e9 maxi)", L"Moteur (plus
 const wchar_t* const kNrRequest[] = {L"D\u00e9sactiv\u00e9", L"Pre-SR (exp\u00e9rimental)", L"Post-SR (exp\u00e9rimental)"};
 const wchar_t* const kNrStrength[]={L"0 %",L"25 %",L"50 %",L"75 %",L"100 %"};
 const wchar_t* const kNrLimit[]={L"5 %",L"10 %",L"20 %",L"40 %",L"60 %",L"80 %",L"100 %"};
-const wchar_t* const kNrHighlights[]={L"Forte",L"Standard",L"L\u00e9g\u00e8re"};
-const wchar_t* const kNrMethod[]={L"Classique",L"Photom\u00e9trique (exp\u00e9rimental)"};
+const wchar_t* const kNrHighlights[]={L"Forte",L"Standard",L"L\u00e9g\u00e8re",L"Aucune"};
+const wchar_t* const kNrMethod[]={L"Auto (photom\u00e9trique en HDR)",L"Classique (ancien)"};
 const wchar_t* const kNrSkin[]={L"Auto",L"0 %",L"25 %",L"50 %",L"75 %",L"100 %"};
 const wchar_t* const kNrDeferred[]={L"Direct",L"Diff\u00e9r\u00e9 (exp\u00e9rimental)"};
 const wchar_t* const kNrPasses[]={L"1 passe",L"2 passes (exp\u00e9rimental)"};
@@ -604,19 +606,19 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 42,L"DLSS NR - intensit\u00e9",
         L"M\u00e9lange du r\u00e9sultat NR avec l'image de r\u00e9f\u00e9rence. 0 % suspend l'inf\u00e9rence NR sans relancer le jeu. Commun aux trois m\u00e9thodes si NR actif.",kNrStrength,5,gShown.nrStrength);
     addSelector(kFirstIndex + 43,L"DLSS NR - limite de variation",
-        L"Borne maximale de correction RGB, r\u00e9duite ensemble pour limiter les changements de teinte. 10 % recommand\u00e9. 60-100 % exp\u00e9rimental. La protection lumineuse reste ind\u00e9pendante.",kNrLimit,7,gShown.nrLimit);
+        L"Borne maximale de correction RGB, r\u00e9duite ensemble pour limiter les changements de teinte. 100 % recommand\u00e9 (effet complet du mod\u00e8le). La protection lumineuse reste ind\u00e9pendante.",kNrLimit,7,gShown.nrLimit);
     addSelector(kFirstIndex + 44,L"DLSS NR - protection lumineuse",
-        L"Att\u00e9nue les corrections pr\u00e8s des hautes lumi\u00e8res natives et des hautes lumi\u00e8res produites par NR. Ne change pas la limite de variation. Protection toujours active.",kNrHighlights,3,gShown.nrHighlights);
+        L"Att\u00e9nue les corrections pr\u00e8s des hautes lumi\u00e8res natives et des hautes lumi\u00e8res produites par NR. Ne change pas la limite de variation. Aucune : pas de protection.",kNrHighlights,4,gShown.nrHighlights);
     addSelector(kFirstIndex + 45,L"DLSS NR - m\u00e9thode de rendu",
-        L"Classique ou nouveau proxy sRGB avec recomposition HDR. Exp\u00e9rimental, Enhanced/Hybride, NR Pre/Post actif. Moteur conserve Classique. Relance requise.",kNrMethod,2,gShown.nrPhotometric);
+        L"Auto : la sc\u00e8ne HDR est convertie en image affichable (sRGB) pour le mod\u00e8le, puis le r\u00e9sultat est remis en HDR. Classique : ancienne entr\u00e9e HDR brute, effet presque invisible. Relance requise.",kNrMethod,2,gShown.nrPhotometric);
     addSelector(kFirstIndex + 46,L"DLSS NR - intensit\u00e9 du mod\u00e8le",
-        L"Intensit\u00e9 interne du r\u00e9seau en mode photom\u00e9trique. Distincte du m\u00e9lange final. Relance requise.",kNrStrength,5,gShown.nrModelIntensity);
+        L"Intensit\u00e9 interne du r\u00e9seau. Distincte du m\u00e9lange final. 100 % recommand\u00e9. Relance requise.",kNrStrength,5,gShown.nrModelIntensity);
     addSelector(kFirstIndex + 47,L"DLSS NR - structure locale",
-        L"Force de la structure locale du mod\u00e8le photom\u00e9trique. Relance requise.",kNrStrength,5,gShown.nrModelStructure);
+        L"D\u00e9tails fins : occlusion, reflets, diffusion sous la peau. 50 % recommand\u00e9. Relance requise.",kNrStrength,5,gShown.nrModelStructure);
     addSelector(kFirstIndex + 48,L"DLSS NR - tonalit\u00e9 locale",
-        L"Force de la tonalit\u00e9 locale du mod\u00e8le photom\u00e9trique. Relance requise.",kNrStrength,5,gShown.nrModelTone);
+        L"\u00c9clairage et couleurs (visages, mati\u00e8res). 0 % garde les couleurs du jeu : presque aucun effet visible. 75 % recommand\u00e9. Relance requise.",kNrStrength,5,gShown.nrModelTone);
     addSelector(kFirstIndex + 49,L"DLSS NR - d\u00e9tails de la peau",
-        L"Structure de la peau, Auto ou intensit\u00e9 explicite. Mode photom\u00e9trique, effet du pilote encore exp\u00e9rimental. Relance requise.",kNrSkin,6,gShown.nrModelSkin);
+        L"Structure de la peau et des visages, Auto ou intensit\u00e9 explicite. Relance requise.",kNrSkin,6,gShown.nrModelSkin);
     addSelector(kFirstIndex + 50,L"DLSS NR - exposition du mod\u00e8le",
         L"Point blanc du proxy photom\u00e9trique. Auto mesure la luminance sur GPU, sans modifier l'exposition du jeu. Auto exp\u00e9rimental, en direct.",kNrWhite,5,gShown.nrWhitePoint);
     addSelector(kFirstIndex + 51,L"DLSS NR - transfert de d\u00e9tails",
@@ -626,7 +628,7 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 53,L"DLSS NR - r\u00e9solution du mod\u00e8le",
         L"Post-SR photom\u00e9trique : calcule le NR \u00e0 la r\u00e9solution du rendu, conserve la sortie DLSS et agrandit seulement sa correction. Pre-SR conserve sa taille native. Relance requise.",kNrResolution,2,gShown.nrResolution);
     addSelector(kFirstIndex + 54,L"DLSS NR - mod\u00e8le neuronal",
-        L"Demande de preset NGX Auto / Original / Optimized FP8. Photom\u00e9trique, disponibilit\u00e9 et effet \u00e0 qualifier. Relance requise.",kNrModelPreset,3,gShown.nrModelPreset);
+        L"Demande de preset NGX Auto / Original / Optimized FP8. Relance requise.",kNrModelPreset,3,gShown.nrModelPreset);
     addSelector(kFirstIndex + 55,L"DLSS NR - application Pre-SR",
         L"Diff\u00e9r\u00e9 : le DLSS re\u00e7oit la sc\u00e8ne originale; seul le r\u00e9sidu NR est appliqu\u00e9 ensuite. Photom\u00e9trique Pre-SR. Relance requise.",kNrDeferred,2,gShown.nrDeferredPre);
     addSelector(kFirstIndex + 56,L"DLSS NR - nombre de passes",

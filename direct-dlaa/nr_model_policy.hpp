@@ -38,7 +38,10 @@ constexpr bool nrTransferActive(bool photo,std::uint32_t p) noexcept {
 }
 // The Moteur scene is already display-referred, not a verified linear
 // HDR source. Never silently apply the HDR encoder to that route.
-constexpr bool nrPhotometricAllowed(int requested,bool ldr) noexcept {return requested==1&&!ldr;}
+// Pass 281: 0 = Auto (photometric proxy whenever the scene is HDR), 1 = force
+// the old Classic input. Classic fed linear HDR straight to the model, which
+// expects a display-referred frame: the 2026-12-15 trials saw no change.
+constexpr bool nrPhotometricAllowed(int requested,bool ldr) noexcept {return requested==0&&!ldr;}
 constexpr unsigned nrModelPresetValue(int requested,bool photo) noexcept {return photo&&requested>=0&&requested<=2?unsigned(requested):0u;}
 constexpr bool nrDeferredPreAllowed(int requested,bool photo,bool post) noexcept {return requested==1&&photo&&!post;}
 constexpr unsigned nrPassCount(int requested,bool photo) noexcept {return photo&&requested==1?2u:1u;}

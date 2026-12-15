@@ -179,6 +179,7 @@ public:
     // If work was submitted and retirement is uncertain, quarantine the
     // entire owner including held caller resources until process exit.
     static void destroy(HybridTransport*& p) noexcept {
+        if(p&&p->pending_)p->settle();
         if(p&&!p->inFlight_&&!p->warpPending_)delete p;
         p=nullptr;
     }
@@ -215,8 +216,11 @@ public:
     }
     ID3D12Device* device12() const noexcept {return opened_&&!terminal_?device12_.Get():nullptr;}
     bool terminal() const noexcept {return terminal_;}
-    bool retired() const noexcept {return !warpPending_&&srRetired();}
-    bool srRetired() const noexcept {
+    bool retired() noexcept {return !warpPending_&&srRetired();}
+    // Pass 281: a deferred SR/NR frame is retired here, on the owner thread,
+    // before anything may reuse its allocator, descriptors or surfaces.
+    bool srRetired() noexcept {
+        if(pending_&&FAILED(settle()))return false;
         return opened_&&!terminal_&&!inFlight_&&GetCurrentThreadId()==thread_&&
             controlFence_->GetCompletedValue()==controlTick_&&
             from11_.eleven->GetCompletedValue()==2*serial_&&from12_.twelve->GetCompletedValue()==serial_&&
@@ -242,6 +246,7 @@ public:
     // Feature creation can record GPU commands. Retire each creation on
     // a separate private fence before any frame is recorded. No D3D11 work.
     HRESULT setup(Recorder record,void* owner) noexcept {
+        if(pending_&&FAILED(settle()))return E_FAIL;
         if(!opened_||terminal_||inFlight_||warpPending_||!record||GetCurrentThreadId()!=thread_||controlTick_==UINT64_MAX-1)return E_INVALIDARG;
         if(controlFence_->GetCompletedValue()!=controlTick_||from11_.eleven->GetCompletedValue()!=2*serial_||
            from12_.twelve->GetCompletedValue()!=serial_||FAILED(device12_->GetDeviceRemovedReason())||
@@ -310,13 +315,30 @@ public:
         if(FAILED(hr=context4_->Wait(from12_.eleven.Get(),result)))return fail(hr);
         context_->CopyResource(in.output,surfaces_[3].eleven.Get());
         if(FAILED(hr=context4_->Signal(from11_.eleven.Get(),retiredValue)))return fail(hr);
-        context_->Flush();
+        // Pass 281: no CPU wait in a normal frame. The waits above order both
+        // GPUs; the CPU only waits before reusing this frame's storage (next
+        // run, setup, resize). Waiting here stalled the CPU until the GPU had
+        // finished the whole frame so far, every frame: 115 -> 50 fps in the
+        // 2026-12-15 trial with NR off. Audit frames stay synchronous.
+        pending_=true;
+        if(deferRetirement_&&!audit)return S_OK;
+        return settle();
+    }
+    // Exactly one SR/NR frame may be pending. Retire it (bounded wait).
+    HRESULT settle() noexcept {
+        if(!pending_)return S_OK;
+        if(terminal_||GetCurrentThreadId()!=thread_)return E_FAIL;
+        const UINT64 result=serial_+1,retiredValue=2*serial_+2;
+        pending_=false;
+        if(from11_.eleven->GetCompletedValue()!=retiredValue)context_->Flush();
         if(!bounded(from11_.eleven.Get(),retiredValue)||from12_.twelve->GetCompletedValue()!=result||
            FAILED(device11_->GetDeviceRemovedReason())||FAILED(device12_->GetDeviceRemovedReason()))return fail(E_FAIL);
         ++serial_;inFlight_=false;
         for(auto& p:held_)p.Reset();
         return S_OK;
     }
+    void setDeferredRetirement(bool on) noexcept {deferRetirement_=on;}
+    bool deferredPending() const noexcept {return pending_;}
     UINT64 auditedPixels() const noexcept {return auditedPixels_;}
 
 private:
@@ -484,6 +506,6 @@ private:
     Ptr<R12> auditReadback_;Ptr<ID3D12DescriptorHeap> auditCpu_,auditGpu_;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT auditLayout_{};SIZE_T auditBytes_{};UINT64 auditedPixels_{};
     UINT w_{},h_{},ow_{},oh_{};DWORD thread_{};UINT64 serial_{};
-    bool opened_{},terminal_{},inFlight_{};
+    bool opened_{},terminal_{},inFlight_{},pending_{},deferRetirement_{};
 };
 }

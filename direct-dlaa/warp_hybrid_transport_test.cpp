@@ -103,6 +103,26 @@ int main() {
         for(UINT y=0;y<64;++y)same&=std::memcmp(static_cast<unsigned char*>(m.pData)+y*m.RowPitch,pixels.data()+y*64*4,64*8)==0;
         c->Unmap(stage.Get(),0);if(!same)return 1;
     }
+    // Pass 281: deferred retirement. No CPU wait inside run(); the next run
+    // (or retired()) settles the pending frame. GPU order keeps every output.
+    p->setDeferredRetirement(true);
+    for(unsigned frame=0;frame<24;++frame){
+        for(size_t i=0;i<pixels.size();++i)pixels[i]=static_cast<unsigned short>(0x3400+((i+frame*29)%1024));
+        c->UpdateSubresource(in.color,0,nullptr,pixels.data(),64*8,0);
+        const bool split=frame%2==1;
+        if(FAILED(p->run(c.Get(),in,split?produce:copy,&pair,split?consume:nullptr,false))||p->terminal())return 1;
+        if(!p->deferredPending())return 1; // nothing waited on the CPU
+        if(frame%4==3)continue; // two runs back to back: run settles the previous frame
+        c->CopyResource(stage.Get(),in.output);
+        D3D11_MAPPED_SUBRESOURCE m{};if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&m)))return 1;
+        bool same=true;
+        for(UINT y=0;y<64;++y)same&=std::memcmp(static_cast<unsigned char*>(m.pData)+y*m.RowPitch,pixels.data()+y*64*4,64*8)==0;
+        c->Unmap(stage.Get(),0);if(!same)return 1;
+    }
+    if(!p->retired()||p->deferredPending())return 1;
+    if(FAILED(p->run(c.Get(),in,copy,&pair,nullptr,true))||p->deferredPending()||p->auditedPixels()!=64*64)return 1; // audit stays synchronous
+    p->setDeferredRetirement(false);
+    std::puts("hybrid transport deferred retirement passed");
     if(FAILED(p->setup(setup,&creates))||creates!=3||!p->retired())return 1;
     // Display-format warp shares the SAME D3D12 device/queue/fences;
     // synthetic copy only, no SDK or latency claim.

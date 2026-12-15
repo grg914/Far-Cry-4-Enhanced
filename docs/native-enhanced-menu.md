@@ -901,6 +901,47 @@ next frame only, so the first shot showed one 1440p frame.
 - `frame_miss` adds `anchor_rts`, `target_ambiguous`, `learned`;
   `anchor_adopted` adds `why` and `fs`.
 
+## Pass 281 — NR visible and without the per-frame CPU wait (2026-12-15)
+
+Owner trials on 2ace671 / b941dde: NR changed nothing visible; NR off (hybrid
+backend still active) 50 fps, NR on 35 fps, native route ~115 fps.
+
+Causes found in the code:
+
+- Classic NR fed the scene's linear HDR values straight to the model. DLSS 5
+  is the last stage of a frame and expects a display-referred image.
+- The guard then dropped most of what was left: per channel the edit was
+  bounded to `limit x reference` (dark pixels could barely change) and pixels
+  whose 3x3 peak reached 1.0 (linear) passed through untouched (fade from 0.5).
+- No model tuning was sent on Classic (`creation_tuning=0`): the menu values
+  had no effect. Our default local tone was 0, which keeps the game's colours
+  (NVIDIA: tone 0 shows the exact rendered colours), so lighting and faces
+  could not change even on the photometric path.
+- `HybridTransport::run` waited on the CPU, every frame, until the GPU had
+  finished the whole frame so far (D3D11 -> D3D12 -> D3D11 round trip). The
+  CPU could not prepare the next frame while the GPU worked.
+
+Changes:
+
+- `nr_photometric` 0 now means Auto: the sRGB proxy (with HDR recomposition)
+  whenever the scene is HDR; 1 forces the old Classic input. Moteur (scene
+  already SDR) keeps Classic.
+- Model tuning and preset are sent on every NR method; the create log prints
+  them. New defaults: intensity 100 %, local structure 50 %, local tone 75 %,
+  skin Auto, guard strength 100 %, limit 100 %, highlight protection light
+  (new choice "Aucune"), white point Auto, Post-SR at render resolution.
+- Deferred retirement: a normal frame returns after queueing both GPUs' waits;
+  the next `run` / `setup` / `resize` (or `retired()`) settles it with the
+  same bounded fence wait. Audit and qualification frames stay synchronous.
+  WARP test `warp_hybrid_transport_test` checks 24 deferred frames.
+
+## Pass 280 — mod CPU cost (2026-12-15)
+
+- Mapped constant buffers: a 16-entry table instead of `unordered_map`
+  (no allocation or hashing per Map/Unmap).
+- `mayHoldSize`: SSE2 scan, 4 words at a time (equivalence-tested against the
+  scalar version on 200k random buffers).
+
 ## Pass 279 — locked rows, aim dot (2026-12-15)
 
 Owner's requests: rows that cannot work with the options already chosen are

@@ -323,7 +323,7 @@ struct NrHdrGuard12 {
 class HybridPreBackend final:public Backend {
 public:
     explicit HybridPreBackend(bool ldr,bool post=false,bool nr=true,bool qualify=false,bool continuous=false,bool photo=false,bool reduced=false,unsigned modelPreset=0,bool deferred=false,unsigned passes=1) noexcept:
-        qualifyNr_(qualify),continuousNr_(qualify&&continuous),photometric_(photo&&!ldr&&nr),reduced_(reduced&&photo&&!ldr&&nr&&post&&!qualify),deferred_(deferred&&photo&&!ldr&&nr&&!post),modelPreset_(nrModelPresetValue(int(modelPreset),photo&&!ldr&&nr)),passes_(photo&&!ldr&&nr&&passes==2?2u:1u),ldr_(ldr),post_(post),nrEnabled_(nr){}
+        qualifyNr_(qualify),continuousNr_(qualify&&continuous),photometric_(photo&&!ldr&&nr),reduced_(reduced&&photo&&!ldr&&nr&&post&&!qualify),deferred_(deferred&&photo&&!ldr&&nr&&!post),modelPreset_(nrModelPresetValue(int(modelPreset),nr)),passes_(photo&&!ldr&&nr&&passes==2?2u:1u),ldr_(ldr),post_(post),nrEnabled_(nr){}
     // Process-lifetime owner. Never switch to the native backend or re-init
     // another NGX session after uncertain create/evaluate/retirement.
     HRESULT prepare(ID3D11DeviceContext* c,UINT w,UINT h,UINT ow,UINT oh) noexcept override {
@@ -344,6 +344,8 @@ public:
                 attempted_=true;context_=c;
                 transport_=HybridTransport::create();if(!transport_)return stop(E_OUTOFMEMORY);
                 const auto opened=transport_->open(c,w,h,ow,oh);if(FAILED(opened))return stop(opened);
+                // Pass 281: no per-frame CPU wait (qualification stays synchronous).
+                transport_->setDeferredRetirement(!qualifyNr_);
                 if(!init(c))return stop(E_FAIL);
                 session_=true;
             }
@@ -406,7 +408,9 @@ public:
             // Retire its separate slot before the next warp preparation.
             if(transport_->pollWarp()!=S_OK)return stop(E_FAIL);
             if(photometric_&&runNr()){
-                if(!transport_->retired()||!nrWhite_||!nrWhiteHistory_)return stop(E_FAIL);
+                // Pass 281: a CPU pointer swap. The next frame records its
+                // meter only after this frame has retired (transport settle).
+                if(transport_->terminal()||!nrWhite_||!nrWhiteHistory_)return stop(E_FAIL);
                 nrWhite_.Swap(nrWhiteHistory_);whiteHistoryValid_=true;
             }
             if(qualifyNr_&&(!transport_->retired()||!auditRawNr(effective.reset||first_)))return stop(E_FAIL);
@@ -746,13 +750,14 @@ private:
             NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Width",b.modelWidth());NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Height",b.modelHeight());
             NVSDK_NGX_Parameter_SetUI(p,NVSDK_NGX_Parameter_CreationNodeMask,1u);
             NVSDK_NGX_Parameter_SetUI(p,NVSDK_NGX_Parameter_VisibilityNodeMask,1u);
-            if(b.photometric_){
-                NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Hint.Render.Preset",b.modelPreset_);
-                b.setModelTuning(p);
-            }
+            // Pass 281: tuning on every NR method. Classic (Moteur) had none, so the
+            // driver ran with its own defaults whatever the menu showed.
+            NVSDK_NGX_Parameter_SetUI(p,"DLSSNR.Hint.Render.Preset",b.modelPreset_);
+            b.setModelTuning(p);
             const auto result=NVSDK_NGX_D3D12_CreateFeature(list,NVSDK_NGX_Feature_Reserved18,p,&b.nr_);
-            char line[160];std::snprintf(line,sizeof(line),"hybrid_nr_model_create preset_requested=%u result=0x%08x creation_tuning=%u\r\n",
-                b.modelPreset_,unsigned(result),b.photometric_?1u:0u);note(line);
+            const auto t=nrModelTuning(b.modelSnapshot_);
+            char line[240];std::snprintf(line,sizeof(line),"hybrid_nr_model_create preset_requested=%u result=0x%08x creation_tuning=1 intensity=%.2f structure=%.2f tone=%.2f skin=%.2f photometric=%d model=%ux%u\r\n",
+                b.modelPreset_,unsigned(result),double(t.intensity),double(t.structure),double(t.tone),double(t.skin),int(b.photometric_),b.modelWidth(),b.modelHeight());note(line);
             return ok(result)&&b.nr_&&b.modules(true)?S_OK:E_FAIL;
         }catch(...){return E_FAIL;}
     }
@@ -883,7 +888,7 @@ private:
             NVSDK_NGX_Parameter_SetUI(map,"DLSSNR.Reset",((qualifyNr_&&!continuousNr_)||first_||in.reset)?1u:0u);
             NVSDK_NGX_Parameter_SetF(map,"DLSSNR.MVecScaleX",sx);
             NVSDK_NGX_Parameter_SetF(map,"DLSSNR.MVecScaleY",sy);
-            if(photometric_)setModelTuning(map);
+            setModelTuning(map);
             probeRegions(map,nw,nh);
             if(!ok(NVSDK_NGX_D3D12_EvaluateFeature(list,feature,map,nullptr))||!modules(true))return false;
             transition(list,result,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
