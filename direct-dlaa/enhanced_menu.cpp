@@ -119,7 +119,8 @@ constexpr SettingField kFields[] = {
     {"nr_passes", &Settings::nrPasses, 1},
     {"aim_dot", &Settings::aimDot, 2},
     {"dlss_exposure", &Settings::dlssExposure, 1},
-    {"sparks", &Settings::sparks, 1}
+    {"sparks", &Settings::sparks, 1},
+    {"mouse_fix", &Settings::mouseFix, 1}
 };
 static_assert(sizeof(kFields)/sizeof(kFields[0]) == kRows, "every menu row must persist");
 }
@@ -414,6 +415,7 @@ int gLaunchHd = 0;            // HD textures (patch_hd) this launch started with
 int gLaunchDx12 = 0;          // Pass 269: Direct3D 12 presentation this launch started with
 int gLaunchLighting = 0;      // Pass 273: Golden Path lighting / water packages (patch_hd) this launch started with
 int gLaunchWaterColor = 0;
+int gLaunchMouseFix = 0;      // Pass 285: Golden Path Mouse Fix (patch_hd) this launch started with
 bool gLaunchDiagnostic = false;
 int gLaunchNr = 0, gLaunchNrPhotometric = 0, gLaunchNrResolution = 0;
 int gLaunchNrModelPreset=0,gLaunchNrDeferred=0,gLaunchNrPasses=0;
@@ -657,6 +659,9 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Jeu : DLSS re\u00e7oit l'exposition r\u00e9elle du jeu (1,0 : l'image est d\u00e9j\u00e0 expos\u00e9e pour sa courbe de tons), image plus stable lors des passages sombre/clair. Auto : DLSS l'estime lui-m\u00eame (ancien r\u00e9glage). Enhanced et DLAA. Appliqu\u00e9 tout de suite.", kDlssExposure, 2, gShown.dlssExposure);
     addSelector(kFirstIndex + 59, L"Enhanced : \u00e9tincelles vives",
         L"Far Cry Enhanced. Les petites particules lumineuses (\u00e9tincelles, braises, flammes) que DLSS ternit retrouvent leur \u00e9clat d'avant DLSS. Enhanced et DLAA. Appliqu\u00e9 tout de suite.", kOnOff, 2, gShown.sparks);
+    // Pass 285: Mouse Fix package of the owner's Golden Path file (never in this repository), merged into patch_hd at launch.
+    addSelector(kFirstIndex + 60, L"Enhanced : souris corrig\u00e9e",
+        L"Far Cry Enhanced. R\u00e9glages souris de Far Cry 3 (paquet Mouse Fix de votre fichier Golden Path) : vis\u00e9e plus directe. Vos touches personnalis\u00e9es sont gard\u00e9es. Pris en compte au prochain lancement du jeu.", kHd, 2, gShown.mouseFix);
 }
 
 // A wrong address must end the menu, never the game.
@@ -814,6 +819,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
     else if (row == 38 || row == 39 || row == 41) logLine("menu_latewarp_preferences enhanced=%d motor=%d hybrid=%d effective=0 backend_unavailable", next.latewarpEnhanced, next.latewarpMotor, next.latewarpHybrid);
     else if (row == 36 || row == 37 || row == 40) logLine("menu_nr_preferences enhanced=%d motor=%d hybrid=%d pending_restart=%d", next.nrEnhanced, next.nrMotor, next.nrHybrid, int(gLaunchMenuHybrid));
+    else if (row == 60) logLine("menu_apply_golden mouse_fix=%d launch=%d", next.mouseFix, gLaunchMouseFix);
     else if (row == 59) logLine("menu_apply_sparks sparks=%d", next.sparks);
     else if (row == 58) logLine("menu_apply_dlss_exposure exposure=%s", next.dlssExposure ? "auto" : "game");
     else if (row == 57) logLine("menu_apply_aim_dot dot=%d", next.aimDot);
@@ -836,7 +842,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     if ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf) || (row == 6 && next.mip0 != gLaunchMip0) ||
         (row == 21 && next.hdTextures != gLaunchHd) || (row == 26 && next.dx12 != gLaunchDx12) ||
         (row == 29 && gLaunchMode >= 1 && gLaunchMode <= 4 && next.route != gLaunchRoute) || (row == 34 && next.lighting != gLaunchLighting) ||
-        (row == 35 && next.waterColor != gLaunchWaterColor) ||
+        (row == 35 && next.waterColor != gLaunchWaterColor) || (row == 60 && next.mouseFix != gLaunchMouseFix) ||
         (gLaunchMenuHybrid && ((row==45 && next.nrPhotometric!=gLaunchNrPhotometric)||(row==53&&next.nrResolution!=gLaunchNrResolution)||
           (row>=46&&row<=49&&fc4direct::nrModelPack(next.nrModelIntensity,next.nrModelStructure,next.nrModelTone,next.nrModelSkin)!=gLaunchModelTuning)||
           (row==54&&next.nrModelPreset!=gLaunchNrModelPreset)||(row==55&&next.nrDeferredPre!=gLaunchNrDeferred)||(row==56&&next.nrPasses!=gLaunchNrPasses))) ||
@@ -948,7 +954,7 @@ void __fastcall hkUpdate(void* self) {
         gRestartPending = false;
         if (gShown.mode != gLaunchMode || gShown.af != gLaunchAf || gShown.mip0 != gLaunchMip0 ||
             gShown.hdTextures != gLaunchHd || gShown.dx12 != gLaunchDx12 || (gLaunchMode >= 1 && gLaunchMode <= 4 && gShown.route != gLaunchRoute) ||
-            gShown.lighting != gLaunchLighting || gShown.waterColor != gLaunchWaterColor ||
+            gShown.lighting != gLaunchLighting || gShown.waterColor != gLaunchWaterColor || gShown.mouseFix != gLaunchMouseFix ||
             (gLaunchMenuHybrid && (gShown.nrPhotometric!=gLaunchNrPhotometric ||gShown.nrResolution!=gLaunchNrResolution||
              gShown.nrModelPreset!=gLaunchNrModelPreset||gShown.nrDeferredPre!=gLaunchNrDeferred||gShown.nrPasses!=gLaunchNrPasses||fc4direct::nrModelPack(gShown.nrModelIntensity,gShown.nrModelStructure,gShown.nrModelTone,gShown.nrModelSkin)!=gLaunchModelTuning||
              nrNeedsRestart(gShown)))) offerRestart();
@@ -1718,7 +1724,7 @@ void logMods(const Settings& s) noexcept {
             CloseHandle(f);
         }
     }
-    logLine("mods_menu hd_textures=%d lighting=%d water_color=%d applied=%s", s.hdTextures, s.lighting, s.waterColor, applied);
+    logLine("mods_menu hd_textures=%d lighting=%d water_color=%d mouse_fix=%d applied=%s", s.hdTextures, s.lighting, s.waterColor, s.mouseFix, applied);
 }
 
 void setNrBuild(bool nr) noexcept { gNrBuild = nr; }
@@ -1744,6 +1750,7 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
     gLaunchDiagnostic = diagnostic;
     gLaunchLighting = active.lighting;
     gLaunchWaterColor = active.waterColor;
+    gLaunchMouseFix = active.mouseFix;
     gLaunchDx12 = active.dx12;
     fc4direct::setDisplay(active.dx12 != 0, active.hdr != 0, hdrPaperNits(active.hdrWhite));
     fc4direct::setTerrainMipBias(sharpBias(active.sharp));

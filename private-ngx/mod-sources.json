@@ -277,6 +277,21 @@
       "sha256": "9f4984286e1b9e9760a564b298533a7a7cc4e6cd758a5f57b042f41fac0f9432"
      }
     ]
+   },
+   "mouse_fix": {
+    "title": "Mouse Fix (LowPolyOWG, Kronos, DoerOfThings)",
+    "package": "Mouse Fix.a3",
+    "offset": 178573769,
+    "size": 11157,
+    "sha256": "fd5f33aefd4ea531d8592d1d1d4b342f597f94f9e35690ebd20891f39bd5c162",
+    "files": [
+     {
+      "path": "actionmaps/inputactionmapcommon.xml",
+      "key": "36a67ce0d3c22326",
+      "size": 90375,
+      "sha256": "455ba5649d8acdfe0bf3f0782fae3a766a8428ce2cb6818d6103cb5dfdca90be"
+     }
+    ]
    }
   }
  }
