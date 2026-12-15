@@ -143,6 +143,7 @@ bool gradeActive() noexcept {
 }
 std::atomic<bool> gPostFinal{false};                     // Pass 262: on the final image (at Present) instead of the DLSS output
 std::atomic<bool> gLite{false};                          // Pass 262: mode "Desactive": only the final-image pass is hooked
+std::atomic<ULONGLONG> gLastPublishTick{0};              // Pass 286: last DLSS/DLAA frame published (GetTickCount64)
 fc4native::FinalPost* gFinalPost = nullptr;              // Pass 262, created at the first use, never freed
 ComPtr<ID3D11Device> gLiteDevice;                        // Pass 262: device of the light install
 unsigned gFinalLogs = 0;
@@ -4723,6 +4724,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     // Pass 271: with the engine's SubResolution the frame's structure is the enlarge, not the anchor shader.
     report.motionSeen = gR->motionSeen; report.anchorSeen = gCfg.subres ? gR->subresEnlarged : gR->anchorSeen;
     report.published = gR->published; report.backendFailed = gR->backendFailed;
+    if (report.published) gLastPublishTick.store(GetTickCount64(), std::memory_order_relaxed); // Pass 286: "in play" for the menu scanner
     gR->st.deviceRemoved = gR->device->GetDeviceRemovedReason();
     report.deviceLost = gR->st.deviceRemoved != S_OK;
     const Mode before = gR->controller.mode();
@@ -5539,6 +5541,10 @@ void requestFeatureRecreate() noexcept { gRecreateFeature = true; }
 void setDepthOfFieldOff(bool off) noexcept { gDofOff = off; }
 float cameraFovDegrees() noexcept { gFovTracking.store(true, std::memory_order_relaxed); return gCameraFovDeg.load(std::memory_order_relaxed); }
 void stopFovTracking() noexcept { gFovTracking.store(false, std::memory_order_relaxed); }
+bool inPlay(unsigned withinMs) noexcept {
+    const ULONGLONG last = gLastPublishTick.load(std::memory_order_relaxed);
+    return last && GetTickCount64() - last <= withinMs;
+}
 float displayAspect() noexcept {
     const UINT w = gDisplayW.load(std::memory_order_relaxed), h = gDisplayH.load(std::memory_order_relaxed);
     return w && h ? float(w) / float(h) : 0.f;

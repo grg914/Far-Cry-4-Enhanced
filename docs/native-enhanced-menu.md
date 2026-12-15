@@ -1269,3 +1269,40 @@ saturation made some lights (red candle glows) far too bright.
   `mods_menu ... mouse_fix=`.
 - Better Reflections not taken: whole render config, its only reflection
   change (Ultra 2048) is already row "reflets de l'eau".
+
+## Pass 286 — menu scanner almost free in play (2026-12-15)
+
+Owner's 25 min trial (19:49, freeze dump): the menu's scan thread used about
+4 min of CPU (150-280 MB of private memory read every 250 ms). Owner: it must
+cost nothing. FC64.dll memory still cannot be written (Pass 242), so the
+options page objects are still found by reading memory, now only when needed:
+
+- fast (as before: regions up to 1 MB every 250 ms, larger ones 64 MB a time):
+  the first rounds, while no DLSS/DLAA frame has been published for 1.5 s
+  (loading screens, menus without a 3D picture) and for 10 s after the game's
+  options row count (FC64 0x2e457d8) changes, i.e. an options page was built;
+- catch-up: when play resumes after at least 3 s without a published frame (a
+  load), one full pass over the large regions (config objects, weapon
+  properties created by the load);
+- otherwise (play, and mode Désactivé, which publishes no frame): every 2 s
+  only the small regions not read before (key: base, size, protection; all of
+  them every 30 s), plus 32 MB of the large regions every 2 s only when a
+  weapon row (FOV, aiming sensitivity, aiming zoom) is set or in mode
+  Désactivé: weapon properties also appear in play. A weapon met for the first
+  time in play can take up to about two minutes to get its row values.
+- The apply of the objects already found (a few stores) still runs every
+  250 ms.
+
+Runtime: `fc4direct::inPlay(ms)` (time of the last published frame). Logs
+`menu_scan_state fast|catch_up|slow round= play= lite=` (first 60 changes),
+`menu_scan_catch_up_done`, and every ~5 min
+`menu_scan_cost ms= fast= slow= idle= catchups=`.
+
+Freeze of the 19:49 trial (owner's 7 GB dump, no exception: the game hung).
+The game's job thread was looping in FC64 0x12c2b10 (called from the HUD
+class slot 12, 0x12c6c60), on the player abilities component's level table
+(`CFCXPlayerAbilitiesComponent`): it adds the points just earned, then moves
+to the next level while the points cover the next level's step, and the step
+function 0x144ced0 returns 0 past the table's end, so once the points reach
+the last level the loop never ends. The game's own code; no Enhanced write
+touches this table. Values (level, points, table) to be read from the dump.

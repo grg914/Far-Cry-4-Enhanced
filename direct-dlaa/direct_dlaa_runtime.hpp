@@ -156,6 +156,9 @@ void setCounterMode(int mode) noexcept;      // 0 off, 1 FPS, 2 latency, 3 FPS +
 // Pass 279: side in pixels of the dot drawn at the screen centre in play (0: none).
 void setAimDot(unsigned pixels) noexcept;
 void requestFeatureRecreate() noexcept;      // re-create the NGX feature (new preset in FC4_DIRECT_DLAA_PRESET)
+// Pass 286: a DLSS/DLAA frame was published in the last `withinMs` ms (the
+// 3D picture is on screen; read by the menu scanner). Mode Desactive: never.
+bool inPlay(unsigned withinMs) noexcept;
 // Pass 255: mip levels added to the game's _VTextureMipBias (ground/road virtual texture), 0 = game's.
 void setTerrainMipBias(float levels) noexcept;
 // Pass 259: our sharpening and vibrance on the DLSS/DLAA output (0..1, 0 = off).
