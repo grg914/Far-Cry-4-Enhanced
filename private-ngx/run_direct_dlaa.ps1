@@ -170,11 +170,12 @@ if ($hybridRequested) {
     Write-Host 'Hybrid experimental runtime set staged. Any saved DLSS mode or DLAA; NR optional in Menu. Latewarp discovery only, no evaluation.'
 }
 
-# Capture-only trials may stage a separate exact SR/Latewarp pair. This
-# does NOT enable Frame Warp. Preserve the SDK-pinned SR identity and never
-# pass a Streamline plugin as a native NR backend. Experimental pairs
-# remain isolated; ordinary SR retains Claude's existing SDK path.
-if ($CaptureLatewarpInputs -and -not $hybridRequested -and $Stage -eq 'complet') {
+# Pass 289: the exact SR/Latewarp pair is staged whenever the reviewed
+# nvngx_latewarp.dll is found, so the menu row "Reflex 2 - Enhanced" can warp
+# live (D3D11 backend; also with -Hybrid Menu when NR is off). Same SR DLL
+# as the SDK path. Preserve the SDK-pinned SR identity and never pass a
+# Streamline plugin as a native NR backend.
+if ($Stage -eq 'complet') {
     $srHash='d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e'
     $warpHash='4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2'
     $warpSource=Find-FC4PinnedRuntime @($NeuralRuntimeDir) 'nvngx_latewarp.dll' 931952 $warpHash
@@ -187,8 +188,9 @@ if ($CaptureLatewarpInputs -and -not $hybridRequested -and $Stage -eq 'complet')
         $warpRuntime=Join-Path $session 'runtime-latewarp'
         New-FC4RuntimePair $warpRuntime $warpSr $warpSource 'nvngx_latewarp.dll' 58956912 $srHash 931952 $warpHash
         $runtime=$warpRuntime
-        Write-Host 'Exact SR/Latewarp pair staged; capture only, evaluation disabled.'
-    } else { Write-Warning 'Exact SDK-compatible Latewarp pair unavailable; capture only with original SR runtime.' }
+        Write-Host "Reflex 2 (Frame Warp) : paire SR/Latewarp exacte preparee ($warpSource)."
+    } elseif ($CaptureLatewarpInputs) { Write-Warning 'Exact SDK-compatible Latewarp pair unavailable; capture only with original SR runtime.' }
+    else { Write-Host 'Reflex 2 (Frame Warp) : nvngx_latewarp.dll 310.7.0 introuvable, la ligne de menu restera sans effet.' }
 }
 # ---------------------------------------------------------------- install, launch, rollback
 $exitCode = $null

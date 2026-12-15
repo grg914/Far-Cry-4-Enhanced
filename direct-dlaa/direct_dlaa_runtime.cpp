@@ -11,6 +11,10 @@
 #include "latewarp_camera_capture.hpp"
 #include "latewarp_camera_sites.hpp"
 #include "latewarp_query_boundary.hpp"
+#include "framewarp_live.hpp"
+#include "framewarp_pass.hpp"
+#include "framewarp_input.hpp"
+#include "../private-ngx/latewarp_parameter_contract.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include "../native-runtime/final_post.hpp"
 #include "../native-runtime/dx12_present.hpp"
@@ -169,6 +173,29 @@ struct HdrCapture {
         fresh[0]=fresh[1]=fresh[2]=fresh[3]=false;stamp.clear();composeOutput.Reset();
     }
 } gHdrCap; // slots: 0 scene, 1 bloom, 2 compose RT0, 3 exact Final Blit reference
+// Pass 289: live Reflex 2 Frame Warp (Enhanced method, DLAA and DLSS, SDR).
+// See framewarp_live.hpp / framewarp_pass.hpp. Render thread only, except the flag.
+std::atomic<bool> gFrameWarp{false};
+struct FrameWarpLive {
+    fc4fw::FrameWarpPass pass;
+    fc4fw::Predictor predictor;
+    struct Upload { ID3D11Resource* buffer{}; fc4fw::Camera cam{}; };
+    Upload uploads[4]{}; unsigned uploadNext{};
+    fc4fw::Camera frameCam{};
+    uint64_t camFrame{~0ull}, camCheckFrame{~0ull}, hudlessFrame{~0ull};
+    unsigned camChecks{};
+    bool composePending{}, inputsTried{}, dead{};
+    const char* inputs{"none"};
+    ComPtr<ID3D11ShaderResourceView> depthSrv; ID3D11Texture2D* depthFor{};
+    unsigned prepareFailures{};
+    // Log counters (framewarp_summary every ~10 s).
+    uint64_t frames{}, warped{}, still{}, noCamera{}, noHudless{}, untrusted{}, noFrame{}, other{}, failures{};
+    const char* lastOther{"none"};
+    double sumYaw{}, sumPitch{};
+    unsigned refusalLogs{};
+};
+FrameWarpLive* gFw = nullptr; // never freed (process lifetime, like the presenter)
+inline bool frameWarpObserving() noexcept { return gFw && !gFw->dead && gFrameWarp.load(std::memory_order_relaxed); }
 // Pass 262: depth of field off. The DOF pixel shaders keep cbuffer
 // CPostFxDepthOfFieldParameterProvider with _BlurScale; the same table and
 // buffer patch as the terrain bias carry it, tagged with kVtKindDof (bit 61),
@@ -3440,6 +3467,7 @@ void noteLoadTwins() noexcept {
 // render scale) is bound in place of the original, restored after the draw.
 struct CbShadow { std::vector<uint32_t> data; uint32_t gen{}; ComPtr<ID3D11Buffer> twin; uint32_t twinGen{}; UINT width{}; };
 std::unordered_map<ID3D11Buffer*, CbShadow> gCb; // identity only, render thread
+void frameWarpNoteUpload(ID3D11Resource* r, const void* data, UINT width) noexcept;
 struct CbPending { void* data{}; UINT width{}; void* real{}; }; // real: the driver's mapping when data is a shadow (Pass 238)
 // Pass 238: a constant buffer mapped with WRITE_DISCARD is handed to the game
 // as a cached CPU copy; at Unmap it is written to the driver's
@@ -3562,9 +3590,10 @@ HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT 
     CpuHook cpu(cpuConst);
     HRESULT hr;
     { CpuOrig o; hr = oMap(c, r, sub, type, flags, m); }
-    if (SUCCEEDED(hr) && m && m->pData && gCfg.quality && (type == D3D11_MAP_WRITE_DISCARD || type == D3D11_MAP_WRITE_NO_OVERWRITE || type == D3D11_MAP_WRITE) && onRender(c)) {
+    if (SUCCEEDED(hr) && m && m->pData && (gCfg.quality || frameWarpObserving()) && (type == D3D11_MAP_WRITE_DISCARD || type == D3D11_MAP_WRITE_NO_OVERWRITE || type == D3D11_MAP_WRITE) && onRender(c)) {
         UINT w = 0;
-        if (constantBuffer(r, &w)) {
+        // Pass 289: without DLSS upscaling, only the camera uploads get a CPU shadow (Frame Warp reads them).
+        if (constantBuffer(r, &w) && (gCfg.quality || (type == D3D11_MAP_WRITE_DISCARD && !sub && fc4fw::cameraUploadBytes(w)))) {
             try {
                 if (CbPending* slot = gCbMapped.add(r)) {
                     CbPending p{m->pData, w, nullptr};
@@ -3589,17 +3618,18 @@ void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s
     vtBeforeUnmap(r, sub);
     // Not onRender(): a shadow handed out at Map must reach the driver even
     // if the runtime died or is inside its own work in between.
-    if (gCfg.quality && gR && owner() && c == gR->ctx.Get() && !gCbMapped.empty()) {
+    if ((gCfg.quality || gFw) && gR && owner() && c == gR->ctx.Get() && !gCbMapped.empty()) {
         if (const CbPending* found = gCbMapped.find(r)) {
             const CbPending it = *found;
             gCbMapped.erase(r);
             if (it.real) {
                 std::memcpy(it.real, it.data, it.width); // the game's data reaches the driver first
+                if (onRender(c) && frameWarpObserving()) frameWarpNoteUpload(r, it.data, it.width);
                 if(gCfg.latewarpCapture&&onRender(c))
                     gR->warpCamera.noteShadowBeforeUnmap(c,r,sub,it.data,it.width,
                         gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);
             }
-            if (onRender(c)) noteConstants(static_cast<ID3D11Buffer*>(r), it.data, it.width);
+            if (onRender(c) && gCfg.quality) noteConstants(static_cast<ID3D11Buffer*>(r), it.data, it.width);
         }
     }
     { CpuOrig o; oUnmap(c, r, sub); }
@@ -3613,7 +3643,10 @@ void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resourc
     if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);gR->warpHistoricalJoin.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r,FC4_CALLER(),data,gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);else gR->warpCamera.noteOpaqueWrite(c,r);}
     if (!box && data && gCfg.quality && onRender(c)) {
         UINT w = 0;
-        if (auto* b = constantBuffer(r, &w)) noteConstants(b, data, w);
+        if (auto* b = constantBuffer(r, &w)) { noteConstants(b, data, w); if (!sub && frameWarpObserving()) frameWarpNoteUpload(r, data, w); }
+    } else if (!box && !sub && data && frameWarpObserving() && onRender(c)) {
+        UINT w = 0;
+        if (constantBuffer(r, &w)) frameWarpNoteUpload(r, data, w);
     }
 }
 // Pass 239: VS/PS constant buffers bound on the render context, by slot
@@ -3717,8 +3750,10 @@ void swapScaledConstants() noexcept;
 void stencilForDraw() noexcept;
 void hdrBeforeCompose() noexcept;
 void hdrAfterCompose() noexcept;
+void frameWarpBindCamera() noexcept;
 void beforeDraw() noexcept {
     ++gR->frameDraws;
+    if (gR->mainBound && gFw && gFw->camFrame != gR->frameNo && frameWarpObserving()) frameWarpBindCamera(); // Pass 289
     if (gCfg.subres) subresDraw();
     if (!gR->stencilPending.empty()) stencilForDraw();
     roleDraw();
@@ -3736,6 +3771,9 @@ void beforeDraw() noexcept {
         if(gHdrCapture||probe)hdrBeforeCompose();
     }
     gR->warpComposePending=gCfg.latewarpCapture&&!gCfg.subres&&gR->published&&gR->currentRole==roleCompose;
+    // Pass 289: the frame's first compose draw gives the Frame Warp its picture without HUD.
+    if (gR->currentRole == roleCompose && gR->published && !gCfg.subres && gFw && gFw->hudlessFrame != gR->frameNo && frameWarpObserving())
+        gFw->composePending = true;
 }
 bool inList(ID3D11PixelShader* const* list, UINT n, ID3D11PixelShader* ps) noexcept {
     for (UINT i = 0; i < n; ++i) if (list[i] == ps) return true;
@@ -4199,7 +4237,9 @@ void observeHistoricalComposeJoin(bool issued) noexcept {
     if(diagnostic&&gR->warpCapture.state()==LatewarpCapture::State::empty&&warpSdrFormat(td.Format))
         captureWarpCandidate(tex.Get(),LatewarpCapture::Seam::finalBlit,n!=1);
 }
+void frameWarpAfterCompose() noexcept;
 void afterDraw(bool issued) noexcept {
+    if (gFw && gFw->composePending) { gFw->composePending = false; if (issued) frameWarpAfterCompose(); }
     observeHistoricalComposeJoin(issued);
     if (gR->warpComposePending&&issued) {
         gR->warpComposePending=false;
@@ -4684,6 +4724,8 @@ void drawAimDot(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c, 
     }
 }
 
+void frameWarpPresent(IDXGISwapChain* chain) noexcept;
+void frameWarpSummary() noexcept;
 void onPresent(IDXGISwapChain* chain) noexcept {
     if (!gR) {
         if (!bind(chain)) return;
@@ -4720,6 +4762,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (gap) gR->decision.reset=true;
     if (gCfg.subres && gR->subresLarge && !gR->subresRan) subresRun("present"); // Pass 271
     finishWarpCandidate(chain); // before overlays, state reset and Present
+    frameWarpPresent(chain);    // Pass 289: before the final grade, aim dot and counter
     FrameReport report{};
     // Pass 271: with the engine's SubResolution the frame's structure is the enlarge, not the anchor shader.
     report.motionSeen = gR->motionSeen; report.anchorSeen = gCfg.subres ? gR->subresEnlarged : gR->anchorSeen;
@@ -4851,6 +4894,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
             double(gVtBias.load()), gVtShaders.load(), gVtVsShaders.load(), gVtBuffers.load(), (unsigned long long)gVtDrawsImmediate.load(),
             (unsigned long long)gVtDrawsDeferred.load(), gVtContexts.load(), (unsigned long long)gVtPatches.load(), gVtFull.load() ? 1 : 0);
         logRaw(line);
+        frameWarpSummary(); // Pass 289
         if (gCfg.subres) { // Pass 271
             std::snprintf(line, sizeof(line), "subres_summary runs=%llu enlarged=%llu prepared=%llu scene=%ux%u display=%ux%u failed=%d late_jitter_end=%llu\r\n",
                 (unsigned long long)gR->subresRuns, (unsigned long long)gR->subresEnlargedFrames, (unsigned long long)gR->subresPreparedFrames,
@@ -5041,6 +5085,155 @@ void finalPost(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c) n
 DXGI_FORMAT noSrgb(DXGI_FORMAT f) noexcept {
     return f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ? DXGI_FORMAT_B8G8R8A8_UNORM : f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? DXGI_FORMAT_R8G8B8A8_UNORM : f;
 }
+// ---------------------------------------------------------------- Pass 289: live Frame Warp
+// A camera upload (928/960-byte constant buffer, CPU copy of the whole upload).
+void frameWarpNoteUpload(ID3D11Resource* r, const void* data, UINT width) noexcept {
+    if (!gFw || !data || !fc4fw::cameraUploadBytes(width)) return;
+    fc4fw::Camera cam{};
+    if (!fc4fw::decodeCamera(static_cast<const float*>(data), width / 4, cam)) return;
+    auto& fw = *gFw;
+    for (auto& u : fw.uploads) if (u.buffer == r) { u.cam = cam; return; }
+    fw.uploads[fw.uploadNext++ % 4] = {r, cam};
+}
+// The frame's camera: the upload bound at VS b0 when the main depth is in use.
+void frameWarpBindCamera() noexcept {
+    auto& fw = *gFw;
+    if (fw.camCheckFrame != gR->frameNo) { fw.camCheckFrame = gR->frameNo; fw.camChecks = 0; }
+    if (++fw.camChecks > 64) return;
+    ID3D11Buffer* cb = nullptr;
+    gR->ctx->VSGetConstantBuffers(0, 1, &cb);
+    if (!cb) return;
+    for (const auto& u : fw.uploads)
+        if (u.buffer == cb) { fw.frameCam = u.cam; fw.camFrame = gR->frameNo; break; }
+    cb->Release();
+}
+void frameWarpAfterCompose() noexcept {
+    auto& fw = *gFw;
+    Inside inside;
+    if (FAILED(fw.pass.initialize(gR->device.Get()))) { fw.dead = true; logRaw("framewarp_off why=shader_compile\r\n"); return; }
+    ComPtr<ID3D11RenderTargetView> rtv; ComPtr<ID3D11DepthStencilView> dsv;
+    gR->ctx->OMGetRenderTargets(1, rtv.GetAddressOf(), dsv.GetAddressOf());
+    if (!rtv || dsv) return;
+    D3D11_RENDER_TARGET_VIEW_DESC rd{}; rtv->GetDesc(&rd);
+    ComPtr<ID3D11Resource> res; ComPtr<ID3D11Texture2D> tex;
+    rtv->GetResource(res.GetAddressOf());
+    if (rd.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || rd.Texture2D.MipSlice || !res || FAILED(res.As(&tex))) return;
+    D3D11_TEXTURE2D_DESC d{}; realDesc(tex.Get(), &d);
+    if (fw.pass.captureHudless(gR->ctx.Get(), tex.Get(), d)) fw.hudlessFrame = gR->frameNo;
+}
+// At Present, before the final grade / aim dot / counter: warp the frame to
+// the mouse turn the game consumed after this frame's input sample.
+void frameWarpPresent(IDXGISwapChain* chain) noexcept {
+    if (!gFrameWarp.load(std::memory_order_relaxed) || !chain || !gBackend) return;
+    if (!gFw) {
+        gFw = new (std::nothrow) FrameWarpLive();
+        if (!gFw) return;
+        logRaw("framewarp_on\r\n");
+    }
+    auto& fw = *gFw;
+    if (fw.dead) return;
+    if (!fw.inputsTried) {
+        fw.inputsTried = true;
+        Inside inside;
+        fw.inputs = fc4fw::installInputObservers();
+        char line[96]; std::snprintf(line, sizeof(line), "framewarp_inputs hooks=%s\r\n", fw.inputs); logRaw(line);
+    }
+    ++fw.frames;
+    const bool cam = fw.camFrame == gR->frameNo;
+    fw.predictor.present(fc4fw::inputTotals(), cam ? &fw.frameCam.view : nullptr);
+    double dyaw = 0, dpitch = 0;
+    const char* other = nullptr;
+    if (gCfg.subres) other = "moteur_route";
+    else if (gHdrCapture) other = "hdr_output";
+    else if (!gR->published) { ++fw.noFrame; return; }
+    else if (!cam) { ++fw.noCamera; return; }
+    else if (fw.hudlessFrame != gR->frameNo) { ++fw.noHudless; return; }
+    else if (!fw.predictor.late(dyaw, dpitch)) { ++fw.untrusted; return; }
+    else if (std::abs(dyaw) < 2e-5 && std::abs(dpitch) < 2e-5) { ++fw.still; return; } // nothing to show: no GPU work
+    ComPtr<ID3D11Texture2D> back;
+    D3D11_TEXTURE2D_DESC bd{};
+    if (!other) {
+        if (FAILED(chain->GetBuffer(0, IID_PPV_ARGS(back.GetAddressOf()))) || !back) other = "back_buffer";
+        else {
+            realDesc(back.Get(), &bd);
+            const auto hd = fw.pass.hudlessDesc();
+            if (fc4fw::eightBitTypeless(bd.Format) == DXGI_FORMAT_UNKNOWN || bd.SampleDesc.Count != 1 || bd.ArraySize != 1) other = "back_buffer_format";
+            else if (hd.Width != bd.Width || hd.Height != bd.Height) other = "hudless_size";
+            else if (!gR->depth) other = "no_depth";
+        }
+    }
+    if (other) {
+        ++fw.other; fw.lastOther = other;
+        if (fw.refusalLogs < 4) { ++fw.refusalLogs; char line[96]; std::snprintf(line, sizeof(line), "framewarp_refused why=%s\r\n", other); logRaw(line); }
+        return;
+    }
+    Inside inside;
+    auto* c = gR->ctx.Get();
+    if (fw.depthFor != gR->depth.Get()) {
+        fw.depthSrv.Reset(); fw.depthFor = nullptr;
+        if (SUCCEEDED(gR->device->CreateShaderResourceView(gR->depth.Get(), nullptr, fw.depthSrv.GetAddressOf()))) fw.depthFor = gR->depth.Get();
+    }
+    D3D11_TEXTURE2D_DESC dd{}; realDesc(gR->depth.Get(), &dd);
+    if (!fw.depthSrv || FAILED(fw.pass.ensureSurfaces(bd.Width, bd.Height))) { fw.dead = true; logRaw("framewarp_off why=surfaces\r\n"); return; }
+    WarpLiveBoundary b{};
+    b.frame = unsigned(gR->frameNo + 1);
+    // The live route's own contract (Pass 289): private surfaces, isolated
+    // state (scratch context state), HUD from the compose difference, late
+    // turn from consumed mouse counts. Each fact is checked above.
+    b.querySafe = b.isolatedState = b.privateResources = b.independentLatePose = true;
+    b.hudSemantics = b.guideAbi = b.previousWorkRetired = true;
+    b.live = true;
+    if (!gBackend->prepareLatewarp(c, bd.Width, bd.Height, b)) {
+        if (++fw.prepareFailures == 30) { fw.dead = true; logRaw("framewarp_off why=backend_unavailable (nvngx_latewarp.dll, see ngx_latewarp lines)\r\n"); }
+        ++fw.other; fw.lastOther = "backend_prepare";
+        return;
+    }
+    fw.prepareFailures = 0;
+    ComPtr<ID3D11DeviceContext1> c1;
+    if (FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf())))) { fw.dead = true; return; }
+    const fc4fw::Mat4 target = fc4fw::rotateView(fw.frameCam.view, fw.predictor.up(), dyaw, dpitch);
+    fc4fw::Mat4 view = fw.frameCam.view, proj = fw.frameCam.proj, targetView = target, targetProj = fw.frameCam.proj;
+    bool ok = false;
+    {
+        ComPtr<ID3DDeviceContextState> old;
+        c1->SwapDeviceContextState(fw.pass.scratch(), old.GetAddressOf());
+        c1->ClearState();
+        if (SUCCEEDED(fw.pass.split(c, back.Get(), bd, fw.depthSrv.Get(), dd.Width, dd.Height))) {
+            fc4warp::Inputs<ID3D11Texture2D> in{};
+            in.scene = fw.pass.scene(); in.ui = fw.pass.ui(); in.depth = fw.pass.depth(); in.motion = fw.pass.motion(); in.output = fw.pass.output();
+            in.targetView = targetView.data(); in.targetProjection = targetProj.data();
+            in.renderedView = view.data(); in.renderedProjection = proj.data();
+            in.width = bd.Width; in.height = bd.Height; in.frame = b.frame;
+            in.depthConvention = fc4warp::DepthConvention::reverseZ;
+            ok = gBackend->evaluateLatewarp(c, in, b) && SUCCEEDED(fw.pass.publish(c, back.Get(), bd));
+        }
+        c1->ClearState();
+        c1->SwapDeviceContextState(old.Get(), nullptr);
+    }
+    if (!ok) {
+        ++fw.failures;
+        if (fw.failures >= 8) { fw.dead = true; logRaw("framewarp_off why=evaluate_failed\r\n"); }
+        return;
+    }
+    ++fw.warped; fw.sumYaw += std::abs(dyaw); fw.sumPitch += std::abs(dpitch);
+    if (fw.warped == 1) logRaw("framewarp_first_warp\r\n");
+}
+void frameWarpSummary() noexcept {
+    if (!gFw) return;
+    auto& fw = *gFw;
+    const auto& st = fw.predictor.state();
+    unsigned long long di = 0, raw = 0; fc4fw::inputCalls(di, raw);
+    char line[480]; std::snprintf(line, sizeof(line),
+        "framewarp_summary on=%d dead=%d frames=%llu warped=%llu still=%llu untrusted=%llu no_camera=%llu no_hudless=%llu no_frame=%llu other=%llu last_other=%s failures=%llu "
+        "source=%s lag=%d up=%d r2=%.3f k_yaw=%.3g k_pitch=%.3g mismatch=%.2f trusted=%d avg_turn_mrad=%.2f/%.2f di_calls=%llu raw_calls=%llu inputs=%s\r\n",
+        gFrameWarp.load() ? 1 : 0, fw.dead ? 1 : 0, (unsigned long long)fw.frames, (unsigned long long)fw.warped, (unsigned long long)fw.still,
+        (unsigned long long)fw.untrusted, (unsigned long long)fw.noCamera, (unsigned long long)fw.noHudless, (unsigned long long)fw.noFrame,
+        (unsigned long long)fw.other, fw.lastOther, (unsigned long long)fw.failures,
+        st.source == 0 ? "directinput" : st.source == 1 ? "raw_input" : "none", st.lag, st.up, st.r2, st.kYaw, st.kPitch, st.mismatch, st.trusted ? 1 : 0,
+        fw.warped ? 1000.0 * fw.sumYaw / double(fw.warped) : 0.0, fw.warped ? 1000.0 * fw.sumPitch / double(fw.warped) : 0.0, di, raw, fw.inputs);
+    logRaw(line);
+}
+
 bool hdrCopy(int i, ID3D11Resource* src, DXGI_FORMAT view) noexcept {
     if(i<0||i>=4)return false;
     auto& c = gHdrCap;c.fresh[i]=false;
@@ -5539,6 +5732,7 @@ void setCounterMode(int mode) noexcept { gCounterMode = mode < 0 ? 0 : mode > 3 
 void setAimDot(unsigned pixels) noexcept { gAimDot = pixels > 9 ? 9 : pixels; }
 void requestFeatureRecreate() noexcept { gRecreateFeature = true; }
 void setDepthOfFieldOff(bool off) noexcept { gDofOff = off; }
+void setFrameWarp(bool on) noexcept { gFrameWarp = on; }
 float cameraFovDegrees() noexcept { gFovTracking.store(true, std::memory_order_relaxed); return gCameraFovDeg.load(std::memory_order_relaxed); }
 void stopFovTracking() noexcept { gFovTracking.store(false, std::memory_order_relaxed); }
 bool inPlay(unsigned withinMs) noexcept {

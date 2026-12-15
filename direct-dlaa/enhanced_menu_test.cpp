@@ -226,7 +226,14 @@ int main() {
         check(lockReason(q, 27, true) && lockReason(q, 28, true), "hdr rows need dx12");
         q.dx12 = 1; check(!lockReason(q, 27, true) && lockReason(q, 28, true), "hdr white needs hdr");
         q.hdr = 1; check(!lockReason(q, 28, true), "hdr white usable");
-        check(lockReason(q, 38, true) && lockReason(q, 39, true) && lockReason(q, 41, true), "frame warp locked");
+        check(lockReason(q, 38, true) && lockReason(q, 39, true) && lockReason(q, 41, true), "frame warp: hdr on locks all");
+        { auto w = q; w.hdr = 0; check(!lockReason(w, 38, true) && lockReason(w, 39, true) && lockReason(w, 41, true), "frame warp: enhanced row live");
+          const auto sdr = w;
+          w = sdr; w.route = 1; check(lockReason(w, 38, true) != nullptr, "frame warp: enhanced method only");
+          w = sdr; w.hdr = 1; check(lockReason(w, 38, true) != nullptr, "frame warp: sdr only");
+          w = sdr; w.nrEnhanced = 1; check(lockReason(w, 38, true) != nullptr, "frame warp: without nr");
+          w = sdr; w.mode = 0; w.route = 1; check(!lockReason(w, 38, true), "frame warp: dlaa ignores route");
+          w = sdr; w.mode = 5; check(lockReason(w, 38, true) != nullptr, "frame warp: not in mode off"); }
         for (int r : {36, 37, 40, 42, 45, 50, 56}) check(lockReason(q, r, false) != nullptr, "nr rows need the nr build");
         check(!lockReason(q, 36, true) && lockReason(q, 37, true) && lockReason(q, 40, true), "enhanced method owns nr row");
         check(lockReason(q, 42, true) && lockReason(q, 45, true), "nr off locks its settings");

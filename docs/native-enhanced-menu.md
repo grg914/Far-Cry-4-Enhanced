@@ -1370,3 +1370,57 @@ where the guarded loop always ends and no finite case is changed. Logs
 `karma_meter ... guarded=`, `karma_change n= change= popup=` (first 12),
 `karma_guard n= change= points= rank= ranks= shown= action=` (first 30).
 In game: hit an ally with the indicator off and on, at low and high points.
+
+## Pass 289 — Reflex 2 (Frame Warp) live on the Enhanced method (2026-12-15)
+
+Row 38 (`latewarp_enhanced`, 0x7E27) is now live: "Reflex 2 - Enhanced
+(Frame Warp)", Désactivé / Activé, applied immediately. Locked in mode
+Désactivé, on the Moteur and Hybride methods (DLSS modes; DLAA ignores the
+route), with DX12 HDR on and with DLSS NR on for Enhanced. Rows 39 and 41
+stay locked. Classic Reflex is unchanged and should stay on.
+
+Per frame (`frameWarpPresent`, before the final grade, the aim dot and the
+counter):
+
+1. Rendered camera: the game's camera cbuffer (928/960 bytes, column-major,
+   projection at word 120, view at 140, RH reverse-Z) is shadowed on Map /
+   UpdateSubresource and decoded when the main pass binds it
+   (`framewarp_live.hpp` `decodeCamera` refuses anything that is not a
+   rigid view and a symmetric reverse-Z projection with the display aspect).
+2. Hudless image: the compose pass (shader 130fccec) writes the finished
+   scene before the HUD; its RT0 is copied right after that draw.
+3. HUD layer: `framewarp_pass.hpp` splits the back buffer: scene = hudless
+   copy, UI = back buffer with alpha = smoothstep(1.5/255, 3.5/255,
+   max |final - hudless|) (same threshold as the HDR presenter); depth is
+   point-sampled to display size; motion vectors are zero (rotation only).
+4. Late camera: the mouse counts the game consumes (DirectInput
+   GetDeviceState/GetDeviceData and Raw Input, observe only, never altered)
+   are regressed against the camera's yaw/pitch per frame at lags 0..3.
+   With a lag of at least one frame (the render thread is behind input), the
+   counts the game has already read but not yet rendered give the late turn;
+   `rotateView` applies it to the rendered view (position kept). Warp only
+   when trusted: lag >= 1, r² >= 0.6, mismatch < 0.35, turn < 0.06 rad.
+5. NGX Latewarp (Reserved15, D3D11 backend) evaluates with the rendered and
+   target matrices; the output is copied (RGBA8) or drawn (BGRA8, sRGB) to
+   the back buffer. Still frames (turn < 2e-5 rad) cost no GPU work.
+
+The SR feature recreate drops the warp feature (`ngx_latewarp_dropped`) and
+it is created again next frame. 30 failed creations or 8 failed evaluations
+turn it off for the session (`framewarp_off why=`). The launcher stages the
+exact SR / Latewarp pair (`runtime-latewarp`) whenever the reviewed
+`nvngx_latewarp.dll` 310.7.0 is found, also with `-Hybrid Menu` (NR off uses
+the D3D11 backend).
+
+Logs: `proxy_latewarp ... live=`, `framewarp_on`, `framewarp_inputs hooks=`,
+`framewarp_first_warp`, `framewarp_refused why=` (moteur_route, hdr_output,
+back_buffer, back_buffer_format, hudless_size, no_depth), `ngx_latewarp_*`
+and every ~20 s `framewarp_summary frames= warped= still= no_camera=
+no_hudless= untrusted= ... source= lag= up= r2= k_yaw= k_pitch= mismatch=
+trusted= avg_turn_mrad= di_calls= raw_calls=`.
+
+Tests: `framewarp_live_test` (view rotation, camera decode accept/refuse,
+predictor with lag, scale, axis, menu freeze, no camera, lag 0 never
+warped) and `warp_framewarp_pass_test` (WARP: scene/UI split, HUD alpha,
+noise ignored, depth sampling, zero motion, both publish paths).
+Limits of this first version: translucent HUD pixels become opaque UI,
+disocclusion at the screen edges is filled by NGX, no translation warp.

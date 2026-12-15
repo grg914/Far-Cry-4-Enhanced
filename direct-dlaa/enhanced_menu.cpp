@@ -261,7 +261,11 @@ const wchar_t* lockReason(const Settings& s, int row, bool nrBuild) noexcept {
     case 29: return off ? kOff : s.mode == 0 ? L"en DLAA, la méthode ne change rien" : nullptr;
     case 27: return s.dx12 ? nullptr : L"activez d'abord l'affichage DX12";
     case 28: return !s.dx12 ? L"activez d'abord l'affichage DX12" : !s.hdr ? L"activez d'abord le HDR" : nullptr;
-    case 38: case 39: case 41: return L"Frame Warp (Reflex 2) pas encore disponible";
+    // Pass 289: Frame Warp runs live on the Enhanced method only (D3D11 NGX, SDR).
+    case 38: return off ? kOff : s.mode >= 1 && s.mode <= 4 && s.route != 0 ? L"r\u00e9glage de la m\u00e9thode Enhanced et du DLAA" :
+        s.dx12 && s.hdr ? L"Frame Warp : sans HDR pour l'instant" :
+        s.nrEnhanced == 1 || s.nrEnhanced == 2 ? L"Frame Warp : sans DLSS NR pour l'instant" : nullptr;
+    case 39: case 41: return L"Frame Warp : m\u00e9thode Enhanced seulement pour l'instant";
     default: break;
     }
     if (row != 36 && row != 37 && row != 40 && (row < 42 || row > 56)) return nullptr;
@@ -433,6 +437,11 @@ int gLaunchRoute = 0;         // Pass 271: DLSS method this launch runs with
 int nrPreference(const Settings& s) noexcept {
     return fc4nr::methodPreference(gLaunchMode,gLaunchRoute,{s.nrEnhanced,s.nrMotor,s.nrHybrid});
 }
+// Pass 289: live Frame Warp follows the launch method (Enhanced or DLAA).
+bool frameWarpWanted(const Settings& s) noexcept {
+    return !gLaunchDiagnostic && gLaunchMode >= 0 && gLaunchMode <= 4 && (gLaunchMode == 0 || gLaunchRoute == 0) &&
+        s.latewarpEnhanced == 1 && !(gLaunchDx12 && s.hdr) && nrPreference(s) == 0;
+}
 int liveNrStrength(const Settings& s) noexcept {
     return gLaunchMenuHybrid&&gLaunchNr!=0&&nrPreference(s)==0?0:s.nrStrength;
 }
@@ -527,6 +536,8 @@ const wchar_t* const kNrModelPreset[]={L"Auto",L"Original",L"Optimized FP8 (exp\
 const wchar_t* const kNrResolution[]={L"Native (Pre/Post)",L"R\u00e9solution du rendu (Post-SR)"};
 const wchar_t* const kNrWhite[]={L"Fixe (1,0)",L"Auto (exp\u00e9rimental)",L"Fixe (0,5)",L"Fixe (2,0)",L"Fixe (4,0)"};
 const wchar_t* const kLatewarpRequest[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9 (en attente)"};
+// Pass 289: Frame Warp runs live on the Enhanced method (D3D11 NGX backend).
+const wchar_t* const kLatewarpLive[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9"};
 const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
 const wchar_t* const kGrade[] = {L"Jeu d'origine", L"L\u00e9ger", L"Fort", L"R\u00e9duit"};
 const wchar_t* const kExposure[] = {L"Jeu d'origine", L"-0,5 IL", L"-0,25 IL", L"+0,25 IL", L"+0,5 IL"};
@@ -649,8 +660,8 @@ void addRows() noexcept {
         L"Diff\u00e9r\u00e9 : le DLSS re\u00e7oit la sc\u00e8ne originale; seul le r\u00e9sidu NR est appliqu\u00e9 ensuite. Photom\u00e9trique Pre-SR. Relance requise.",kNrDeferred,2,gShown.nrDeferredPre);
     addSelector(kFirstIndex + 56,L"DLSS NR - nombre de passes",
         L"Une ou deux inf\u00e9rences successives, instances NGX distinctes. Deux passes augmentent le co\u00fbt GPU. Photom\u00e9trique. Relance requise.",kNrPasses,2,gShown.nrPasses);
-    addSelector(kFirstIndex + 38, L"Reflex 2 - Enhanced (pr\u00e9f\u00e9rence)",
-        L"Frame Warp pour la m\u00e9thode Enhanced. Ne modifie pas le r\u00e9glage Reflex classique. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpEnhanced);
+    addSelector(kFirstIndex + 38, L"Reflex 2 - Enhanced (Frame Warp)",
+        L"Frame Warp NVIDIA : juste avant l'affichage, l'image est tourn\u00e9e selon les derniers mouvements de souris, le HUD reste fixe. M\u00e9thode Enhanced, DLAA et DLSS, sans HDR ni NR. Demande nvngx_latewarp.dll. Garder Reflex classique activ\u00e9. Appliqu\u00e9 tout de suite.", kLatewarpLive, 2, gShown.latewarpEnhanced);
     addSelector(kFirstIndex + 39, L"Reflex 2 - Moteur (pr\u00e9f\u00e9rence)",
         L"Frame Warp pour la m\u00e9thode Moteur. Ne modifie pas le r\u00e9glage Reflex classique. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpMotor);
     addSelector(kFirstIndex + 41, L"Reflex 2 - Hybride (pr\u00e9f\u00e9rence)",
@@ -804,6 +815,7 @@ void applyOurs(int row, uint32_t value) noexcept {
         fc4direct::setImageGrade(contrastAmount(next.contrast), saturationAmount(next.saturation), exposureEv(next.exposure));
     if (next.vignette != gShown.vignette) fc4direct::setVignetteOff(next.vignette != 0);
     if (next.aimDot != gShown.aimDot) fc4direct::setAimDot(aimDotSize(next.aimDot, 2160));
+    if (frameWarpWanted(next) != frameWarpWanted(gShown)) fc4direct::setFrameWarp(frameWarpWanted(next));
     if (next.sparks != gShown.sparks) fc4direct::setSparks(next.sparks ? 1.f : 0.f);
     if(next.nrStrength!=gShown.nrStrength||next.nrLimit!=gShown.nrLimit||next.nrHighlights!=gShown.nrHighlights||
        liveNrStrength(next)!=liveNrStrength(gShown))
@@ -826,7 +838,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 15) logLine("menu_apply_a2c a2c=%d", next.a2c);
     else if (row == 16) logLine("menu_apply_dof dof=%d", next.dof);
     else if (row == 17) logLine("menu_apply_post_target final=%d", next.postFinal);
-    else if (row == 38 || row == 39 || row == 41) logLine("menu_latewarp_preferences enhanced=%d motor=%d hybrid=%d effective=0 backend_unavailable", next.latewarpEnhanced, next.latewarpMotor, next.latewarpHybrid);
+    else if (row == 38 || row == 39 || row == 41) logLine("menu_latewarp_preferences enhanced=%d motor=%d hybrid=%d live=%d", next.latewarpEnhanced, next.latewarpMotor, next.latewarpHybrid, int(frameWarpWanted(next)));
     else if (row == 36 || row == 37 || row == 40) logLine("menu_nr_preferences enhanced=%d motor=%d hybrid=%d pending_restart=%d", next.nrEnhanced, next.nrMotor, next.nrHybrid, int(gLaunchMenuHybrid));
     else if (row == 60) logLine("menu_apply_golden mouse_fix=%d launch=%d", next.mouseFix, gLaunchMouseFix);
     else if (row == 61) logLine("menu_apply_golden no_intro=%d launch=%d", next.noIntro, gLaunchNoIntro);

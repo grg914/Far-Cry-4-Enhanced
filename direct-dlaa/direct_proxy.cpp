@@ -223,10 +223,15 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
         // Do not require saved Frame Warp On to collect read-only evidence.
         cfg.latewarpCapture=fc4nr::latewarpCaptureAllowed(menu.mode,menu.route,
             copyStage()||cfg.diag||cfg.keepMask!=0,flag(L"FC4_DIRECT_LATEWARP_CAPTURE"));
-        proxyNote("proxy_latewarp_capture explicit=%d effective=%d menu_requested=%d no_live_warp",
+        proxyNote("proxy_latewarp_capture explicit=%d effective=%d menu_requested=%d",
             int(flag(L"FC4_DIRECT_LATEWARP_CAPTURE")),int(cfg.latewarpCapture),int(latewarp));
-        proxyNote("proxy_latewarp method=%d requested=%d effective=0 backend_unavailable enhanced=%d motor=%d",
-            int(nr.method), int(latewarp), menu.latewarpEnhanced, menu.latewarpMotor);
+        // Pass 289: live Frame Warp on the Enhanced method (D3D11 NGX backend, SDR, no NR).
+        // The runtime checks the rest (camera, hudless image, input lag) every frame.
+        const bool warpLive = latewarp && nr.method == fc4nr::Method::enhanced && nr.requested == fc4nr::Request::off &&
+            !(menu.dx12 && menu.hdr) && menu.mode != 5 && !cfg.latewarpCapture;
+        fc4direct::setFrameWarp(warpLive);
+        proxyNote("proxy_latewarp method=%d requested=%d live=%d enhanced=%d motor=%d hdr=%d",
+            int(nr.method), int(latewarp), int(warpLive), menu.latewarpEnhanced, menu.latewarpMotor, int(menu.dx12 && menu.hdr));
         static const float scales[] = {1.f, 2.f / 3.f, 0.58f, 0.52f, 1.f / 3.f};
         static const unsigned phases[] = {8, 18, 24, 32, 72};
 #ifdef FC4_DIRECT_HYBRID_EXPERIMENT

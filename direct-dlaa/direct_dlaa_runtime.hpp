@@ -41,6 +41,10 @@ struct WarpLiveBoundary {
     bool fp16Qualification{};
     // Explicit synthetic output-initialization check, never a live flag.
     bool poisonQualification{};
+    // Pass 289: the live Frame Warp at Present (direct route). Its own
+    // surfaces persist for the process; a still-running previous warp does
+    // not block the next one (Submission::beginLive).
+    bool live{};
     bool verified()const noexcept {
         return frame&&querySafe&&isolatedState&&privateResources&&independentLatePose&&
             hudSemantics&&guideAbi&&previousWorkRetired;
@@ -177,6 +181,8 @@ void setPostTargetFinal(bool final) noexcept;
 void setDisplay(bool dx12, bool hdr, float paperNits) noexcept;
 // Pass 262: depth of field blur off (_BlurScale of the DOF shaders' cbuffer set to 0).
 void setDepthOfFieldOff(bool off) noexcept;
+// Pass 289: live Reflex 2 Frame Warp (menu row, Enhanced method). Applied at the next Present.
+void setFrameWarp(bool on) noexcept;
 // Pass 262: last camera angle the game sent to the GPU (degrees, 0 = unknown) and display width / height (0 = unknown).
 float cameraFovDegrees() noexcept;   // also starts the reading
 void stopFovTracking() noexcept;
