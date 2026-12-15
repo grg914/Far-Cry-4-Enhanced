@@ -366,6 +366,20 @@ int gLaunchNrModelPreset=0,gLaunchNrDeferred=0,gLaunchNrPasses=0;
 std::uint32_t gLaunchModelTuning=36u;
 bool gLaunchMenuHybrid = false;
 int gLaunchRoute = 0;         // Pass 271: DLSS method this launch runs with
+// Pass 278: NR can be switched OFF without a restart. The hybrid backend
+// stays (D3D12 SR), NR inference is suspended by a zero mix, which skips
+// NR and its extra passes. Switching NR ON, or Pre <-> Post, still needs a
+// restart: the NR feature is created at launch only.
+int nrPreference(const Settings& s) noexcept {
+    return fc4nr::methodPreference(gLaunchMode,gLaunchRoute,{s.nrEnhanced,s.nrMotor,s.nrHybrid});
+}
+int liveNrStrength(const Settings& s) noexcept {
+    return gLaunchMenuHybrid&&gLaunchNr!=0&&nrPreference(s)==0?0:s.nrStrength;
+}
+bool nrNeedsRestart(const Settings& s) noexcept {
+    const int wanted=nrPreference(s);
+    return wanted!=gLaunchNr&&!(wanted==0&&gLaunchNr!=0);
+}
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
 
@@ -513,11 +527,11 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Eau des rivi\u00e8res et des lacs plus verte et plus vive (paquet de votre fichier Golden Path). Pris en compte au prochain lancement du jeu.", kHd, 2, gShown.waterColor);
     // New graphics options follow every Claude row, retaining all original IDs.
     addSelector(kFirstIndex + 36, L"DLSS NR - Enhanced",
-        L"Pre-SR ou Post-SR, exp\u00e9rimental, tous les modes DLSS et DLAA (en DLAA ce r\u00e9glage vaut pour toutes les m\u00e9thodes), lanceur Hybrid Menu requis. D\u00e9sactiv\u00e9 conserve SR D3D11. Relance requise.", kNrRequest, 3, gShown.nrEnhanced);
+        L"Pre-SR ou Post-SR, exp\u00e9rimental, tous les modes DLSS et DLAA (en DLAA ce r\u00e9glage vaut pour toutes les m\u00e9thodes), lanceur Hybrid Menu requis. D\u00e9sactiv\u00e9 conserve SR D3D11. Activer ou changer : relance. D\u00e9sactiver : imm\u00e9diat.", kNrRequest, 3, gShown.nrEnhanced);
     addSelector(kFirstIndex + 37, L"DLSS NR - Moteur",
-        L"Pre-SR ou Post-SR, exp\u00e9rimental, tous les modes DLSS, lanceur Hybrid Menu requis. D\u00e9sactiv\u00e9 conserve SR D3D11. Relance requise.", kNrRequest, 3, gShown.nrMotor);
+        L"Pre-SR ou Post-SR, exp\u00e9rimental, tous les modes DLSS, lanceur Hybrid Menu requis. D\u00e9sactiv\u00e9 conserve SR D3D11. Activer ou changer : relance. D\u00e9sactiver : imm\u00e9diat.", kNrRequest, 3, gShown.nrMotor);
     addSelector(kFirstIndex + 40, L"DLSS NR - Hybride",
-        L"Ind\u00e9pendant : d\u00e9sactiv\u00e9 conserve SR D3D12, Pre-SR ou Post-SR ajoute NR. Tous les modes DLSS, lanceur Hybrid Menu requis. Relance requise.", kNrRequest, 3, gShown.nrHybrid);
+        L"Ind\u00e9pendant : d\u00e9sactiv\u00e9 conserve SR D3D12, Pre-SR ou Post-SR ajoute NR. Tous les modes DLSS, lanceur Hybrid Menu requis. Activer ou changer : relance. D\u00e9sactiver : imm\u00e9diat.", kNrRequest, 3, gShown.nrHybrid);
     addSelector(kFirstIndex + 42,L"DLSS NR - intensit\u00e9",
         L"M\u00e9lange du r\u00e9sultat NR avec l'image de r\u00e9f\u00e9rence. 0 % suspend l'inf\u00e9rence NR sans relancer le jeu. Commun aux trois m\u00e9thodes si NR actif.",kNrStrength,5,gShown.nrStrength);
     addSelector(kFirstIndex + 43,L"DLSS NR - limite de variation",
@@ -680,8 +694,9 @@ void applyOurs(int row, uint32_t value) noexcept {
     if (next.contrast != gShown.contrast || next.saturation != gShown.saturation || next.exposure != gShown.exposure)
         fc4direct::setImageGrade(contrastAmount(next.contrast), saturationAmount(next.saturation), exposureEv(next.exposure));
     if (next.vignette != gShown.vignette) fc4direct::setVignetteOff(next.vignette != 0);
-    if(next.nrStrength!=gShown.nrStrength||next.nrLimit!=gShown.nrLimit||next.nrHighlights!=gShown.nrHighlights)
-        fc4direct::setNrGuardPreferences(next.nrStrength,next.nrLimit,next.nrHighlights);
+    if(next.nrStrength!=gShown.nrStrength||next.nrLimit!=gShown.nrLimit||next.nrHighlights!=gShown.nrHighlights||
+       liveNrStrength(next)!=liveNrStrength(gShown))
+        fc4direct::setNrGuardPreferences(liveNrStrength(next),next.nrLimit,next.nrHighlights);
     if(next.nrModelIntensity!=gShown.nrModelIntensity||next.nrModelStructure!=gShown.nrModelStructure||
        next.nrModelTone!=gShown.nrModelTone||next.nrModelSkin!=gShown.nrModelSkin)
         fc4direct::setNrModelPreferences(next.nrModelIntensity,next.nrModelStructure,next.nrModelTone,next.nrModelSkin);
@@ -725,8 +740,7 @@ void applyOurs(int row, uint32_t value) noexcept {
         (gLaunchMenuHybrid && ((row==45 && next.nrPhotometric!=gLaunchNrPhotometric)||(row==53&&next.nrResolution!=gLaunchNrResolution)||
           (row>=46&&row<=49&&fc4direct::nrModelPack(next.nrModelIntensity,next.nrModelStructure,next.nrModelTone,next.nrModelSkin)!=gLaunchModelTuning)||
           (row==54&&next.nrModelPreset!=gLaunchNrModelPreset)||(row==55&&next.nrDeferredPre!=gLaunchNrDeferred)||(row==56&&next.nrPasses!=gLaunchNrPasses))) ||
-        (gLaunchMenuHybrid && (row == 36 || row == 37 || row == 40) &&
-         fc4nr::methodPreference(gLaunchMode,gLaunchRoute,{next.nrEnhanced,next.nrMotor,next.nrHybrid}) != gLaunchNr)) gRestartPending = true;
+        (gLaunchMenuHybrid && (row == 36 || row == 37 || row == 40) && nrNeedsRestart(next))) gRestartPending = true;
 }
 
 // Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
@@ -837,7 +851,7 @@ void __fastcall hkUpdate(void* self) {
             gShown.lighting != gLaunchLighting || gShown.waterColor != gLaunchWaterColor ||
             (gLaunchMenuHybrid && (gShown.nrPhotometric!=gLaunchNrPhotometric ||gShown.nrResolution!=gLaunchNrResolution||
              gShown.nrModelPreset!=gLaunchNrModelPreset||gShown.nrDeferredPre!=gLaunchNrDeferred||gShown.nrPasses!=gLaunchNrPasses||fc4direct::nrModelPack(gShown.nrModelIntensity,gShown.nrModelStructure,gShown.nrModelTone,gShown.nrModelSkin)!=gLaunchModelTuning||
-             fc4nr::methodPreference(gLaunchMode,gLaunchRoute,{gShown.nrEnhanced,gShown.nrMotor,gShown.nrHybrid}) != gLaunchNr))) offerRestart();
+             nrNeedsRestart(gShown)))) offerRestart();
     }
     ensureTileRegistered(self);
 }
