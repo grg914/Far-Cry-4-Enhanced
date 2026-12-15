@@ -42,7 +42,7 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         float l = dot(c, float3(0.2126, 0.7152, 0.0722));
         c = saturate(l + (c - l) * (1 + Saturation));
     }
-    if (Hdr) c = min(c, top); // Pass 284: no channel above the pixel's brightest one
+    if (Hdr) { float t = top / (1 - min(top, 0.9995)) * 1.25; c = min(c, t / (1 + t)); } // Pass 284: +25% max on the brightest channel
     return float4(expand(c), c4.a);
 }
 )";

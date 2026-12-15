@@ -2518,7 +2518,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         float l = dot(c, float3(0.2126, 0.7152, 0.0722));
         c = saturate(l + (c - l) * (1 + Saturation));
     }
-    if (Ldr == 0) c = min(c, top);
+    // At most +25% on the brightest channel, in linear values.
+    if (Ldr == 0) { float t = top / (1 - min(top, 0.9995)) * 1.25; c = min(c, t / (1 + t)); }
     Dst[p] = float4(expand(c), c4.a);
 }
 )";
@@ -5204,8 +5205,8 @@ void recordPacing(HRESULT hr,bool alternate,bool native) noexcept {
 // binding, and chains of another device were never even looked at).
 // Pass 284: every chain is tagged with an id (private data, no COM reference)
 // and keeps its own present rate. We draw on each chain of the drawing device
-// that presents at a game rate (smoothed interval >= 2 ms, i.e. <= 500 fps,
-// after 8 presents) and skip the fast empty ones. If only a chain of another
+// that presents at a game rate (smoothed interval >= 2 ms, i.e. <= 500 fps;
+// a chain's first 8 presents are drawn) and skip the fast empty ones. If only a chain of another
 // device presents at a game rate for 2 s, the drawing device follows it.
 // Every chain is logged once (lite_chain_seen) and the rates every ~10 s.
 struct LiteChain { unsigned id{}; const void* dev{}; LONGLONG last{}; double ema{}; unsigned presents{}, drawn{}, fastSkips{}; UINT w{}, h{}; };
@@ -5270,8 +5271,9 @@ bool liteDraws(IDXGISwapChain* chain,bool& primary) noexcept {
     e->last=now.QuadPart;
     if(e->presents<0xffffffffu)++e->presents;
     liteRates(now.QuadPart);
-    const bool gameRate=e->presents>kLiteWarm&&e->ema>=kLiteFastMs;
-    if(!gameRate){if(e->presents>kLiteWarm)++e->fastSkips;return false;}
+    // A new chain is drawn on until its rate is known.
+    const bool gameRate=e->presents<=kLiteWarm||e->ema>=kLiteFastMs;
+    if(!gameRate){++e->fastSkips;return false;}
     if(e->dev!=gLiteDevice.Get()){
         // Another device presents at a game rate while ours has drawn nothing for 2 s.
         if(e->presents<120||now.QuadPart-liteLastDraw<liteFreq*2)return false;

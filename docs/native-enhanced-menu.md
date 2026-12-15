@@ -1239,7 +1239,7 @@ saturation made some lights (red candle glows) far too bright.
 - Mode Désactivé: no single bound chain any more. Every chain gets an id
   (private data, no COM reference) and a smoothed present interval. We draw
   (final pass, dot, counter) on each chain of the drawing device that presents
-  at a game rate (interval >= 2 ms after 8 presents) and skip faster ones. If
+  at a game rate (interval >= 2 ms; the first 8 presents are drawn) and skip faster ones. If
   only a chain of another device presents at a game rate for 2 s, the drawing
   device follows it (final pass and counter are recreated). Pacing and Reflex
   markers follow one primary chain. Logs `lite_chain_seen id= same_device=
@@ -1251,7 +1251,7 @@ saturation made some lights (red candle glows) far too bright.
   only while the right mouse button is held.
 - Grade (post pass on the DLSS output): the contrast gain fades back to 1x
   between luminance 1 and 4, and saturation / vibrance never lift a channel
-  above the pixel's brightest channel (in the compressed HDR space 0.9 -> 0.99
+  more than 25% above the pixel's brightest channel (in the compressed HDR space 0.9 -> 0.99
   is x9 -> x99 once expanded). Final-image pass with HDR: contrast slope fades
   to 1 at both ends, same channel cap.
 - NR rows need the NR build (`-HybridExperiment`, launched with `-Hybrid Menu
