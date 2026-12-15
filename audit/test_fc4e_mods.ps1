@@ -75,6 +75,13 @@ try {
         lighting = [ordered]@{ $lightPath = (Bytes 'E3 lighting'); 'info.xml' = (Bytes '<PackageInfo/>'); '01.jpeg' = (Bytes 'jpeg') }
         water_color = [ordered]@{ 'graphics/_materials/a.material.bin' = (Bytes 'water a'); 'graphics/_materials/b.material.bin' = (Bytes 'water b'); 'above.jpg' = (Bytes 'jpg') }
         mouse_fix = [ordered]@{ 'actionmaps/' = (Bytes ''); 'actionmaps/inputactionmapcommon.xml' = (Bytes '<Root><MouseFilter fixed="1"/></Root>'); 'info.xml' = (Bytes '<PackageInfo/>') }
+        no_intro = [ordered]@{ 'empty.bik' = (Bytes 'BIKi empty video'); 'info.xml' = (Bytes '<PackageInfo/>') }
+        sharp_sights = [ordered]@{ 'reticle_01.xbt' = (Bytes 'TBX sharp reticle'); 'info.xml' = (Bytes '<PackageInfo/>') }
+    }
+    # Pass 287: packages whose files sit under another name than their archive path.
+    $entries = @{
+        no_intro = @(@('empty.bik', 'ui/singleplayer/video/nvidia.bik'), @('empty.bik', 'ui/singleplayer/video/ubisoftlogo.bik'))
+        sharp_sights = @(, @('reticle_01.xbt', 'graphics/_common/_textures/weapons/_shared/reticle_01.xbt'))
     }
     $gp = New-Object IO.MemoryStream
     $gp.Write((Bytes 'IMCF test header'), 0, 16)
@@ -84,6 +91,8 @@ try {
         $z = Zip-Bytes $golden[$id]
         $files = @(foreach ($k in $golden[$id].Keys) { if ($k -like 'generated/*' -or $k -like 'graphics/*' -or $k -like 'actionmaps/?*') {
             [ordered]@{ path = $k; key = [Fc4Fat]::KeyText([Fc4Fat]::PathKey($k)); size = $golden[$id][$k].Length; sha256 = (Sha $golden[$id][$k]) } } })
+        if ($entries.Contains($id)) { $files = @(foreach ($pair in $entries[$id]) { $b = $golden[$id][$pair[0]]
+            [ordered]@{ path = $pair[1]; entry = $pair[0]; key = [Fc4Fat]::KeyText([Fc4Fat]::PathKey($pair[1])); size = $b.Length; sha256 = (Sha $b) } }) }
         $goldenPins[$id] = [ordered]@{ title = "test $id"; package = "$id.a3"; offset = $gp.Position; size = $z.Length; sha256 = (Sha $z); files = $files }
         $gp.Write($z, 0, $z.Length)
     }
@@ -117,7 +126,7 @@ try {
     function Run([string[]]$More) { $out = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script @More -GameBin $bin 2>&1 | Out-String; Write-Host $out; @{ Code = $LASTEXITCODE; Text = $out } }
 
     $r = Run @('-Import', '-SearchRoot', $search)
-    Check ($r.Code -eq 0 -and $r.Text -match 'import graphics extrait' -and $r.Text -match 'import lighting extrait' -and $r.Text -match 'import mouse_fix extrait' -and $r.Text -match '4/4 sources') 'import finds the zips'
+    Check ($r.Code -eq 0 -and $r.Text -match 'import graphics extrait' -and $r.Text -match 'import lighting extrait' -and $r.Text -match 'import mouse_fix extrait' -and $r.Text -match 'import no_intro extrait' -and $r.Text -match '6/6 sources') 'import finds the zips'
     $ini = Join-Path $local 'FarCry4Enhanced\fc4-enhanced-menu.ini'
     [IO.File]::WriteAllText($ini, "dlss_mode=1`r`nhd_textures=1`r`n")
     $r = Run @('-Apply')
@@ -160,6 +169,14 @@ try {
     Check ($text -match 'MouseFilter fixed' -and $text -notmatch 'PackageInfo' -and
         (Read-Keys $fatPath) -contains [Fc4Fat]::KeyText([Fc4Fat]::PathKey('actionmaps\inputactionmapcommon.xml'))) 'action map under its archive key'
     Check ([Fc4Fat]::KeyText([Fc4Fat]::PathKey('actionmaps/inputactionmapcommon.xml')) -eq '36a67ce0d3c22326') 'real action map key'
+    # Pass 287: one zip entry under two archive paths, and the sights texture.
+    [IO.File]::WriteAllText($ini, "no_intro=1`r`nsharp_sights=1`r`n")
+    $r = Run @('-Apply')
+    Check ($r.Code -eq 0 -and $r.Text -match 'mods=no_intro\+sharp_sights' -and $r.Text -match 'no_intro \+2/~0' -and $r.Text -match 'sharp_sights \+1/~0') 'startup videos and sights'
+    $keys = Read-Keys $fatPath
+    Check ($keys -contains [Fc4Fat]::KeyText([Fc4Fat]::PathKey('ui\singleplayer\video\nvidia.bik')) -and $keys -contains [Fc4Fat]::KeyText([Fc4Fat]::PathKey('ui\singleplayer\video\ubisoftlogo.bik')) -and
+        $keys -contains [Fc4Fat]::KeyText([Fc4Fat]::PathKey('graphics\_common\_textures\weapons\_shared\reticle_01.xbt'))) 'videos and sight under their archive keys'
+    Check ([Fc4Fat]::KeyText([Fc4Fat]::PathKey('ui/singleplayer/video/nvidia.bik')) -eq 'c4710f2280612707') 'real video key'
     [IO.File]::WriteAllText($ini, "hd_textures=0`r`nlighting=1`r`nwater_color=0`r`n")
     $r = Run @('-Apply')
     Set-Content -LiteralPath (Join-Path $local "FarCry4Enhanced\mods\sources\lighting\$([Fc4Fat]::KeyText($lightKey)).bin") -Value 'E3 lightinX' -NoNewline

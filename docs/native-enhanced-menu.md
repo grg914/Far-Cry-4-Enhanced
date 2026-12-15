@@ -1269,3 +1269,22 @@ saturation made some lights (red candle glows) far too bright.
   `mods_menu ... mouse_fix=`.
 - Better Reflections not taken: whole render config, its only reflection
   change (Ultra 2048) is already row "reflets de l'eau".
+
+## Pass 287 — Golden Path startup videos and sharper sights rows (2026-12-15)
+
+Owner: take the rest of the Golden Path packages proposed on 2026-12-15.
+Two more packages of the owner's own Golden Path file, merged into patch_hd
+at launch by `private-ngx/fc4e_mods.ps1` like Mouse Fix (next launch):
+
+- row 61, 0x7E3E "Enhanced : sans vidéos de démarrage" (ini `no_intro`): No
+  Startup Videos, its empty video under the three logo videos' paths
+  (nvidia, ubisoftlogo, fcc_logoshort_wsound);
+- row 62, 0x7E3F "Enhanced : viseurs plus nets" (ini `sharp_sights`): Ceano's
+  Sharper Vanilla Sights, 5 sight textures (handguns, rifles, recurve bow;
+  sniper scopes unchanged).
+
+A pinned golden file may now name its zip entry (`entry`) when the package
+stores it under another name than its archive path (one entry, three
+videos). Logs `menu_apply_golden no_intro= / sharp_sights=`, `mods_menu ...
+no_intro= sharp_sights=`. Disable Objects Flashing is not taken: it patches
+FC64.dll on disk. Next free row 63 = 0x7E40 (the menu test allows 64 rows).
