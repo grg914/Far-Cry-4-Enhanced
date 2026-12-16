@@ -38,7 +38,10 @@ Le menu Enhanced en jeu suit déjà la langue du jeu (Pass 292), il n'a pas beso
   Hybride ou NR active `FC4_DIRECT_HYBRID=menu` (build Hybride).
 - Frame Generation (6 fichiers Streamline signés) et Reflex 2 (`nvngx_latewarp.dll`) ne marchent qu'avec la méthode
   Enhanced et jamais ensemble (le menu verrouille ces lignes sinon). Si Enhanced est la méthode de départ :
-  Frame Generation x2 au premier lancement (`frame_gen=1`, `dx12=1`, `hdr=0`), sinon Reflex 2 (`latewarp_enhanced=1`).
+  Frame Generation x2 au premier lancement (`frame_gen=1`, `dx12=1`, `hdr=0`). Reflex 2 est expérimental : la DLL est
+  copiée mais la ligne reste sur off (`latewarp_enhanced=0`, Pass 309), à activer dans le menu.
+- Page 03 : les DLL des composants décochés à la page 02 sont marquées « Non utilisée » et ne sont pas copiées
+  (Frame Generation et Reflex 2 aussi quand la méthode Enhanced est décochée).
   Reflex Boost (NVAPI) ne demande aucune DLL.
 - Entrée « Far Cry 4 Enhanced » dans Applications Windows (HKCU), désinstallateur copié dans `app\`.
 

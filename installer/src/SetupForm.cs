@@ -125,8 +125,29 @@ public sealed class SetupForm : Form
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
         scale = Math.Min(dpi / 96f, Math.Min(area.Width * 0.96f / LW, area.Height * 0.96f / LH));
         ClientSize = new Size((int)(LW * scale), (int)(LH * scale));
+        RoundCorners();
         PlaceBoxes();
         Invalidate();
+    }
+
+    // Rounded window corners: Windows 11 draws them smooth (DWM); on Windows 10
+    // the window is cut to a rounded region instead.
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+    bool dwmCorners;
+
+    void RoundCorners()
+    {
+        if (!IsHandleCreated) return;
+        if (!dwmCorners)
+        {
+            int round = 2; // DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2
+            try { dwmCorners = DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int)) == 0; } catch { }
+        }
+        if (dwmCorners) return;
+        using var path = Skin.Round(new RectangleF(0, 0, ClientSize.Width, ClientSize.Height), 12 * scale);
+        var old = Region;
+        Region = new Region(path);
+        old?.Dispose();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -410,7 +431,7 @@ public sealed class SetupForm : Form
         new("DLAA", Lang.T("Anticrénelage IA en pleine résolution, qualité maximale.", "AI anti-aliasing at full resolution, best quality."), "DLAA", scan.SrOk, () => true, null),
         new("Frame Generation", Lang.T("x2 / x3 / x4 (x2 au départ). Méthode Enhanced, sortie DX12, sans HDR.", "x2 / x3 / x4 (x2 at first). Enhanced method, DX12 output, no HDR."), "FG", scan.FrameGenOk, () => o.FrameGeneration, v => o.FrameGeneration = v),
         new("DLSS Neural Rendering", Lang.T("Rendu neuronal NVIDIA (avec la méthode Hybride).", "NVIDIA neural rendering (with the Hybrid method)."), "NR", scan.NrOk && build?.Hybrid != false, () => o.NeuralRendering, v => o.NeuralRendering = v),
-        new("Reflex 2 / Frame Warp", Lang.T("Image recalée sur la souris. Méthode Enhanced, sans Frame Gen.", "Image re-aligned to the mouse. Enhanced method, without Frame Gen."), "REFLEX 2", scan.WarpOk, () => o.Reflex2, v => o.Reflex2 = v),
+        new("Reflex 2 / Frame Warp", Lang.T("Expérimental, off au départ (menu). Méthode Enhanced, sans Frame Gen.", "Experimental, off at first (menu). Enhanced method, without Frame Gen."), "REFLEX 2", scan.WarpOk, () => o.Reflex2, v => o.Reflex2 = v),
         new(Lang.Component("Textures et arbres HD"), Lang.T("Depuis votre zip Improved Graphics (textures et modèles seulement).", "From your Improved Graphics zip (textures and models only)."), "HD", File.Exists(o.ImprovedGraphics) || Directory.Exists(o.ImprovedGraphics), () => o.HdTextures, v => o.HdTextures = v),
         new(Lang.Component("Éclairage E3 2014 + eau émeraude"), Lang.T("Depuis votre fichier Golden Path.", "From your Golden Path file."), "GOLDEN PATH", File.Exists(o.GoldenPath) || Directory.Exists(o.GoldenPath), () => o.GoldenLighting, v => o.GoldenLighting = v),
         new(Lang.T("Journal de diagnostic", "Diagnostic log"), Lang.T("fc4-enhanced.log, pour les rapports d'essai.", "fc4-enhanced.log, for test reports."), "LOG", true, () => o.DiagnosticLog, v => o.DiagnosticLog = v),
@@ -466,8 +487,8 @@ public sealed class SetupForm : Form
         Skin.NvidiaSide(g, 58, 250, 210);
         var features = new (string Icon, string Name, bool Ok)[]
         {
-            ("icon_layers", "DLSS / DLAA", scan.SrOk), ("icon_gear", "Neural Rendering (NR)", scan.NrOk),
-            ("icon_mountain", "Reflex 2 / Frame Warp", scan.WarpOk), ("icon_download", "Frame Generation (FG)", scan.FrameGenOk),
+            ("icon_layers", "DLSS / DLAA", scan.SrOk), ("icon_gear", "Neural Rendering (NR)", scan.NrOk && o.NeuralRendering),
+            ("icon_mountain", "Reflex 2 / Frame Warp", scan.WarpOk && Installer.Needed(o, "nvngx_latewarp.dll")), ("icon_download", "Frame Generation (FG)", scan.FrameGenOk && Installer.Needed(o, "nvngx_dlssg.dll")),
         };
         for (int i = 0; i < features.Length; i++)
         {
@@ -482,7 +503,7 @@ public sealed class SetupForm : Form
         var table = new RectangleF(292, 250, 930, 262);
         Skin.Box(g, table);
         float[] cols = { 340, 548, 676, 770, 880 };
-        string[] heads = { Lang.T("DLL (requises)", "DLL (required)"), Lang.T("Statut", "Status"), Lang.T("Taille", "Size"), "Version", Lang.T("Rôle / fonction", "Role / function") };
+        string[] heads = { "DLL", Lang.T("Statut", "Status"), Lang.T("Taille", "Size"), "Version", Lang.T("Rôle / fonction", "Role / function") };
         for (int c = 0; c < cols.Length; c++) Skin.Label(g, heads[c], new RectangleF(cols[c], 252, 200, 24), 13, Skin.Gold, FontStyle.Bold, vcenter: true);
         using (var pen = new Pen(Color.FromArgb(100, Skin.GoldDim))) g.DrawLine(pen, 300, 277, 1214, 277);
         for (int i = 0; i < scan.Rows.Count; i++)
@@ -491,7 +512,8 @@ public sealed class SetupForm : Form
             float y = 280 + i * 25.5f;
             Skin.Draw(g, "icon_dll", 308, y + 3, 20);
             Skin.Label(g, row.Name, new RectangleF(cols[0], y, 205, 25), 13, Skin.Text, vcenter: true);
-            var (text, color, icon) = row.Status switch
+            bool used = Installer.Needed(o, row.Name);
+            var (text, color, icon) = !used ? (Lang.T("Non utilisée", "Not used"), Skin.Muted, "icon_radio_off") : row.Status switch
             {
                 DllStatus.Found => (Lang.T("Trouvée", "Found"), Skin.Green, "icon_check_circle"),
                 DllStatus.WrongVersion => (Lang.T("Autre version", "Other version"), Skin.Orange, "icon_info"),
@@ -652,6 +674,7 @@ public sealed class SetupForm : Form
             using var g = Graphics.FromImage(bmp);
             Skin.Setup(g);
             g.ScaleTransform(1.5f, 1.5f);
+            using (var round = Skin.Round(new RectangleF(0, 0, LW, LH), 8)) g.SetClip(round);
             f.hits.Clear();
             f.PaintAll(g);
             bmp.Save(file, ImageFormat.Png);

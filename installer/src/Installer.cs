@@ -25,6 +25,15 @@ public sealed class Installer
     public Installer(Action<string, double> report) { this.report = report; }
 
     public static int Route(InstallOptions o) => o.MethodEnhanced ? 0 : o.MethodMoteur ? 1 : o.MethodHybride ? 2 : 0;
+    /// <summary>Is this NVIDIA file used by the components ticked on page 02?</summary>
+    public static bool Needed(InstallOptions o, string dll) => dll.ToLowerInvariant() switch
+    {
+        "nvngx_dlss.dll" => true,
+        "nvngx_dlssnr.dll" => o.NeuralRendering,
+        // Frame Warp and Frame Generation run with the Enhanced method only.
+        "nvngx_latewarp.dll" => o.Reflex2 && o.MethodEnhanced,
+        _ => o.FrameGeneration && o.MethodEnhanced && NvidiaScan.FrameGenNames.Contains(dll, StringComparer.OrdinalIgnoreCase),
+    };
     public static bool HybridOn(InstallOptions o, BuildInfo b) => b.Hybrid && (o.MethodHybride || o.NeuralRendering);
 
     // ------------------------------------------------------------------ checks (step 04)
@@ -52,10 +61,7 @@ public sealed class Installer
         Mod("Improved Graphics", o.ImprovedGraphics, o.HdTextures);
         items.Add(new("layers", "Mods", string.Join("\n", mods), modState));
 
-        var needed = new List<string> { "nvngx_dlss.dll" };
-        if (o.NeuralRendering) needed.Add("nvngx_dlssnr.dll");
-        if (o.Reflex2) needed.Add("nvngx_latewarp.dll");
-        if (o.FrameGeneration) needed.AddRange(NvidiaScan.FrameGenNames);
+        var needed = scan.Rows.Select(r => r.Name).Where(n => Needed(o, n)).ToList();
         int ready = needed.Count(n => scan.Row(n)?.Ok == true);
         var dllState = !scan.SrOk ? CheckState.Error : ready < needed.Count ? CheckState.Warning : CheckState.Ok;
         var dllText = Lang.T($"{ready} / {needed.Count} fichiers prêts", $"{ready} / {needed.Count} files ready");
@@ -152,7 +158,7 @@ public sealed class Installer
         Step(Lang.T("Copie de DLSS (nvngx_dlss.dll)", "Copying DLSS (nvngx_dlss.dll)"), 0.15);
         CopyExact(scan.Sr!, paths.Runtime, "nvngx_dlss.dll", build.SrBytes, build.SrSha256);
         done.Add("DLSS / DLAA");
-        if (o.Reflex2 && scan.WarpOk)
+        if (Needed(o, "nvngx_latewarp.dll") && scan.WarpOk)
         {
             Step(Lang.T("Copie de Reflex 2 (nvngx_latewarp.dll)", "Copying Reflex 2 (nvngx_latewarp.dll)"), 0.25);
             CopyExact(scan.Warp!, paths.Runtime, "nvngx_latewarp.dll", NvidiaScan.WarpBytes, NvidiaScan.WarpSha256);
@@ -169,7 +175,7 @@ public sealed class Installer
                 done.Add("Neural Rendering");
             }
         }
-        if (o.FrameGeneration && scan.FrameGenOk)
+        if (Needed(o, "nvngx_dlssg.dll") && scan.FrameGenOk)
         {
             Step(Lang.T("Copie de Frame Generation (Streamline)", "Copying Frame Generation (Streamline)"), 0.5);
             foreach (var (name, source) in scan.FrameGenFiles)
