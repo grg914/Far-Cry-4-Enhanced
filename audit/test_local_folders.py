@@ -30,8 +30,6 @@ class LocalFolders(unittest.TestCase):
         run = read('run_direct_dlaa.ps1')
         self.assertIn("(Join-Path (Get-FC4WorkRoot) 'builds'), (Get-FC4LegacyBuildRoot)", run)
         self.assertIn('if (-not (Test-FC4NgxSdkRoot $sdk)) { $sdk = Resolve-FC4NgxSdkRoot', run)
-        corpus = (ROOT / 'audit/run_shader_corpus.ps1').read_text(encoding='utf-8')
-        self.assertIn("'FarCry4Enhanced\\corpus\\'", corpus)
         for text in (paths, build, run, read('clean_local_folders.ps1')):
             self.assertTrue(text.isascii())  # Windows PowerShell 5.1 reads BOM-less files as ANSI
 

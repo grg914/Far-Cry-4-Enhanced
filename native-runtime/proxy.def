@@ -1,8 +1,0 @@
-LIBRARY d3d11
-EXPORTS
-    D3D11CreateDevice=ProxyCreateDevice
-    D3D11CreateDeviceAndSwapChain=ProxyCreateDeviceAndSwapChain
-    FC4ProxyStatus
-    FC4ProxyStop
-    FC4ProxyArmConstants
-    FC4ProxyWriteReport

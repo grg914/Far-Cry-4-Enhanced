@@ -33,7 +33,7 @@
 # textures). A pinned file may name its zip entry ("entry") when the package
 # stores it under another name than its archive path.
 #
-# Same merge rules as native-builder/build.py (FAT2 version 9): the stock
+# FAT2 version 9 merge rules: the stock
 # entries are kept, then the mod's entries that are new or differ from stock.
 # Entries are written sorted by file id, 16-byte aligned, and every payload is
 # read back and compared before the game's files are replaced.
