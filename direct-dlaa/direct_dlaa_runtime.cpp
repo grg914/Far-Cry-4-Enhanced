@@ -193,7 +193,7 @@ struct FrameWarpLive {
     ComPtr<ID3D11ShaderResourceView> depthSrv; ID3D11Texture2D* depthFor{};
     unsigned prepareFailures{};
     // Log counters (framewarp_summary every ~10 s).
-    uint64_t frames{}, warped{}, still{}, noCamera{}, noHudless{}, untrusted{}, noFrame{}, other{}, failures{};
+    uint64_t frames{}, warped{}, still{}, noCamera{}, noHudless{}, untrusted{}, noFrame{}, other{}, failures{}, hip{};
     const char* lastOther{"none"};
     double sumYaw{}, sumPitch{};
     unsigned refusalLogs{};
@@ -4917,6 +4917,11 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     else if (!cam) { ++fw.noCamera; return; }
     else if (fw.hudlessFrame != gR->frameNo) { ++fw.noHudless; return; }
     else if (!fw.predictor.late(dyaw, dpitch)) { ++fw.untrusted; return; }
+    // Pass 308 (owner's choice after the Pass 304/307 trials: the weapon
+    // cannot be told from the ground by depth, so a warped frame moved it):
+    // Frame Warp only while aiming (right button held, as for the aim dot).
+    // Without aiming the frame is left as the game drew it.
+    else if (!(GetAsyncKeyState(VK_RBUTTON) & 0x8000)) { ++fw.hip; return; }
     else if (std::abs(dyaw) < 2e-5 && std::abs(dpitch) < 2e-5) { ++fw.still; return; } // nothing to show: no GPU work
     // Pass 301 (Pass 300 F7 trial 17:32: full turn jerky, opposite turn
     // jerky, half turn and no turn smooth): NGX moves the image by twice the
@@ -5076,16 +5081,16 @@ void frameWarpSummary() noexcept {
     auto& fw = *gFw;
     const auto& st = fw.predictor.state();
     unsigned long long di = 0, raw = 0; fc4fw::inputCalls(di, raw);
-    char line[720]; std::snprintf(line, sizeof(line),
+    char line[800]; std::snprintf(line, sizeof(line),
         "framewarp_summary on=%d dead=%d frames=%llu warped=%llu still=%llu untrusted=%llu no_camera=%llu no_hudless=%llu no_frame=%llu other=%llu last_other=%s failures=%llu "
-        "source=%s lag=%d up=%d r2=%.3f k_yaw=%.3g k_pitch=%.3g mismatch=%.2f trusted=%d anchored=%d calibrations=%u rejected=%u dropped=%u corrections=%llu zoom_changes=%u focal=%.3f sensitivity_changes=%u avg_turn_mrad=%.2f/%.2f di_calls=%llu raw_calls=%llu inputs=%s ui_grow=%d\r\n",
+        "source=%s lag=%d up=%d r2=%.3f k_yaw=%.3g k_pitch=%.3g mismatch=%.2f trusted=%d anchored=%d calibrations=%u rejected=%u dropped=%u corrections=%llu zoom_changes=%u focal=%.3f sensitivity_changes=%u avg_turn_mrad=%.2f/%.2f di_calls=%llu raw_calls=%llu inputs=%s ui_grow=%d hip=%llu\r\n",
         gFrameWarp.load() ? 1 : 0, fw.dead ? 1 : 0, (unsigned long long)fw.frames, (unsigned long long)fw.warped, (unsigned long long)fw.still,
         (unsigned long long)fw.untrusted, (unsigned long long)fw.noCamera, (unsigned long long)fw.noHudless, (unsigned long long)fw.noFrame,
         (unsigned long long)fw.other, fw.lastOther, (unsigned long long)fw.failures,
         st.source == 0 ? "directinput" : st.source == 1 ? "raw_input" : "none", st.lag, st.up, st.r2, st.kYaw, st.kPitch, st.mismatch, st.trusted ? 1 : 0,
         st.anchored ? 1 : 0, st.calibrations, st.rejected, st.dropped, st.corrections, st.zoomChanges, st.focal, st.sensitivityChanges,
         fw.warped ? 1000.0 * fw.sumYaw / double(fw.warped) : 0.0, fw.warped ? 1000.0 * fw.sumPitch / double(fw.warped) : 0.0, di, raw, fw.inputs,
-        fc4fw::kUiGrow);
+        fc4fw::kUiGrow, (unsigned long long)fw.hip);
     logRaw(line);
 }
 
