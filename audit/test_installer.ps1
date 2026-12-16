@@ -55,7 +55,8 @@ if ($receipt[0] -ne (Sha (Join-Path $bin 'd3d11.dll')) -or $receipt[1] -ne (Sha 
 if ((Sha "$work\app\runtime\nvngx_dlss.dll") -ne (Sha (Join-Path $nv 'nvngx_dlss.dll'))) { Fail 'SR non copie' }
 if (Test-Path "$work\app\runtime\nvngx_latewarp.dll") { Fail 'latewarp inexacte copiee' }
 if (-not (Test-Path "$work\app\runtime-nr\nvngx_dlss.dll")) { Fail 'runtime hybride absent' }
-if ((Get-Content "$work\fc4-enhanced-menu.ini") -notcontains 'dlss_route=1') { Fail 'methode de depart (Moteur) absente du menu' }
+$ini = Get-Content "$work\fc4-enhanced-menu.ini"
+foreach ($line in 'dlss_route=1', 'frame_gen=0', 'latewarp_enhanced=0') { if ($ini -notcontains $line) { Fail "menu : $line absent" } }
 if (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FarCry4Enhanced')) { Fail 'entree Applications absente' }
 if (-not (Test-Path "$work\app\install.json")) { Fail 'manifeste absent' }
 
