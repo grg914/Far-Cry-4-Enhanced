@@ -153,6 +153,7 @@ public:
         unsigned calibrations{}, rejected{}, dropped{};
         unsigned long long corrections{}; // Pass 297: re-anchored frames (drift)
         unsigned zoomChanges{}; double focal{}; // Pass 303: zoom changes settled, focal length in use
+        unsigned sensitivityChanges{};          // Pass 303: k replaced after two agreeing far measures
     };
     // Pass 298: the last Present, for the framewarp_trace log lines.
     // flag: N no camera, S still (anchor), D dropped, C corrected, W pending, U not anchored.
@@ -244,8 +245,18 @@ private:
                     const bool close = ref != 0 && std::abs(k - ref) <= 0.15 * std::abs(ref);
                     agree_ = agree_ || close;
                     tr_.cal = close ? 'g' : 'a'; tr_.calK = k;
-                    kYaw_ = yawCal_ ? 0.6 * kYaw_ + 0.4 * k : k; yawCal_ = true; ++state_.calibrations;
-                } else { ++state_.rejected; agree_ = false; tr_.cal = 'r'; tr_.calK = k; }
+                    kYaw_ = yawCal_ ? 0.6 * kYaw_ + 0.4 * k : k; yawCal_ = true; ++state_.calibrations; retryK_ = 0;
+                } else if (ratio > 0.3 && ratio < 3.0 && retryK_ != 0 && std::abs(k - retryK_) <= 0.15 * std::abs(retryK_)) {
+                    // Pass 303: the sensitivity changed in the options: two
+                    // measures in a row agree on a new k the camera follows.
+                    const double now = 0.5 * (k + retryK_);
+                    if (pitchCal_ && kYaw_ != 0) kPitch_ *= now / kYaw_; // the same setting scales both axes
+                    kYaw_ = now; agree_ = true; retryK_ = 0; ++state_.calibrations; ++state_.sensitivityChanges;
+                    tr_.cal = 'g'; tr_.calK = k;
+                } else {
+                    ++state_.rejected; agree_ = false; tr_.cal = 'r'; tr_.calK = k;
+                    retryK_ = ratio > 0.3 && ratio < 3.0 ? k : 0;
+                }
             }
             if (std::abs(dy) >= kMinCounts && std::abs(aPitch_) < kPitchLimit && std::abs(angles_.pitch) < kPitchLimit && state_.kPitch != 0) {
                 const double k = (angles_.pitch - aPitch_) / dy, ratio = k / state_.kPitch;
@@ -382,14 +393,14 @@ private:
         if (!first) ++state_.zoomChanges;
         zoom_ = slot; state_.focal = f;
         if (first) return 0; // the calibration so far belongs to this zoom
-        kYaw_ = z.kYaw; kPitch_ = z.kPitch; yawCal_ = z.yawCal; pitchCal_ = z.pitchCal; agree_ = z.agree;
+        kYaw_ = z.kYaw; kPitch_ = z.kPitch; yawCal_ = z.yawCal; pitchCal_ = z.pitchCal; agree_ = z.agree; retryK_ = 0;
         if (from != 0) guessYaw_ = from;
         return 2;
     }
     Zoom zooms_[kZooms]{};
     int zoom_{-1};
     unsigned long long zoomTick_{};
-    double focal_{}, guessYaw_{};
+    double focal_{}, guessYaw_{}, retryK_{};
     static constexpr double kMinActivity = 400.; // decayed sum of squared counts
     struct Fit { double xy{}, xx{}, yy{}, py{}, pp{}; };
     Fit fit_[kSources][kLags]{};

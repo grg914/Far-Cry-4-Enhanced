@@ -198,6 +198,30 @@ int main() {
         check(aimWarped > aimMoving * 9 / 10, "second aim warps at once with its own k");
         check(pr.state().zoomChanges == 3 && near(pr.state().focal, fAim, 1e-6), "zoom changes counted");
     }
+    // Pass 303: the player doubles the sensitivity in the options. The warp
+    // must not stay off (measures far from k used to be rejected forever):
+    // two agreeing measures replace k, then late turns are exact again.
+    {
+        Predictor pr; InputTotals t{};
+        double k = -0.0011, yaw = 0, carry = 0;
+        seed(31);
+        int wrongAfter = 0, moving = 0, warped = 0;
+        for (int frame = 0; frame < 2400; ++frame) {
+            if (frame == 800) k *= 2.0;
+            const bool rest = frame % 40 >= 34;
+            const long long dx = rest ? 0 : ((frame / 40) % 2 ? -1 : 1) * (15 + rnd() % 21 - 10);
+            t.x[0] += dx;
+            yaw += k * carry; carry = 0;
+            if (rnd() % 2 == 0) yaw += k * double(dx); else carry = double(dx);
+            const Mat4 v = rotateView(v0, 2, yaw, 0);
+            pr.present(t, &v, 1.0);
+            double ly = 0, lp = 0;
+            const bool ok = pr.late(ly, lp);
+            if (frame >= 1200 && dx) { ++moving; if (ok) ++warped; if (ok && !near(ly, k * carry, 1e-6)) ++wrongAfter; }
+        }
+        check(pr.state().sensitivityChanges == 1 && near(pr.state().kYaw, -0.0022, 1e-6), "new sensitivity measured");
+        check(warped > moving * 9 / 10 && wrongAfter == 0, "warp exact again after a sensitivity change");
+    }
     // Camera holds every count at Present (single-threaded game): nothing late.
     {
         Predictor pr; InputTotals t{}; double yaw = 0;

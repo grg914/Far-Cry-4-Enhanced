@@ -5025,12 +5025,12 @@ void frameWarpSummary() noexcept {
     unsigned long long di = 0, raw = 0; fc4fw::inputCalls(di, raw);
     char line[720]; std::snprintf(line, sizeof(line),
         "framewarp_summary on=%d dead=%d frames=%llu warped=%llu still=%llu untrusted=%llu no_camera=%llu no_hudless=%llu no_frame=%llu other=%llu last_other=%s failures=%llu "
-        "source=%s lag=%d up=%d r2=%.3f k_yaw=%.3g k_pitch=%.3g mismatch=%.2f trusted=%d anchored=%d calibrations=%u rejected=%u dropped=%u corrections=%llu zoom_changes=%u focal=%.3f avg_turn_mrad=%.2f/%.2f di_calls=%llu raw_calls=%llu inputs=%s ui_grow=%d\r\n",
+        "source=%s lag=%d up=%d r2=%.3f k_yaw=%.3g k_pitch=%.3g mismatch=%.2f trusted=%d anchored=%d calibrations=%u rejected=%u dropped=%u corrections=%llu zoom_changes=%u focal=%.3f sensitivity_changes=%u avg_turn_mrad=%.2f/%.2f di_calls=%llu raw_calls=%llu inputs=%s ui_grow=%d\r\n",
         gFrameWarp.load() ? 1 : 0, fw.dead ? 1 : 0, (unsigned long long)fw.frames, (unsigned long long)fw.warped, (unsigned long long)fw.still,
         (unsigned long long)fw.untrusted, (unsigned long long)fw.noCamera, (unsigned long long)fw.noHudless, (unsigned long long)fw.noFrame,
         (unsigned long long)fw.other, fw.lastOther, (unsigned long long)fw.failures,
         st.source == 0 ? "directinput" : st.source == 1 ? "raw_input" : "none", st.lag, st.up, st.r2, st.kYaw, st.kPitch, st.mismatch, st.trusted ? 1 : 0,
-        st.anchored ? 1 : 0, st.calibrations, st.rejected, st.dropped, st.corrections, st.zoomChanges, st.focal,
+        st.anchored ? 1 : 0, st.calibrations, st.rejected, st.dropped, st.corrections, st.zoomChanges, st.focal, st.sensitivityChanges,
         fw.warped ? 1000.0 * fw.sumYaw / double(fw.warped) : 0.0, fw.warped ? 1000.0 * fw.sumPitch / double(fw.warped) : 0.0, di, raw, fw.inputs,
         fc4fw::kUiGrow);
     logRaw(line);

@@ -1704,7 +1704,11 @@ during the change, anchors again, but never measures k across a change).
 A zoom seen before warps again with its own k from the next still moment.
 A new zoom warps once a measure agrees with the k it came from (same turn
 speed, e.g. sprint) or once two of its own measures agree.
-`framewarp_summary` adds `zoom_changes= focal=`. `gpu_split` splits the
+A sensitivity change in the options used to stop the warp for good (every
+later measure was more than 50 % off k and rejected); now two measures in a
+row that agree with each other and that the camera follows replace k (and
+scale the pitch k alike). `framewarp_summary` adds
+`zoom_changes= focal= sensitivity_changes=`. `gpu_split` splits the
 twin depth fills: `depth_twin_compute=` (before the anchor, for compute
 readers) and `depth_twin_post=` (after it).
 
