@@ -142,6 +142,14 @@ public:
         unsigned calibrations{}, rejected{}, dropped{};
         unsigned long long corrections{}; // Pass 297: re-anchored frames (drift)
     };
+    // Pass 298: the last Present, for the framewarp_trace log lines.
+    // flag: N no camera, S still (anchor), D dropped, C corrected, W pending, U not anchored.
+    struct Trace {
+        double c0{}, c1{}, dyaw{}, yaw{}, pitch{}, pend{}, out{};
+        char flag{'N'};
+        double calK{}; char cal{}; // calibration this Present: a accepted, g agreed, r rejected, 0 none
+    };
+    const Trace& trace() const noexcept { return tr_; }
     // Once per Present, after the frame's camera is known (nullptr: none).
     void present(const InputTotals& t, const Mat4* view) noexcept {
         for (int s = 0; s < kSources; ++s) {
@@ -151,6 +159,7 @@ public:
         }
         last_ = t; primed_ = true;
         pendYaw_ = pendPitch_ = 0; pendOk_ = false;
+        tr_ = Trace{};
         if (!view || !trackUp(*view)) { haveAngles_ = false; anchored_ = refValid_ = false; stillRun_ = 0; stop(); finish(); return; }
         const int up = up_;
         const Angles a = anglesOf(*view, up);
@@ -168,9 +177,12 @@ public:
         const int s = state_.source >= 0 ? state_.source : 0;
         const bool moved = cx_[s][0] != 0 || cy_[s][0] != 0; // the input API that drives the camera
         stillRun_ = (!moved && cameraStill) ? stillRun_ + 1 : 0;
-        if (stillRun_ >= 2) anchor(s, t);
+        tr_.c0 = cx_[s][0]; tr_.c1 = cx_[s][1]; tr_.dyaw = dyaw; tr_.yaw = yawAbs_; tr_.pitch = angles_.pitch;
+        tr_.flag = 'U';
+        if (stillRun_ >= 2) { anchor(s, t); tr_.flag = 'S'; }
         else if (anchored_) pending(s, t);
         finish();
+        tr_.pend = pendYaw_; tr_.out = outOk_ ? outYaw_ : 0;
     }
     // Late turn for the frame just rendered: the counts the game consumed
     // that its camera does not hold yet.
@@ -208,8 +220,9 @@ private:
                 if (ratio > 0.3 && ratio < 3.0 && (!yawCal_ || std::abs(k - kYaw_) <= 0.5 * std::abs(kYaw_))) {
                     // Pass 297: once agreed, a differing measure refines k only.
                     agree_ = agree_ || (yawCal_ && std::abs(k - kYaw_) <= 0.15 * std::abs(kYaw_));
+                    tr_.cal = yawCal_ && std::abs(k - kYaw_) <= 0.15 * std::abs(kYaw_) ? 'g' : 'a'; tr_.calK = k;
                     kYaw_ = yawCal_ ? 0.6 * kYaw_ + 0.4 * k : k; yawCal_ = true; ++state_.calibrations;
-                } else { ++state_.rejected; agree_ = false; }
+                } else { ++state_.rejected; agree_ = false; tr_.cal = 'r'; tr_.calK = k; }
             }
             if (std::abs(dy) >= kMinCounts && std::abs(aPitch_) < kPitchLimit && std::abs(angles_.pitch) < kPitchLimit && state_.kPitch != 0) {
                 const double k = (angles_.pitch - aPitch_) / dy, ratio = k / state_.kPitch;
@@ -239,10 +252,10 @@ private:
         const double offYaw = outside(py, kYaw(), cx_[s][0], cx_[s][1]);
         if (offYaw != 0) {
             const bool ignored = std::abs(offYaw) > 0.5 * std::abs(kYaw() * cx_[s][0]) + 1e-3;
-            if (ignored && ++misses_ >= 2) { anchored_ = false; ++state_.dropped; stop(); return; }
+            if (ignored && ++misses_ >= 2) { anchored_ = false; ++state_.dropped; stop(); tr_.flag = 'D'; return; }
             if (!ignored) misses_ = 0;
-            fixYaw_ -= offYaw; py -= offYaw; ++state_.corrections;
-        } else misses_ = 0;
+            fixYaw_ -= offYaw; py -= offYaw; ++state_.corrections; tr_.flag = 'C';
+        } else { misses_ = 0; tr_.flag = 'W'; }
         // No pitch warp before an exact pitch factor (the frame-by-frame fit
         // is biased) or near the pitch stop; the pitch anchor follows too.
         const double offPitch = outside(pp, kPitch(), cy_[s][0], cy_[s][1]);
@@ -326,6 +339,7 @@ private:
     InputTotals last_{};
     Angles angles_{};
     State state_{};
+    Trace tr_{};
     double yawAbs_{}, aYaw_{}, aPitch_{}, aX_{}, aY_{}, kYaw_{}, kPitch_{}, pendYaw_{}, pendPitch_{};
     int up_{-1}, lastUp_{-1}, anchorSource_{-1};
     unsigned stillRun_{}, misses_{};

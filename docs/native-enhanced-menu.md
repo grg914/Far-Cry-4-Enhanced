@@ -1595,3 +1595,21 @@ picture jumped back by the late turn each time. Changes (framewarp_live.hpp):
 Test: k 2 % off with 1400 frames of turns and no still moment: the warp
 keeps going, the late turn stays within the last two frames' counts, no
 jump larger than that.
+
+## Pass 298 — Frame Warp trace (2026-12-16)
+
+Trial 16:45 (Pass 297): still jerky by the owner's account. The warp ran
+mostly in the last minute (`warped=478 untrusted=162` in that window,
+`corrections=238 dropped=5`) with `avg_turn_mrad=30` (one whole frame of
+counts, as `lag=1 r2=1.000` says). The counts and the predictor agree, so
+the remaining cause needs to be seen frame by frame. New log lines:
+
+- `framewarp_calibration n= k= verdict=a|g|r k_now= trusted=` (first 30
+  still-to-still measures: accepted, agreed, rejected);
+- `framewarp_trace_start burst=` then up to 240 `fwt` lines per burst (two
+  bursts: once k is first measured, then a minute later), only for frames
+  where the mouse or the camera moves: `c=` this and last frame's counts,
+  `turn=` camera turn this frame, `yaw= pitch=` camera angles, `pend=` the
+  predicted late turn, `out=` what is shown, then the predictor's flag
+  (N no camera, S still, D dropped, C corrected, W pending, U not anchored)
+  and T when trusted. Angles in mrad.

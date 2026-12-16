@@ -195,6 +195,7 @@ struct FrameWarpLive {
     const char* lastOther{"none"};
     double sumYaw{}, sumPitch{};
     unsigned refusalLogs{};
+    unsigned traceLeft{}, traceBursts{}, calibrationLogs{}; uint64_t traceNext{~0ull}; // Pass 298
 };
 FrameWarpLive* gFw = nullptr; // never freed (process lifetime, like the presenter)
 inline bool frameWarpObserving() noexcept { return gFw && !gFw->dead && gFrameWarp.load(std::memory_order_relaxed); }
@@ -5223,6 +5224,29 @@ void frameWarpAfterCompose() noexcept {
 }
 // At Present, before the final grade / aim dot / counter: warp the frame to
 // the mouse turn the game consumed after this frame's input sample.
+// Pass 298 (trial 16:45: still jerky): what the predictor saw and decided,
+// frame by frame, while the mouse or the camera moves. Two bursts of 240
+// lines: once k is first measured, and again a minute later. Angles in mrad.
+void frameWarpTrace(FrameWarpLive& fw) noexcept {
+    const auto& tr = fw.predictor.trace();
+    const auto& st = fw.predictor.state();
+    if (tr.cal && fw.calibrationLogs < 30) {
+        ++fw.calibrationLogs;
+        char line[128]; std::snprintf(line, sizeof(line), "framewarp_calibration n=%u k=%.6g verdict=%c k_now=%.6g trusted=%d\r\n",
+            fw.calibrationLogs, tr.calK, tr.cal, st.kYaw, st.trusted ? 1 : 0);
+        logRaw(line);
+    }
+    if (fw.traceBursts < 2 && !fw.traceLeft && st.calibrations >= 1 && (fw.traceNext == ~0ull || fw.frames >= fw.traceNext)) {
+        fw.traceLeft = 240; ++fw.traceBursts; fw.traceNext = fw.frames + 3600;
+        char line[96]; std::snprintf(line, sizeof(line), "framewarp_trace_start burst=%u frame=%llu\r\n", fw.traceBursts, (unsigned long long)fw.frames); logRaw(line);
+    }
+    if (!fw.traceLeft || (tr.c0 == 0 && std::abs(tr.dyaw) < 1e-4 && tr.out == 0)) return;
+    --fw.traceLeft;
+    char line[160]; std::snprintf(line, sizeof(line), "fwt f=%llu c=%.0f,%.0f turn=%.2f yaw=%.1f pitch=%.1f pend=%.2f out=%.2f %c%c\r\n",
+        (unsigned long long)fw.frames, tr.c0, tr.c1, tr.dyaw * 1000, tr.yaw * 1000, tr.pitch * 1000, tr.pend * 1000, tr.out * 1000,
+        tr.flag, st.trusted ? 'T' : '-');
+    logRaw(line);
+}
 void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     if (!gFrameWarp.load(std::memory_order_relaxed) || !chain || !gBackend) return;
     if (!gFw) {
@@ -5241,6 +5265,7 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     ++fw.frames;
     const bool cam = fw.camFrame == gR->frameNo;
     fw.predictor.present(fc4fw::inputTotals(), cam ? &fw.frameCam.view : nullptr);
+    frameWarpTrace(fw);
     double dyaw = 0, dpitch = 0;
     const char* other = nullptr;
     if (gCfg.subres) other = "moteur_route";
