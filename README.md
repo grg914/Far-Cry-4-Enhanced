@@ -18,7 +18,7 @@ et aucun fichier de mod tiers n'est dans ce dépôt.
 | `native-runtime/` | Compteur FPS, présentation DX12 / HDR, génération d'images (Streamline), post-traitement final, tests WARP |
 | `private-ngx/` | Backend NGX (D3D11) et backend Hybride (NR), scripts de construction et de lancement des essais |
 | `neural-rendering/` | Règles de sélection DLSS NR |
-| `src/` | Chargeur des DLL NVIDIA (vérification de signature) et utilitaires partagés |
+| `src/` | Code partagé des backends privés : vérification SHA-256 des DLL NVIDIA, matrices caméra de Reflex 2 |
 | `installer/` | Installateur .exe (.NET 10) avec désinstallation |
 | `third_party/fc5-dlss/` | En-têtes repris de fc5-dlss (licence dans le dossier) |
 | `audit/` | Tests de dépôt, du menu, des scripts et de l'installateur (lancés par la CI) |

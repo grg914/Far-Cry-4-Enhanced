@@ -33,66 +33,24 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Configure standalone offline corpus analyzer without third-party dependencies
-        run: cmake -S native-runtime -B build-corpus-only -A x64 -DFC4_CORPUS_ONLY=ON
-      - run: cmake --build build-corpus-only --config Release --target offline_shader_corpus
-      - run: ctest --test-dir build-corpus-only -C Release --output-on-failure
-      - name: Parse owner corpus PowerShell wrapper
-        shell: pwsh
-        run: |
-          $tokens=$null
-          $errors=$null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'audit/run_shader_corpus.ps1'),[ref]$tokens,[ref]$errors)
-          if ($errors.Count -ne 0) { $errors | Out-String | Write-Error; exit 1 }
-      - name: Parse private prototype build script (no SDK required)
-        shell: pwsh
-        run: |
-          $tokens=$null
-          $errors=$null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'private-ngx/build_private_proxy.ps1'),[ref]$tokens,[ref]$errors)
-          if ($errors.Count -ne 0) { $errors | Out-String | Write-Error; exit 1 }
-      - name: Test the HD textures merge script (synthetic archives) in Windows PowerShell 5.1
+      - name: Test the mod and trial scripts in Windows PowerShell 5.1
         shell: powershell
         run: |
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File audit/test_fc4e_mods.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File audit/test_neural_runtime_pairs.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File audit/test_neural_process.ps1
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File audit/test_trial_scripts.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $tokens=$null
-          $errors=$null
-          foreach ($script in @('private-ngx/run_direct_dlaa.ps1','private-ngx/run_neural_execution.ps1')) {
-            $tokens=$null
-            $errors=$null
-            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $script),[ref]$tokens,[ref]$errors)
-            if ($errors.Count -ne 0) { $errors | Out-String | Write-Error; exit 1 }
-          }
-      - name: Test the HD textures merge script (synthetic archives) in PowerShell 7
+      - name: Test the mod and trial scripts in PowerShell 7
         shell: pwsh
         run: |
           pwsh -NoProfile -File audit/test_fc4e_mods.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pwsh -NoProfile -File audit/test_neural_runtime_pairs.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pwsh -NoProfile -File audit/test_neural_process.ps1
+          pwsh -NoProfile -File audit/test_trial_scripts.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $tokens=$null
-          $errors=$null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'private-ngx/run_neural_execution.ps1'),[ref]$tokens,[ref]$errors)
-          if ($errors.Count -ne 0) { $errors | Out-String | Write-Error; exit 1 }
-      - name: Exercise private parent build graph with excluded child projects
-        shell: pwsh
-        run: |
-          cmake -S audit/prototype-build-graph -B build-prototype-graph -A x64
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build-prototype-graph --config Release --target FC4PrivatePrototypeChecks --parallel 4
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake -S audit/prototype-build-graph -B build-prototype-graph -A x64 -DFC4_FAIL_FIXTURE=ON
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build-prototype-graph --config Release --target FC4PrivatePrototypeChecks --parallel 4
-          if ($LASTEXITCODE -eq 0) { throw 'Fixture failure did not propagate' }
-          exit 0
       - name: Obtain pinned MinHook source
         shell: pwsh
         run: |
@@ -114,7 +72,7 @@ jobs:
       - run: cmake -S native-runtime -B build-native -A x64 -DMINHOOK_SOURCE_DIR="${{ github.workspace }}/local/minhook" -DSTREAMLINE_INCLUDE_DIR="${{ github.workspace }}/local/streamline-fg/include"
       - run: cmake --build build-native --config Release
       - run: ctest --test-dir build-native -C Release --output-on-failure
-  full-adapter:
+  shared-code:
     strategy:
       fail-fast: false
       matrix:
@@ -134,36 +92,15 @@ jobs:
           git -C local/streamline fetch --depth 1 --filter=blob:none origin 625db07d4bca5abc67d781c42af7e7fb0761f1b6
           git -C local/streamline checkout --detach FETCH_HEAD
           test "$(git -C local/streamline rev-parse HEAD)" = "625db07d4bca5abc67d781c42af7e7fb0761f1b6"
-      - name: Build native bridge for cross-module integration (Windows)
+      - name: Configure shared private-backend code (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          git init local/minhook
-          git -C local/minhook remote add origin https://github.com/TsudaKageyu/minhook.git
-          git -C local/minhook fetch --depth 1 origin c3fcafdc10146beb5919319d0683e44e3c30d537
-          git -C local/minhook checkout --detach FETCH_HEAD
-          if ((git -C local/minhook rev-parse HEAD) -ne 'c3fcafdc10146beb5919319d0683e44e3c30d537') { exit 1 }
-          cmake -S native-runtime -B build-native -A x64 "-DMINHOOK_SOURCE_DIR=$env:GITHUB_WORKSPACE/local/minhook"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build-native --config Release --target FC4D3D11Bridge
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Configure adapter and native bridge integration
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: cmake -S . -B build-full -A x64 "-DSTREAMLINE_INCLUDE_DIR=$env:GITHUB_WORKSPACE/local/streamline/include" "-DFC4_NATIVE_BRIDGE_BUILD=$env:GITHUB_WORKSPACE/build-native"
-      - name: Configure portable adapter
+        run: cmake -S . -B build-full -A x64 "-DSTREAMLINE_INCLUDE_DIR=$env:GITHUB_WORKSPACE/local/streamline/include"
+      - name: Configure shared private-backend code
         if: runner.os != 'Windows'
         run: cmake -S . -B build-full -DSTREAMLINE_INCLUDE_DIR="${{ github.workspace }}/local/streamline/include" -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build-full --config Release
       - run: ctest --test-dir build-full -C Release --output-on-failure
-      - name: Upload Streamline host DLL (without NVIDIA runtime)
-        if: ${{ runner.os == 'Windows' && github.event_name == 'workflow_dispatch' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: fc4-streamline-host-windows-x64
-          path: build-full/Release/FC4Streamline.dll
-          if-no-files-found: error
-          retention-days: 1
   installer:
     runs-on: windows-2022
     steps:

@@ -5,16 +5,13 @@ param(
     [string]$MinHookRoot,
     [string]$StreamlineRoot,
     [switch]$ConfirmPrivateLicense,
-    [switch]$EnablePermissiveDiagnostic,
-    # Direct DLAA route (docs/direct-dlaa-route.md): one d3d11.dll, exclusive with the historical proxy.
+    # Kept for older command lines: the direct route is the only build.
     [switch]$DirectDlaa,
     [switch]$HybridExperiment,
     [string]$NeuralRuntimeDir
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($HybridExperiment -and -not $DirectDlaa) { throw '-HybridExperiment requires -DirectDlaa.' }
-if ($DirectDlaa -and $EnablePermissiveDiagnostic) { throw '-DirectDlaa and -EnablePermissiveDiagnostic are exclusive.' }
 if (-not $ConfirmPrivateLicense) { throw 'Review the NVIDIA/DLSS license and confirm authorized private use with -ConfirmPrivateLicense.' }
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Native Windows x64 PowerShell required.' }
 Get-Command git,python -ErrorAction Stop | Out-Null
@@ -136,80 +133,42 @@ if ($StreamlineRoot) {
 }
 $build = Join-Path $builds ('build-' + $commit.Substring(0,12) + '-' + [Guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $build) { throw 'Build directory already exists.' }
-$diagnosticOption = if ($EnablePermissiveDiagnostic) { 'ON' } else { 'OFF' }
-if ($DirectDlaa) {
-    $hybridOption = if ($HybridExperiment) { 'ON' } else { 'OFF' }
-    Invoke-Checked $cmakeExe @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
-        '-DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON','-DFC4_NGX_FRAME_BACKEND=ON','-DFC4_NGX_PRIVATE_PROXY=OFF','-DFC4_DIRECT_DLAA=ON',
-        "-DFC4_NGX_HYBRID_PRE_CANDIDATE=$hybridOption","-DFC4_DIRECT_HYBRID_EXPERIMENT=$hybridOption",
-        "-DFC4_NGX_SDK_ROOT=$NgxSdkRoot","-DMINHOOK_SOURCE_DIR=$MinHookRoot",
-        "-DSTREAMLINE_INCLUDE_DIR=$(Join-Path $StreamlineRoot 'include')")
-    # Builds the proxy, then runs the portable and WARP regressions; a failure stops here.
-    if ($HybridExperiment) {
-        Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4HybridProxyChecks','--parallel','4')
-    } else {
-        Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4DirectDlaaChecks','--parallel','4')
-    }
-    if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }
-    $direct = Get-Item -LiteralPath (Join-Path $build 'direct-proxy\Release\d3d11.dll')
-    if ($direct.PSIsContainer -or ($direct.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $direct.Length -le 0) { throw 'Invalid output: d3d11.dll' }
-    # Same SDK runtime directory as Claude's original launcher.
-    # The pinned SR blob stays intact; add only the owner's extra DLLs.
-    $runtimeInventory=@()
-    $runtimeDirectory=Join-Path $NgxSdkRoot 'lib\Windows_x86_64\rel'
-    if ($NeuralRuntimeDir -and (Test-Path -LiteralPath $NeuralRuntimeDir)) {
-        if (Get-Process -Name FarCry4 -ErrorAction SilentlyContinue) { throw 'Close Far Cry 4 before copying runtime DLLs.' }
-        if ((Read-Git $NgxSdkRoot @('hash-object','--no-filters',(Join-Path $runtimeDirectory 'nvngx_dlss.dll'))) -ne '23c4672e4a31ef303e8f98ff4f0d146bd1718ccf') { throw 'SDK SR blob changed after build.' }
-        $runtimeInventory=@(Copy-FC4LocalRuntimeInventory $NeuralRuntimeDir $runtimeDirectory)
-        Write-Host "Local runtime copies: $runtimeDirectory"
-    } elseif ($explicitRuntimeSource) { throw 'Explicit -NeuralRuntimeDir not found.' }
-    else { Write-Warning 'Default local neural runtime source absent; legacy SR build only, no copied extras.' }
-    $directReceipt = [ordered]@{ schema=1; scope='private compilation only'; route='direct-dlaa'; source_commit=$commit; hybrid_experiment=[bool]$HybridExperiment;
-        minhook_commit=$minPin; streamline_headers_commit=$slPin; configuration='Release x64';
-        files=@([ordered]@{ name='d3d11.dll'; bytes=$direct.Length; sha256=(Get-FileHash -LiteralPath $direct.FullName -Algorithm SHA256).Hash.ToLowerInvariant() });
-        compiled=$true; game_verified=$false; deployable=$false; checks=@('direct_dlaa_core_test','warp_direct_dlaa_test','warp_direct_dlaa_test native','enhanced_menu_test','neural_rendering_menu_test','native_warp_dx12_present and native_warp_directcomposition (CTest, optional API preflight may skip)','warp_subres_color_test') }
-    $directReceipt['local_runtime_inventory']=$runtimeInventory
-    $directReceipt['local_runtime_directory']=$(if ($runtimeInventory.Count) { $runtimeDirectory } else { $null })
-    $directReceipt['local_runtime_execution_qualified']=$false
-    if ($HybridExperiment) { $directReceipt.checks += @('FC4HybridPrivateChecks','hybrid_launch_policy_test','hybrid_guide_policy_test','warp_hybrid_guides_test','native_warp_hybrid_backend_inputs (CTest; unsupported preflight may skip)') }
-    $directReceipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $build 'private-build-receipt.json') -Encoding UTF8
-    Remove-OldBuilds $builds $build
-    Write-Host "PRIVATE DIRECT DLAA BUILD SUCCEEDED: $($direct.FullName)"
-    Write-Host "Receipt: $(Join-Path $build 'private-build-receipt.json')"
-    Write-Host 'No game installed or launched. Do not distribute these private binaries.'
-    return
-}
+$hybridOption = if ($HybridExperiment) { 'ON' } else { 'OFF' }
 Invoke-Checked $cmakeExe @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
-    "-DFC4_NGX_PRIVATE_PERMISSIVE_DIAGNOSTIC=$diagnosticOption",
-    '-DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON','-DFC4_NGX_FRAME_BACKEND=ON','-DFC4_NGX_PRIVATE_PROXY=ON',
+    '-DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON','-DFC4_NGX_FRAME_BACKEND=ON','-DFC4_DIRECT_DLAA=ON',
+    "-DFC4_NGX_HYBRID_PRE_CANDIDATE=$hybridOption","-DFC4_DIRECT_HYBRID_EXPERIMENT=$hybridOption",
     "-DFC4_NGX_SDK_ROOT=$NgxSdkRoot","-DMINHOOK_SOURCE_DIR=$MinHookRoot",
     "-DSTREAMLINE_INCLUDE_DIR=$(Join-Path $StreamlineRoot 'include')")
-Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4PrivateNgxProxy','--parallel','4')
-$prototypeChecks = @()
-if ($EnablePermissiveDiagnostic) {
-    # Reuse the existing focused fixtures on the exact private build,
-    # not the full historical qualification or a second hardware session.
-    # No receipt is issued if any test executable fails.
-    # Build the parent-level aggregate. Direct --target names for
-    # EXCLUDE_FROM_ALL child projects are not in the parent VS solution.
-    Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4PrivatePrototypeChecks','--parallel','4')
-    # Assigned only after the checked aggregate returns successfully.
-    $prototypeChecks = @('native_geometry_warmup_test','warp_hooks_test','warp_hooks_test dxgi-pixels','warp_frame_surface_probe_test','dunia_constants_test','d3d11_motion_decode_test','warp_constant_capture_test','d3d11_frame_test','d3d11_snapshot_test')
-    Write-Host 'PRIVATE PROTOTYPE: eight targeted native/temporal/WARP fixtures passed (nine executions).'
+# Builds the proxy, then runs the portable and WARP regressions; a failure stops here.
+if ($HybridExperiment) {
+    Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4HybridProxyChecks','--parallel','4')
+} else {
+    Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4DirectDlaaChecks','--parallel','4')
 }
 if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }
-$payload = Ordinary-Directory (Join-Path $build 'proxy\Release')
-$files = @()
-foreach ($name in @('d3d11.dll','FC4Enhanced.dll','FC4D3D11Bridge.dll')) {
-    $file = Get-Item -LiteralPath (Join-Path $payload $name)
-    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -le 0) { throw "Invalid output: $name" }
-    $files += [ordered]@{ name=$name; bytes=$file.Length; sha256=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
-}
-$receipt = [ordered]@{ schema=1; scope='private compilation only'; source_commit=$commit;
+$direct = Get-Item -LiteralPath (Join-Path $build 'direct-proxy\Release\d3d11.dll')
+if ($direct.PSIsContainer -or ($direct.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $direct.Length -le 0) { throw 'Invalid output: d3d11.dll' }
+# Same SDK runtime directory as Claude's original launcher.
+# The pinned SR blob stays intact; add only the owner's extra DLLs.
+$runtimeInventory=@()
+$runtimeDirectory=Join-Path $NgxSdkRoot 'lib\Windows_x86_64\rel'
+if ($NeuralRuntimeDir -and (Test-Path -LiteralPath $NeuralRuntimeDir)) {
+    if (Get-Process -Name FarCry4 -ErrorAction SilentlyContinue) { throw 'Close Far Cry 4 before copying runtime DLLs.' }
+    if ((Read-Git $NgxSdkRoot @('hash-object','--no-filters',(Join-Path $runtimeDirectory 'nvngx_dlss.dll'))) -ne '23c4672e4a31ef303e8f98ff4f0d146bd1718ccf') { throw 'SDK SR blob changed after build.' }
+    $runtimeInventory=@(Copy-FC4LocalRuntimeInventory $NeuralRuntimeDir $runtimeDirectory)
+    Write-Host "Local runtime copies: $runtimeDirectory"
+} elseif ($explicitRuntimeSource) { throw 'Explicit -NeuralRuntimeDir not found.' }
+else { Write-Warning 'Default local neural runtime source absent; legacy SR build only, no copied extras.' }
+$directReceipt = [ordered]@{ schema=1; scope='private compilation only'; route='direct-dlaa'; source_commit=$commit; hybrid_experiment=[bool]$HybridExperiment;
     minhook_commit=$minPin; streamline_headers_commit=$slPin; configuration='Release x64';
-    files=$files; compiled=$true; game_verified=$false; deployable=$false; permissive_diagnostic=[bool]$EnablePermissiveDiagnostic;
-    prototype_checks=$prototypeChecks }
-$receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $build 'private-build-receipt.json') -Encoding UTF8
-Write-Host "PRIVATE BUILD SUCCEEDED: $payload"
+    files=@([ordered]@{ name='d3d11.dll'; bytes=$direct.Length; sha256=(Get-FileHash -LiteralPath $direct.FullName -Algorithm SHA256).Hash.ToLowerInvariant() });
+    compiled=$true; game_verified=$false; deployable=$false; checks=@('direct_dlaa_core_test','warp_direct_dlaa_test','warp_direct_dlaa_test native','enhanced_menu_test','neural_rendering_menu_test','native_warp_dx12_present and native_warp_directcomposition (CTest, optional API preflight may skip)','warp_subres_color_test') }
+$directReceipt['local_runtime_inventory']=$runtimeInventory
+$directReceipt['local_runtime_directory']=$(if ($runtimeInventory.Count) { $runtimeDirectory } else { $null })
+$directReceipt['local_runtime_execution_qualified']=$false
+if ($HybridExperiment) { $directReceipt.checks += @('hybrid_launch_policy_test','hybrid_guide_policy_test','warp_hybrid_guides_test','native_warp_hybrid_backend_inputs (CTest; unsupported preflight may skip)') }
+$directReceipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $build 'private-build-receipt.json') -Encoding UTF8
+Remove-OldBuilds $builds $build
+Write-Host "PRIVATE DIRECT DLAA BUILD SUCCEEDED: $($direct.FullName)"
 Write-Host "Receipt: $(Join-Path $build 'private-build-receipt.json')"
 Write-Host 'No game installed or launched. Do not distribute these private binaries.'
