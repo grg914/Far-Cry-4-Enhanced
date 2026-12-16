@@ -124,6 +124,41 @@ int main() {
         pr.present(t, nullptr);
         check(!pr.late(ly, lp), "no warp without a camera");
     }
+    // Pass 297: the game's factor drifts a little (k 2 % higher) and turns go
+    // on for hundreds of frames with no still moment: the warp must not stop
+    // (it used to, once the error built up), the late turn stays within the
+    // last two frames' counts, and what is shown never jumps by more.
+    {
+        Predictor pr; InputTotals t{};
+        double kYaw = -0.0011, yaw = 0, carry = 0, prev = 0, c1 = 0;
+        seed(13);
+        int moving = 0, warped = 0, off = 0, jumps = 0;
+        for (int frame = 0; frame < 2000; ++frame) {
+            if (frame == 600) kYaw *= 1.02;
+            const bool rest = frame < 600 && frame % 40 >= 34;
+            const long long dir = (frame / 200) % 2 ? -1 : 1;
+            const long long dx = rest ? 0 : dir * (15 + rnd() % 21 - 10);
+            t.x[0] += dx;
+            yaw += kYaw * carry; carry = 0;
+            if (rnd() % 2 == 0) yaw += kYaw * double(dx); else carry = double(dx);
+            const Mat4 v = rotateView(v0, 2, yaw, 0);
+            pr.present(t, &v);
+            double ly = 0, lp = 0;
+            const bool ok = pr.late(ly, lp);
+            const double span = std::abs(kYaw) * (std::abs(double(dx)) + std::abs(c1)) * 1.05 + 1e-6;
+            if (frame > 600 && dx) {
+                ++moving;
+                if (ok) ++warped;
+                if (std::abs(ly - kYaw * carry) > span) ++off;
+                if (std::abs(ly - prev) > span) ++jumps;
+            }
+            prev = ly; c1 = double(dx);
+        }
+        check(warped > moving * 95 / 100, "warp keeps going when k drifts (no stills)");
+        check(off == 0, "late turn within the last two frames' counts");
+        check(jumps == 0, "shown late turn never jumps by more than two frames' counts");
+        check(pr.state().corrections > 0 && pr.state().dropped == 0, "drift followed, not dropped");
+    }
     // Camera holds every count at Present (single-threaded game): nothing late.
     {
         Predictor pr; InputTotals t{}; double yaw = 0;

@@ -1565,3 +1565,33 @@ frames were not (`untrusted=835`), with `lag=1 r2=1.000`.
   step now lays the HUD over the warped picture itself, and the HUD mask
   grows by 2 pixels (text edges and soft shadows). `framewarp_summary` adds
   `anchored= calibrations= rejected= dropped= ui_grow=`.
+
+## Pass 297 — counter with frame generation, Reflex 2 without stops (2026-12-16)
+
+Frame generation trial (owner, 16:10 local): `framegen_summary
+shown_per_real=2.00`, about 50 rendered frames per second (65 without
+generation: it costs about 5 ms of GPU per frame in 4K), so about 100 on
+screen, but the counter showed 50. The counter now shows the images on
+screen while generation runs: rendered rate x shown/real (measured over 32
+rendered frames from the presenter's counts), frame time divided the same
+way, and `X2`/`X3`/`X4` after `FPS` (new X glyph).
+
+Reflex 2 trial (owner, 16:15 local, with a video): still jerky. Log: about
+4 moving frames in 10 not warped (`untrusted=1359 warped=1770 dropped=24`):
+a k off by about 1 % built up over long turns until the bound check dropped
+the warp, which then stayed off until the next still moment, and the
+picture jumped back by the late turn each time. Changes (framewarp_live.hpp):
+
+- The pending turn must lie between none and all of the last two frames'
+  counts; outside, the pending reference follows to that edge (the
+  still-to-still measure of k keeps its own anchor). The warp is dropped
+  only when the camera follows less than half of the frame's counts twice
+  in a row (menu, vehicle). Log `corrections=`.
+- Once two measures of k agreed, a later differing measure refines k without
+  stopping the warp.
+- The shown late turn eases in over 4 frames and eases out (halving) when
+  trust is lost.
+
+Test: k 2 % off with 1400 frames of turns and no still moment: the warp
+keeps going, the late turn stays within the last two frames' counts, no
+jump larger than that.
