@@ -162,6 +162,7 @@ void setAimDot(unsigned pixels) noexcept;
 void requestFeatureRecreate() noexcept;      // re-create the NGX feature (new preset in FC4_DIRECT_DLAA_PRESET)
 // Pass 286: a DLSS/DLAA frame was published in the last `withinMs` ms (the
 // 3D picture is on screen; read by the menu scanner). Mode Desactive: never.
+// Pass 295: false while the menu frame cap is on (main menu, pause).
 bool inPlay(unsigned withinMs) noexcept;
 // Pass 255: mip levels added to the game's _VTextureMipBias (ground/road virtual texture), 0 = game's.
 void setTerrainMipBias(float levels) noexcept;

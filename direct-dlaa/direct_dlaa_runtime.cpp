@@ -5678,6 +5678,9 @@ bool liteOwns(IDXGISwapChain* chain) noexcept {
 // Pass 290: 240 fps cap in menus and loading screens (menu_pacing.hpp).
 // Called on the render thread just before the real Present of the main chain.
 fc4pace::MenuCap gMenuCap;
+// Pass 295: a menu is on screen (the cap is on). The main menu draws a 3D
+// scene through DLSS, so a published frame alone does not mean play.
+std::atomic<bool> gMenuShown{false};
 LARGE_INTEGER gPaceFreq{}, gPaceRelease{};
 HANDLE gPaceTimer{};
 unsigned gPaceLogged{};
@@ -5700,6 +5703,7 @@ void menuPace() noexcept {
             else if (wait >= 1.0) Sleep(DWORD(wait));
         }
     }
+    gMenuShown.store(gMenuCap.capped(), std::memory_order_relaxed);
     QueryPerformanceCounter(&gPaceRelease);
 }
 HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags) {
@@ -5947,6 +5951,7 @@ void setFrameGenLaunch(const wchar_t* dir) noexcept {
 float cameraFovDegrees() noexcept { gFovTracking.store(true, std::memory_order_relaxed); return gCameraFovDeg.load(std::memory_order_relaxed); }
 void stopFovTracking() noexcept { gFovTracking.store(false, std::memory_order_relaxed); }
 bool inPlay(unsigned withinMs) noexcept {
+    if (gMenuShown.load(std::memory_order_relaxed)) return false;
     const ULONGLONG last = gLastPublishTick.load(std::memory_order_relaxed);
     return last && GetTickCount64() - last <= withinMs;
 }

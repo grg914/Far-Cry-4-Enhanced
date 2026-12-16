@@ -1520,3 +1520,26 @@ last free row (64 rows).
   real frame, status, VRAM), `streamline <message>`.
 - CI compiles it with the pinned public Streamline headers; the first run
   is in game.
+
+## Pass 294 — frame generation and DLSS together (2026-12-16)
+
+First trial of Pass 293 (owner, 15:31 local): Streamline started (the game
+window refused the flip chain, the child window worked, `framegen_ready`),
+but the D3D11 DLSS backend then refused to start because `sl.interposer.dll`
+was loaded (`backend_broken mode=dead last_backend=0x80070057`), so the
+DLSS modes showed a black picture. Fixes:
+
+- `direct_ngx_backend.cpp` no longer refuses when Streamline is loaded.
+- Streamline starts NGX with the DLSS backend's project id
+  (`FC4_ENHANCED_NGX_PROJECT_GUID`) and engine version, as FarCry4-DLSS
+  does (one NGX per process). Log `framegen_loaded ... project=dlss`.
+
+## Pass 295 — "Paramètres avancés" tile slow to work (2026-12-16)
+
+Trial 2 (owner, 15:35 local): the tile did nothing for minutes. The menu
+scanner switched to its slow play mode (`menu_scan_state slow play=1`)
+while still in the main menu, because the main menu draws a 3D scene
+through DLSS (a published frame). The page object was found only at round
+360, and only then was the tile's handler registered. `inPlay()` is now
+false while the menu frame cap (Pass 290) is on, so the scanner stays fast
+in the main menu and the pause menu.
