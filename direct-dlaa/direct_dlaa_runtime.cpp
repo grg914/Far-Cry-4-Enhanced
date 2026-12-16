@@ -197,6 +197,9 @@ struct FrameWarpLive {
     const char* lastOther{"none"};
     double sumYaw{}, sumPitch{};
     unsigned refusalLogs{};
+    // Pass 306: depth profile (two columns of 16 texels of the depth given to
+    // the warp), one line every ~20 s of warping, to place the weapon layer.
+    ComPtr<ID3D11Texture2D> probe; bool probePending{}; uint64_t probeAt{300}; float probeNear{}, probeA{}, probeB{}; unsigned probeLogs{};
 };
 FrameWarpLive* gFw = nullptr; // never freed (process lifetime, like the presenter)
 inline bool frameWarpObserving() noexcept { return gFw && !gFw->dead && gFrameWarp.load(std::memory_order_relaxed); }
@@ -4850,6 +4853,37 @@ void frameWarpAfterCompose() noexcept {
 }
 // At Present, before the final grade / aim dot / counter: warp the frame to
 // the mouse turn the game consumed after this frame's input sample.
+// Pass 306: copy two columns of the warp's depth (display size, R32F) into a
+// small staging texture; read it back a frame later without waiting.
+void frameWarpDepthProbe(ID3D11DeviceContext* c, FrameWarpLive& fw, UINT w, UINT h, float nearDepth) noexcept {
+    if (fw.probeLogs >= 12 || !fw.pass.depth()) return;
+    if (fw.probePending) {
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (FAILED(c->Map(fw.probe.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m))) return;
+        const float* v = static_cast<const float*>(m.pData);
+        char line[900]; int k = std::snprintf(line, sizeof(line), "framewarp_depth near=%.5f a=%.6f b=%.6f mid=", fw.probeNear, fw.probeA, fw.probeB);
+        for (int i = 0; i < 16 && k > 0 && k < int(sizeof(line)) - 16; ++i) k += std::snprintf(line + k, sizeof(line) - size_t(k), "%s%.5f", i ? "," : "", v[i]);
+        if (k > 0 && k < int(sizeof(line)) - 16) k += std::snprintf(line + k, sizeof(line) - size_t(k), " right=");
+        for (int i = 16; i < 32 && k > 0 && k < int(sizeof(line)) - 16; ++i) k += std::snprintf(line + k, sizeof(line) - size_t(k), "%s%.5f", i > 16 ? "," : "", v[i]);
+        c->Unmap(fw.probe.Get(), 0);
+        if (k > 0 && k < int(sizeof(line)) - 3) { std::snprintf(line + k, sizeof(line) - size_t(k), "\r\n"); logRaw(line); }
+        fw.probePending = false; ++fw.probeLogs; fw.probeAt = fw.warped + 1200;
+        return;
+    }
+    if (fw.warped < fw.probeAt) return;
+    if (!fw.probe) {
+        D3D11_TEXTURE2D_DESC d{}; d.Width = 32; d.Height = 1; d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_R32_FLOAT;
+        d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(gR->device->CreateTexture2D(&d, nullptr, fw.probe.GetAddressOf()))) { fw.probeLogs = 12; return; }
+    }
+    // Rows top to bottom: the centre column, then a column at 72 % of the width (weapon side).
+    for (UINT i = 0; i < 32; ++i) {
+        const UINT x = i < 16 ? w / 2 : w * 72 / 100, y = UINT((double(i % 16) + 0.5) * h / 16.0);
+        D3D11_BOX box{x, y, 0, x + 1, y + 1, 1};
+        c->CopySubresourceRegion(fw.probe.Get(), 0, i, 0, 0, fw.pass.depth(), 0, &box);
+    }
+    fw.probeNear = nearDepth; fw.probeA = gCam.frameCam.proj[10]; fw.probeB = gCam.frameCam.proj[14]; fw.probePending = true;
+}
 void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     if (!gFrameWarp.load(std::memory_order_relaxed) || !chain || !gBackend) return;
     if (!gFw) {
@@ -4933,9 +4967,12 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
         ComPtr<ID3DDeviceContextState> old;
         c1->SwapDeviceContextState(fw.pass.scratch(), old.GetAddressOf());
         c1->ClearState();
-        // Pass 304: the weapon (nearer than kViewmodelMeters) stays unwarped.
+        // Pass 304 weapon layer, off since Pass 306 (trial 18:44: doubled
+        // pistol, unwarped band along the bottom): the threshold is only logged
+        // with the depth profile until the depth seen there is known.
         const float nearDepth = fc4fw::depthAtDistance(gCam.frameCam.proj, fc4fw::kViewmodelMeters);
-        if (SUCCEEDED(fw.pass.split(c, back.Get(), bd, fw.depthSrv.Get(), dd.Width, dd.Height, nearDepth))) {
+        if (SUCCEEDED(fw.pass.split(c, back.Get(), bd, fw.depthSrv.Get(), dd.Width, dd.Height, 0.f))) {
+            frameWarpDepthProbe(c, fw, bd.Width, bd.Height, nearDepth);
             fc4warp::Inputs<ID3D11Texture2D> in{};
             in.scene = fw.pass.scene(); in.ui = fw.pass.ui(); in.depth = fw.pass.depth(); in.motion = fw.pass.motion(); in.output = fw.pass.output();
             in.targetView = targetView.data(); in.targetProjection = targetProj.data();

@@ -1752,3 +1752,17 @@ our chain shows a frame. Our own calls (`tInside`) reach DXGI unchanged, so
 the presenter still sees the real state. Logs: `dx12_fullscreen hooks=ok`,
 `dx12_fullscreen left_exclusive hr=`, `borderless=1/0`. Off when the DX12
 row is off: the game's fullscreen requests go to DXGI as before.
+
+## Pass 306 — weapon layer off, depth profile logged (2026-12-16)
+
+Trial 18:44 (Pass 304): with fast turns the pistol showed twice and a band
+along the bottom of the picture looked transparent. Both fit a depth test
+that found "nearer than 1 m" over a whole bottom band: that band went to the
+unwarped layer (seam with the warped picture), and the fill found no far
+pixel within 48 px, so the warp still shifted a copy of the pistol beside
+the unwarped one. The depth given to the warp is not what the threshold
+assumed there. The weapon layer is off again (Pass 303 behaviour); the
+warp logs `framewarp_depth near= a= b= mid=16 values right=16 values` (the
+centre column and a column at 72 % of the width, top to bottom, of the
+display-size depth given to NGX) after 300 warped frames, then every 1200,
+12 lines at most, to set the layer from measured values.
