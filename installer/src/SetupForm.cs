@@ -288,10 +288,20 @@ public sealed class SetupForm : Form
 
     public const string KoFiUrl = "https://ko-fi.com/grg914";
 
-    static void OpenKoFi()
+    // Owner's links (Golden Path, Improved Graphics) and NVIDIA's Streamline download page.
+    static readonly Dictionary<string, string> DownloadPages = new()
     {
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(KoFiUrl) { UseShellExecute = true }); } catch { }
+        ["golden"] = "https://downloads.fcmodding.com/fc4/golden-path-mod/",
+        ["graphics"] = "https://www.nexusmods.com/farcry4/mods/115",
+        ["nvidia"] = "https://developer.nvidia.com/rtx/streamline/get-started",
+    };
+
+    static void OpenUrl(string url)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
     }
+
+    static void OpenKoFi() => OpenUrl(KoFiUrl);
 
     void StartInstall()
     {
@@ -411,15 +421,19 @@ public sealed class SetupForm : Form
         var rows = new (string Key, string Badge, string Title, string Desc, bool Folder)[]
         {
             ("game", "badge_game.jpg", Lang.T("Dossier Far Cry 4", "Far Cry 4 folder"), Lang.T("Dossier du jeu (ou son dossier bin).", "The game folder (or its bin folder)."), true),
-            ("golden", "badge_golden.jpg", Lang.T("Fichier Golden Path", "Golden Path file"), Lang.T("Votre zip FC4 Golden Path (éclairage E3 2014,\neau émeraude). Facultatif.", "Your FC4 Golden Path zip (E3 2014 lighting,\nemerald water). Optional."), false),
-            ("graphics", "badge_graphics.jpg", Lang.T("Fichier Improved Graphics", "Improved Graphics file"), Lang.T("Votre zip Improved Graphics (textures et\narbres HD). Facultatif.", "Your Improved Graphics zip (HD textures\nand trees). Optional."), false),
-            ("nvidia", "badge_nvidia.jpg", Lang.T("Dossier NVIDIA / Streamline", "NVIDIA / Streamline folder"), Lang.T("Dossier contenant vos DLL NVIDIA\n(DLSS, Frame Generation, Reflex 2...).", "Folder with your NVIDIA DLLs\n(DLSS, Frame Generation, Reflex 2...)."), true),
+            ("golden", "badge_golden.jpg", Lang.T("Fichier Golden Path", "Golden Path file"), Lang.T("Votre zip FC4 Golden Path (éclairage E3 2014). Facultatif.\nCliquez sur l'image pour le télécharger.", "Your FC4 Golden Path zip (E3 2014 lighting). Optional.\nClick the picture to download it."), false),
+            ("graphics", "badge_graphics.jpg", Lang.T("Fichier Improved Graphics", "Improved Graphics file"), Lang.T("Votre zip Improved Graphics (textures HD). Facultatif.\nCliquez sur l'image pour le télécharger.", "Your Improved Graphics zip (HD textures). Optional.\nClick the picture to download it."), false),
+            ("nvidia", "badge_nvidia.jpg", Lang.T("Dossier NVIDIA / Streamline", "NVIDIA / Streamline folder"), Lang.T("Dossier de vos DLL NVIDIA (DLSS, FG, Reflex 2).\nCliquez sur l'image : page Streamline.", "Folder with your NVIDIA DLLs (DLSS, FG, Reflex 2).\nClick the picture: Streamline page."), true),
         };
         for (int i = 0; i < rows.Length; i++)
         {
             var row = rows[i];
             float y = 334 + i * 62;
-            Skin.Draw(g, row.Badge, 84, y - 4, 180, 44);
+            var badge = new RectangleF(84, y - 4, 180, 44);
+            Skin.Draw(g, row.Badge, badge.X, badge.Y, badge.Width, badge.Height);
+            // Click on a mod / NVIDIA badge: its download page (files are never bundled).
+            if (DownloadPages.TryGetValue(row.Key, out var page) && Hit(badge, () => OpenUrl(page)))
+                using (var pen = new Pen(Skin.Gold, 2f)) g.DrawRectangle(pen, badge.X, badge.Y, badge.Width, badge.Height);
             Skin.Label(g, row.Title, new RectangleF(286, y - 6, 330, 22), 16, Skin.Text, FontStyle.Bold);
             Skin.Label(g, row.Desc, new RectangleF(286, y + 16, 330, 34), 11.5f, Skin.Muted);
             var field = new RectangleF(620, y, 420, 34);
