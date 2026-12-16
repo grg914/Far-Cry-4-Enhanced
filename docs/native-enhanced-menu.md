@@ -1686,3 +1686,28 @@ after any command list (deferred work may write it). `gpu_split` ends with
 `depth_standin= depth_twin= depth_reuse=` (fills of the sampled frame).
 Not covered: indirect draws (not hooked), which FC4 is not seen to use
 for depth writes.
+
+## Pass 303 — Reflex 2 while aiming: one turn speed per zoom (2026-12-16)
+
+Trial 18:09 (Pass 302): Reflex 2 better than before, still jerky at times,
+and jerky all the time while aiming a weapon. Log: `corrections=891` for
+2570 warped frames and `k_yaw` drifting from -0.000592 to -0.00054.
+Aiming narrows the field of view and the game turns less per mouse count
+there. With one k, every aimed frame showed the hip-fire turn and the next
+frame came back (constant jerk), and the aimed still-to-still measures
+pulled the hip-fire k down (jerks after aiming).
+
+The predictor now gets the projection's focal length and keeps one
+calibration per zoom (up to 6, least recently used replaced). While the
+zoom changes nothing is shown and the anchor ends (a still moment, also
+during the change, anchors again, but never measures k across a change).
+A zoom seen before warps again with its own k from the next still moment.
+A new zoom warps once a measure agrees with the k it came from (same turn
+speed, e.g. sprint) or once two of its own measures agree.
+`framewarp_summary` adds `zoom_changes= focal=`. `gpu_split` splits the
+twin depth fills: `depth_twin_compute=` (before the anchor, for compute
+readers) and `depth_twin_post=` (after it).
+
+Trial 18:09 also showed `depth_standin=0 depth_twin=3 depth_reuse=0`: the
+three 4K depth passes (`depth=0.42/3`) are twin fills, not stand-in fills,
+so Pass 302 did not lower them; the new split says which path to target.

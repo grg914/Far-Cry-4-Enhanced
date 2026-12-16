@@ -592,6 +592,7 @@ struct Render {
     // passes that only test depth no longer force a 4K refill.
     bool sourceBound{};
     unsigned depthStandInFills{}, depthTwinFills{}, depthReuses{}, gpuDepthStandIn{}, gpuDepthTwin{}, gpuDepthReuse{};
+    unsigned depthTwinCompute{}, depthTwinPost{}, gpuDepthTwinCompute{}, gpuDepthTwinPost{}; // Pass 303: which twin fills (log only)
     // DLSS Quality, after the anchor: the rest of the frame (compose, post,
     // interface) runs on full-size twins of the render-scale textures.
     struct Twin { ComPtr<ID3D11Resource> game; ComPtr<ID3D11Texture2D> tex; ComPtr<ID3D11DepthStencilView> fillDsv; uint64_t frame{~0ull}, preFrame{~0ull}, preGen{}; bool written{}, depth{}; };
@@ -1964,7 +1965,10 @@ void fillTwin(ID3D11DeviceContext* c, Render::Twin& t, bool force = false) noexc
     if (t.depth) {
         D3D11_TEXTURE2D_DESC d{}; realDesc(t.tex.Get(), &d); DepthFormats f{};
         if (reuseStandIn(c, t, d)) { ++gR->depthReuses; return; }
-        if (depthFromTexture(d.Format, f) && upscaleDepth(c, t.game.Get(), f.srv, t.fillDsv.Get(), d.Width, d.Height)) ++gR->depthTwinFills;
+        if (depthFromTexture(d.Format, f) && upscaleDepth(c, t.game.Get(), f.srv, t.fillDsv.Get(), d.Width, d.Height)) {
+            ++gR->depthTwinFills;
+            if (force) ++gR->depthTwinCompute; else if (gR->fullPhase) ++gR->depthTwinPost;
+        }
     } else {
         scaledCopy(c, t.tex.Get(), 0, 0, 0, t.game.Get(), 0, nullptr, false);
     }
@@ -4288,6 +4292,7 @@ void gpuOnPresent() noexcept {
         gR->gpuFillsCompute = gR->fillsCompute; gR->gpuFillsPost = gR->fillsPost; gR->gpuFillsSmall = gR->fillsSmall;
         gR->gpuStencilCopies = gR->stencilCopies; gR->gpuStencilSkipped = gR->stencilSkipped;
         gR->gpuDepthStandIn = gR->depthStandInFills; gR->gpuDepthTwin = gR->depthTwinFills; gR->gpuDepthReuse = gR->depthReuses;
+        gR->gpuDepthTwinCompute = gR->depthTwinCompute; gR->gpuDepthTwinPost = gR->depthTwinPost;
         // Pass 238: CPU side of the same frame, known at once.
         if (gR->frequency.QuadPart) {
             const double f = 1000.0 / double(gR->frequency.QuadPart);
@@ -4338,8 +4343,9 @@ void gpuOnPresent() noexcept {
                 for (int i = 0; i < segCount && k > 0 && k < int(sizeof(split)) - 40; ++i)
                     k += std::snprintf(split + k, sizeof(split) - size_t(k), " %s=%.2f/%u", kSegNames[i], ms[i], marks[i]);
                 if (k > 0 && k < int(sizeof(split)) - 80)
-                    std::snprintf(split + k, sizeof(split) - size_t(k), " marks=%u overflow=%d stencil_copies=%u stencil_skipped=%u depth_standin=%u depth_twin=%u depth_reuse=%u\r\n",
-                        gR->segN, gR->segOverflow ? 1 : 0, gR->gpuStencilCopies, gR->gpuStencilSkipped, gR->gpuDepthStandIn, gR->gpuDepthTwin, gR->gpuDepthReuse);
+                    std::snprintf(split + k, sizeof(split) - size_t(k), " marks=%u overflow=%d stencil_copies=%u stencil_skipped=%u depth_standin=%u depth_twin=%u depth_twin_compute=%u depth_twin_post=%u depth_reuse=%u\r\n",
+                        gR->segN, gR->segOverflow ? 1 : 0, gR->gpuStencilCopies, gR->gpuStencilSkipped, gR->gpuDepthStandIn, gR->gpuDepthTwin,
+                        gR->gpuDepthTwinCompute, gR->gpuDepthTwinPost, gR->gpuDepthReuse);
                 logRaw(split);
             }
         }
@@ -4543,7 +4549,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();
     gR->fillsCompute = gR->fillsPost = gR->fillsSmall = 0; gR->stencilCopies = gR->stencilSkipped = 0;
-    gR->depthStandInFills = gR->depthTwinFills = gR->depthReuses = 0;
+    gR->depthStandInFills = gR->depthTwinFills = gR->depthReuses = gR->depthTwinCompute = gR->depthTwinPost = 0;
     // Twins are refilled at their first use in the next frame: their pending
     // stencil copies go. The stand-in keeps its own until its depth changes.
     {
@@ -4855,7 +4861,8 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     }
     ++fw.frames;
     const bool cam = gCam.camFrame == gR->frameNo;
-    fw.predictor.present(fc4fw::inputTotals(), cam ? &gCam.frameCam.view : nullptr);
+    // Pass 303: the focal length tells hip fire from aiming (own k each).
+    fw.predictor.present(fc4fw::inputTotals(), cam ? &gCam.frameCam.view : nullptr, cam ? double(gCam.frameCam.proj[0]) : 0.0);
     double dyaw = 0, dpitch = 0;
     const char* other = nullptr;
     if (gCfg.subres) other = "moteur_route";
@@ -5018,12 +5025,12 @@ void frameWarpSummary() noexcept {
     unsigned long long di = 0, raw = 0; fc4fw::inputCalls(di, raw);
     char line[720]; std::snprintf(line, sizeof(line),
         "framewarp_summary on=%d dead=%d frames=%llu warped=%llu still=%llu untrusted=%llu no_camera=%llu no_hudless=%llu no_frame=%llu other=%llu last_other=%s failures=%llu "
-        "source=%s lag=%d up=%d r2=%.3f k_yaw=%.3g k_pitch=%.3g mismatch=%.2f trusted=%d anchored=%d calibrations=%u rejected=%u dropped=%u corrections=%llu avg_turn_mrad=%.2f/%.2f di_calls=%llu raw_calls=%llu inputs=%s ui_grow=%d\r\n",
+        "source=%s lag=%d up=%d r2=%.3f k_yaw=%.3g k_pitch=%.3g mismatch=%.2f trusted=%d anchored=%d calibrations=%u rejected=%u dropped=%u corrections=%llu zoom_changes=%u focal=%.3f avg_turn_mrad=%.2f/%.2f di_calls=%llu raw_calls=%llu inputs=%s ui_grow=%d\r\n",
         gFrameWarp.load() ? 1 : 0, fw.dead ? 1 : 0, (unsigned long long)fw.frames, (unsigned long long)fw.warped, (unsigned long long)fw.still,
         (unsigned long long)fw.untrusted, (unsigned long long)fw.noCamera, (unsigned long long)fw.noHudless, (unsigned long long)fw.noFrame,
         (unsigned long long)fw.other, fw.lastOther, (unsigned long long)fw.failures,
         st.source == 0 ? "directinput" : st.source == 1 ? "raw_input" : "none", st.lag, st.up, st.r2, st.kYaw, st.kPitch, st.mismatch, st.trusted ? 1 : 0,
-        st.anchored ? 1 : 0, st.calibrations, st.rejected, st.dropped, st.corrections,
+        st.anchored ? 1 : 0, st.calibrations, st.rejected, st.dropped, st.corrections, st.zoomChanges, st.focal,
         fw.warped ? 1000.0 * fw.sumYaw / double(fw.warped) : 0.0, fw.warped ? 1000.0 * fw.sumPitch / double(fw.warped) : 0.0, di, raw, fw.inputs,
         fc4fw::kUiGrow);
     logRaw(line);

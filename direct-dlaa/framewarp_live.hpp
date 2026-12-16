@@ -131,6 +131,17 @@ struct InputTotals { long long x[2]{}, y[2]{}; };
 //   without stopping the warp (only a measure the camera did not follow does);
 // - the shown late turn eases in over 4 frames when the warp starts and
 //   eases out (halving) when trust is lost, never a jump of a whole late turn.
+//
+// Pass 303 (2026-12-16 trial 18:09: "better, still jerks at times, constant
+// jerks when aiming with a weapon"): aiming narrows the field of view and the
+// game turns less per count there. One k for both overshot every aimed frame
+// (the warp showed the hip-fire turn, the next frame came back:
+// `corrections=891` of 2570 warped) and the aimed measures dragged the
+// hip-fire k down (-0.000592 -> -0.00054), so hip-fire turns jerked after
+// aiming. Now each zoom (projection focal length) keeps its own k: no warp
+// while the zoom changes, a zoom seen before warps at once with its own k, a
+// new one warps once a still-to-still measure agrees with the k it came from
+// (same turn speed, e.g. sprint) or once two of its own measures agree.
 class Predictor {
 public:
     static constexpr int kSources = 2, kLags = 4;
@@ -141,6 +152,7 @@ public:
         bool anchored{};
         unsigned calibrations{}, rejected{}, dropped{};
         unsigned long long corrections{}; // Pass 297: re-anchored frames (drift)
+        unsigned zoomChanges{}; double focal{}; // Pass 303: zoom changes settled, focal length in use
     };
     // Pass 298: the last Present, for the framewarp_trace log lines.
     // flag: N no camera, S still (anchor), D dropped, C corrected, W pending, U not anchored.
@@ -151,7 +163,8 @@ public:
     };
     const Trace& trace() const noexcept { return tr_; }
     // Once per Present, after the frame's camera is known (nullptr: none).
-    void present(const InputTotals& t, const Mat4* view) noexcept {
+    // focal: the projection's horizontal focal length (proj[0]); 0 = unknown.
+    void present(const InputTotals& t, const Mat4* view, double focal = 0) noexcept {
         for (int s = 0; s < kSources; ++s) {
             const long long dx = primed_ ? t.x[s] - last_.x[s] : 0, dy = primed_ ? t.y[s] - last_.y[s] : 0;
             for (int k = kLags; k > 0; --k) { cx_[s][k] = cx_[s][k - 1]; cy_[s][k] = cy_[s][k - 1]; }
@@ -161,6 +174,7 @@ public:
         pendYaw_ = pendPitch_ = 0; pendOk_ = false;
         tr_ = Trace{};
         if (!view || !trackUp(*view)) { haveAngles_ = false; anchored_ = refValid_ = false; stillRun_ = 0; stop(); finish(); return; }
+        const int zoom = focal > 0 ? zoomState(focal) : 0;
         const int up = up_;
         const Angles a = anglesOf(*view, up);
         double dyaw = 0, dpitch = 0;
@@ -179,9 +193,14 @@ public:
         stillRun_ = (!moved && cameraStill) ? stillRun_ + 1 : 0;
         tr_.c0 = cx_[s][0]; tr_.c1 = cx_[s][1]; tr_.dyaw = dyaw; tr_.yaw = yawAbs_; tr_.pitch = angles_.pitch;
         tr_.flag = 'U';
-        if (stillRun_ >= 2) { anchor(s, t); tr_.flag = 'S'; }
+        // Pass 303: k changes with the zoom, so the anchor relation ends; a
+        // still moment (also during the zoom change) anchors again, but never
+        // measures k across a zoom change.
+        if (zoom) anchored_ = false;
+        if (stillRun_ >= 2) { anchor(s, t); tr_.flag = 'S'; if (zoom) refValid_ = false; }
         else if (anchored_) pending(s, t);
         finish();
+        if (zoom == 1) { state_.trusted = false; stop(); } // nothing shown while the zoom changes
         tr_.pend = pendYaw_; tr_.out = outOk_ ? outYaw_ : 0;
     }
     // Late turn for the frame just rendered: the counts the game consumed
@@ -219,8 +238,12 @@ private:
                 const double ratio = k / state_.kYaw;
                 if (ratio > 0.3 && ratio < 3.0 && (!yawCal_ || std::abs(k - kYaw_) <= 0.5 * std::abs(kYaw_))) {
                     // Pass 297: once agreed, a differing measure refines k only.
-                    agree_ = agree_ || (yawCal_ && std::abs(k - kYaw_) <= 0.15 * std::abs(kYaw_));
-                    tr_.cal = yawCal_ && std::abs(k - kYaw_) <= 0.15 * std::abs(kYaw_) ? 'g' : 'a'; tr_.calK = k;
+                    // Pass 303: a new zoom's first measure may agree with the
+                    // k of the zoom it came from.
+                    const double ref = yawCal_ ? kYaw_ : guessYaw_;
+                    const bool close = ref != 0 && std::abs(k - ref) <= 0.15 * std::abs(ref);
+                    agree_ = agree_ || close;
+                    tr_.cal = close ? 'g' : 'a'; tr_.calK = k;
                     kYaw_ = yawCal_ ? 0.6 * kYaw_ + 0.4 * k : k; yawCal_ = true; ++state_.calibrations;
                 } else { ++state_.rejected; agree_ = false; tr_.cal = 'r'; tr_.calK = k; }
             }
@@ -315,7 +338,10 @@ private:
             const auto& cur = state_.source >= 0 ? fit_[state_.source][state_.lag] : fit_[bs][bl];
             const double curR2 = cur.xx > 0 && cur.yy > 0 ? cur.xy * cur.xy / (cur.xx * cur.yy) : 0;
             if (state_.source < 0 || best > curR2 + 0.05) {
-                if (state_.source >= 0 && bs != state_.source) { yawCal_ = pitchCal_ = agree_ = false; anchored_ = refValid_ = false; }
+                if (state_.source >= 0 && bs != state_.source) {
+                    yawCal_ = pitchCal_ = agree_ = false; anchored_ = refValid_ = false; guessYaw_ = 0;
+                    for (auto& z : zooms_) z.yawCal = z.pitchCal = z.agree = false;
+                }
                 state_.source = bs; state_.lag = bl;
             }
         }
@@ -331,6 +357,39 @@ private:
         const double scale = std::abs(pred) + std::abs(dyaw);
         if (scale > 1e-4) state_.mismatch = state_.mismatch * kFast + (1 - kFast) * std::abs(pred - dyaw) / scale;
     }
+    // Pass 303: one calibration per zoom. Returns 1 while the zoom changes,
+    // 2 on the frame another zoom settles (its calibration loaded), else 0.
+    struct Zoom { double focal{}, kYaw{}, kPitch{}; bool yawCal{}, pitchCal{}, agree{}; unsigned long long used{}; };
+    static constexpr int kZooms = 6;
+    static bool sameFocal(double a, double b) noexcept { return std::abs(a - b) <= 1e-3 * (std::max)(a, b); }
+    int zoomState(double f) noexcept {
+        const bool changing = focal_ > 0 && !sameFocal(f, focal_);
+        focal_ = f; ++zoomTick_;
+        if (changing) return 1;
+        if (zoom_ >= 0 && sameFocal(zooms_[zoom_].focal, f)) { zooms_[zoom_].used = zoomTick_; return 0; }
+        // Settled on another zoom: keep this one's calibration, load that one's.
+        const double from = yawCal_ ? kYaw_ : 0;
+        if (zoom_ >= 0) zooms_[zoom_] = Zoom{zooms_[zoom_].focal, kYaw_, kPitch_, yawCal_, pitchCal_, agree_, zoomTick_};
+        int slot = -1, oldest = 0;
+        for (int i = 0; i < kZooms; ++i) {
+            if (zooms_[i].focal > 0 && sameFocal(zooms_[i].focal, f)) { slot = i; break; }
+            if (zooms_[i].used < zooms_[oldest].used) oldest = i;
+        }
+        if (slot < 0) { slot = oldest; zooms_[slot] = Zoom{f}; }
+        const Zoom& z = zooms_[slot];
+        zooms_[slot].used = zoomTick_;
+        const bool first = zoom_ < 0;
+        if (!first) ++state_.zoomChanges;
+        zoom_ = slot; state_.focal = f;
+        if (first) return 0; // the calibration so far belongs to this zoom
+        kYaw_ = z.kYaw; kPitch_ = z.kPitch; yawCal_ = z.yawCal; pitchCal_ = z.pitchCal; agree_ = z.agree;
+        if (from != 0) guessYaw_ = from;
+        return 2;
+    }
+    Zoom zooms_[kZooms]{};
+    int zoom_{-1};
+    unsigned long long zoomTick_{};
+    double focal_{}, guessYaw_{};
     static constexpr double kMinActivity = 400.; // decayed sum of squared counts
     struct Fit { double xy{}, xx{}, yy{}, py{}, pp{}; };
     Fit fit_[kSources][kLags]{};
