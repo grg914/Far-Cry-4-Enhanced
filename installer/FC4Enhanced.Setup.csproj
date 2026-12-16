@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Far Cry 4 Enhanced installer (.NET 10 WinForms). Built on the owner's PC by
+       build_installer.ps1, which passes PayloadDir (the private d3d11.dll and its
+       build.json). Without PayloadDir the exe opens in preview mode (no install). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>FC4Enhanced.Setup</RootNamespace>
+    <AssemblyName>FarCry4Enhanced-Setup</AssemblyName>
+    <ApplicationIcon>assets\app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Product>Far Cry 4 Enhanced</Product>
+    <Description>Installateur du mod Far Cry 4 Enhanced</Description>
+    <Version>1.0.0</Version>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>fr</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="assets\*.png;assets\*.jpg" LogicalName="assets/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\private-ngx\fc4e_mods.ps1" LogicalName="payload/fc4e_mods.ps1" />
+    <EmbeddedResource Include="..\private-ngx\mod-sources.json" LogicalName="payload/mod-sources.json" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(PayloadDir)' != ''">
+    <EmbeddedResource Include="$(PayloadDir)\d3d11.dll" LogicalName="payload/d3d11.dll" />
+    <EmbeddedResource Include="$(PayloadDir)\build.json" LogicalName="payload/build.json" />
+  </ItemGroup>
+</Project>

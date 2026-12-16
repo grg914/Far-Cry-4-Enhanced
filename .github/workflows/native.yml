@@ -320,3 +320,33 @@ jobs:
           path: rtx-kit/
           if-no-files-found: error
           retention-days: 1
+  installer:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set up .NET 10 for the installer
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Parse the installer build script
+        shell: pwsh
+        run: |
+          $tokens=$null
+          $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'installer/build_installer.ps1'),[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { $errors | Out-String | Write-Error; exit 1 }
+      - name: Test the installer (fake payload, quiet install / update / uninstall, page captures)
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File audit/test_installer.ps1 -Screens "$env:RUNNER_TEMP\installer-screens"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload installer page captures (fake payload, not an installer)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fc4e-installer-screens
+          path: ${{ runner.temp }}/installer-screens
+          if-no-files-found: ignore
+          retention-days: 7

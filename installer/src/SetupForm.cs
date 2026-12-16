@@ -1,0 +1,639 @@
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+
+namespace FC4Enhanced.Setup;
+
+/// <summary>
+/// The installer window, drawn after the owner's mock-ups (FC4-Enhanced-Fenetres-4K):
+/// 01 Emplacements, 02 Composants, 03 DLL NVIDIA, 04 Vérification, 05 Installation,
+/// then the "Installation terminée" page. With --uninstall: the removal page.
+/// Layout in 1280x720 units, scaled to the screen's DPI.
+/// </summary>
+public sealed class SetupForm : Form
+{
+    const float LW = 1280, LH = 720;
+    static readonly string[] TabTitles = { "Emplacements", "Composants", "DLL NVIDIA", "Vérification", "Installation" };
+    static readonly string[] TabIcons = { "icon_folder", "icon_gear", "icon_dll", "icon_shield", "icon_download" };
+
+    readonly bool uninstallMode;
+    readonly WorkPaths paths = new();
+    readonly InstallManifest? previous;
+    readonly BuildInfo? build;
+    readonly InstallOptions o;
+    NvidiaScan scan;
+    string scannedDir;
+    List<CheckItem> checks = new();
+    bool blocking = true;
+
+    float scale = 1;
+    int step, reached;
+    bool running, finished, failed, purge;
+    double progress;
+    string current = "", status = "";
+    readonly List<string> log = new();
+    List<string> result = new();
+
+    bool offscreen;
+    PointF mouse = new(-1, -1);
+    readonly List<(RectangleF Rect, Action Click)> hits = new();
+    readonly Dictionary<string, TextBox> boxes = new();
+
+    public SetupForm(bool uninstall)
+    {
+        uninstallMode = uninstall;
+        previous = paths.ReadManifest();
+        build = Payload.Build;
+        var p = previous?.Options;
+        o = new InstallOptions
+        {
+            GameBin = GameLocator.Guess(previous),
+            GoldenPath = GameLocator.FindUserFile(p?.GoldenPath, "FC4GoldenPath*.zip", "_FC4_GoldenPath.bin"),
+            ImprovedGraphics = GameLocator.FindUserFile(p?.ImprovedGraphics, "Improved Graphics*.zip"),
+            NvidiaDir = GameLocator.DefaultNvidiaDir(previous),
+            ProjectGuid = Guid.TryParse(p?.ProjectGuid, out var g) ? g.ToString() : Guid.NewGuid().ToString(),
+        };
+        if (p != null)
+        {
+            o.FrameGeneration = p.FrameGeneration; o.NeuralRendering = p.NeuralRendering; o.Reflex2 = p.Reflex2;
+            o.HdTextures = p.HdTextures; o.GoldenLighting = p.GoldenLighting; o.DiagnosticLog = p.DiagnosticLog;
+            o.MethodEnhanced = p.MethodEnhanced; o.MethodMoteur = p.MethodMoteur; o.MethodHybride = p.MethodHybride;
+        }
+        scannedDir = o.NvidiaDir;
+        scan = NvidiaScan.Run(o.NvidiaDir, build);
+
+        Text = uninstall ? "Far Cry 4 Enhanced - Désinstallation" : "Far Cry 4 Enhanced - Installateur";
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.None;
+        DoubleBuffered = true;
+        BackColor = Color.Black;
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+        ClientSize = new Size((int)LW, (int)LH);
+
+        AddBox("game", () => o.GameBin, v => o.GameBin = v);
+        AddBox("golden", () => o.GoldenPath, v => o.GoldenPath = v);
+        AddBox("graphics", () => o.ImprovedGraphics, v => o.ImprovedGraphics = v);
+        AddBox("nvidia", () => o.NvidiaDir, v => o.NvidiaDir = v);
+        AddBox("nvidia3", () => o.NvidiaDir, v => o.NvidiaDir = v);
+        AddBox("guid", () => o.ProjectGuid, v => o.ProjectGuid = v);
+    }
+
+    // ------------------------------------------------------------------ window plumbing
+    void AddBox(string key, Func<string> get, Action<string> set)
+    {
+        var box = new TextBox { BorderStyle = BorderStyle.None, BackColor = Skin.FieldColor, ForeColor = Skin.Text, Text = get(), Visible = false };
+        box.TextChanged += (_, _) =>
+        {
+            set(box.Text);
+            foreach (var other in boxes.Values.Where(b => b != box && b.Tag == (object)key)) other.Text = box.Text;
+            if (key.StartsWith("nvidia")) foreach (var b in boxes) if (b.Key.StartsWith("nvidia") && b.Value != box && b.Value.Text != box.Text) b.Value.Text = box.Text;
+            Invalidate();
+        };
+        boxes[key] = box;
+        Controls.Add(box);
+    }
+
+    Dictionary<string, RectangleF> FieldRects()
+    {
+        var r = new Dictionary<string, RectangleF>();
+        if (uninstallMode || offscreen) return r;
+        if (step == 0)
+            for (int i = 0; i < 4; i++) r[new[] { "game", "golden", "graphics", "nvidia" }[i]] = new RectangleF(620, 334 + i * 62, 420, 34);
+        if (step == 2) { r["nvidia3"] = new RectangleF(540, 522, 540, 30); r["guid"] = new RectangleF(540, 590, 380, 30); }
+        return r;
+    }
+
+    void PlaceBoxes()
+    {
+        var rects = FieldRects();
+        foreach (var (key, box) in boxes)
+        {
+            if (!rects.TryGetValue(key, out var r)) { box.Visible = false; continue; }
+            box.Font = new Font("Segoe UI", 13 * scale, FontStyle.Regular, GraphicsUnit.Pixel);
+            int h = box.PreferredHeight;
+            box.Bounds = new Rectangle((int)((r.X + 32) * scale), (int)((r.Y + r.Height / 2) * scale - h / 2f), (int)((r.Width - 40) * scale), h);
+            box.Visible = true;
+        }
+    }
+
+    void ApplyScale(int dpi)
+    {
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        scale = Math.Min(dpi / 96f, Math.Min(area.Width * 0.96f / LW, area.Height * 0.96f / LH));
+        ClientSize = new Size((int)(LW * scale), (int)(LH * scale));
+        PlaceBoxes();
+        Invalidate();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyScale(DeviceDpi);
+        CenterToScreen();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        ApplyScale(e.DeviceDpiNew);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Skin.Setup(g);
+        g.ScaleTransform(scale, scale);
+        hits.Clear();
+        PaintAll(g);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        mouse = new PointF(e.X / scale, e.Y / scale);
+        Cursor = hits.Any(h => h.Rect.Contains(mouse)) ? Cursors.Hand : Cursors.Default;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e) { mouse = new PointF(-1, -1); Invalidate(); }
+
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        var p = new PointF(e.X / scale, e.Y / scale);
+        if (e.Button == MouseButtons.Left && p.Y < 166 && !hits.Any(h => h.Rect.Contains(p)))
+        {
+            ReleaseCapture();
+            SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); // drag by the header
+        }
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) return;
+        var p = new PointF(e.X / scale, e.Y / scale);
+        for (int i = hits.Count - 1; i >= 0; i--)
+            if (hits[i].Rect.Contains(p)) { hits[i].Click(); Invalidate(); return; }
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (running) { e.Cancel = true; return; }
+        if (uninstallMode && finished) Installer.ScheduleSelfDelete(paths);
+        base.OnFormClosing(e);
+    }
+
+    bool Hit(RectangleF r, Action click, bool enabled = true)
+    {
+        if (!enabled || offscreen) return false;
+        hits.Add((r, click));
+        return r.Contains(mouse);
+    }
+
+    // ------------------------------------------------------------------ navigation
+    void Go(int target)
+    {
+        if (running || finished) return;
+        step = Math.Clamp(target, 0, 4);
+        reached = Math.Max(reached, step);
+        if (step >= 1 && !string.Equals(scannedDir, o.NvidiaDir, StringComparison.OrdinalIgnoreCase)) Rescan();
+        if (step >= 3) checks = Installer.Check(o, build, scan, paths, out blocking);
+        PlaceBoxes();
+        Invalidate();
+    }
+
+    void Rescan()
+    {
+        UseWaitCursor = true;
+        try { scannedDir = o.NvidiaDir; scan = NvidiaScan.Run(o.NvidiaDir, build); }
+        finally { UseWaitCursor = false; }
+    }
+
+    void BrowseFolder(string key)
+    {
+        using var dlg = new FolderBrowserDialog { UseDescriptionForTitle = true, Description = key == "game" ? "Dossier de Far Cry 4 (ou son dossier bin)" : "Dossier contenant les DLL NVIDIA" };
+        var box = boxes[key];
+        if (Directory.Exists(box.Text)) dlg.InitialDirectory = box.Text;
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        box.Text = key == "game" ? GameLocator.ResolveBin(dlg.SelectedPath) ?? dlg.SelectedPath : dlg.SelectedPath;
+        if (key.StartsWith("nvidia")) Rescan();
+    }
+
+    void BrowseFile(string key, string filter)
+    {
+        using var dlg = new OpenFileDialog { Filter = filter, CheckFileExists = true };
+        var box = boxes[key];
+        try { if (File.Exists(box.Text)) dlg.InitialDirectory = Path.GetDirectoryName(box.Text); } catch { }
+        if (dlg.ShowDialog(this) == DialogResult.OK) box.Text = dlg.FileName;
+    }
+
+    public const string KoFiUrl = "https://ko-fi.com/grg914";
+
+    static void OpenKoFi()
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(KoFiUrl) { UseShellExecute = true }); } catch { }
+    }
+
+    void StartInstall()
+    {
+        if (build == null || blocking || running) return;
+        running = true; failed = false; log.Clear(); progress = 0; status = "Installation en cours... Veuillez patienter.";
+        var engine = new Installer((text, fraction) => BeginInvoke(() =>
+        {
+            if (fraction >= 0) { progress = fraction; current = text; }
+            log.Add($"[{DateTime.Now:HH:mm:ss}] {text.Trim()}");
+            Invalidate();
+        }));
+        var options = o;
+        Task.Run(() => engine.Install(options, build, scan, paths)).ContinueWith(t => BeginInvoke(() =>
+        {
+            running = false;
+            if (t.Exception != null)
+            {
+                failed = true;
+                status = "Échec : " + t.Exception.InnerException?.Message;
+                log.Add(status);
+            }
+            else { result = t.Result; finished = true; step = 5; }
+            PlaceBoxes();
+            Invalidate();
+        }));
+    }
+
+    void StartUninstall()
+    {
+        if (running || finished) return;
+        running = true; log.Clear(); status = "Désinstallation en cours...";
+        var engine = new Installer((text, fraction) => BeginInvoke(() =>
+        {
+            if (fraction >= 0) progress = fraction;
+            log.Add($"[{DateTime.Now:HH:mm:ss}] {text.Trim()}");
+            Invalidate();
+        }));
+        bool all = purge;
+        Task.Run(() => engine.Uninstall(paths, all)).ContinueWith(t => BeginInvoke(() =>
+        {
+            running = false;
+            if (t.Exception != null) { failed = true; status = "Échec : " + t.Exception.InnerException?.Message; }
+            else
+            {
+                finished = true;
+                status = t.Result.Count == 0 ? "Far Cry 4 Enhanced a été retiré. Le jeu est revenu à l'origine." : string.Join("\n", t.Result);
+            }
+            log.Add(status);
+            Invalidate();
+        }));
+    }
+
+    // ------------------------------------------------------------------ painting
+    void PaintAll(Graphics g)
+    {
+        var all = new RectangleF(0, 0, LW, LH);
+        Skin.Cover(g, "background.jpg", all);
+        using (var shade = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) g.FillRectangle(shade, all);
+        Skin.Draw(g, "header.jpg", 0, 0, LW);
+        var min = new RectangleF(1192, 8, 36, 26);
+        var close = new RectangleF(1234, 8, 38, 26);
+        Skin.WindowButton(g, min, false, Hit(min, () => WindowState = FormWindowState.Minimized));
+        Skin.WindowButton(g, close, true, Hit(close, Close, !running));
+        var kofi = new RectangleF(1018, 8, 166, 26);
+        Skin.KoFi(g, kofi, Hit(kofi, OpenKoFi));
+
+        if (uninstallMode) { PaintUninstall(g); return; }
+
+        for (int i = 0; i < 5; i++)
+        {
+            var r = new RectangleF(30 + i * 245, 176, 254, 46);
+            int index = i;
+            bool hover = Hit(r, () => Go(index), !running && !finished && i <= reached);
+            Skin.Tab(g, r, $"0{i + 1}", TabTitles[i], TabIcons[i], step == i, finished || i < reached && i != step, hover);
+        }
+        if (step == 5) { PaintDone(g); return; }
+
+        Skin.Panel(g, new RectangleF(40, 234, 1200, 392));
+        switch (step)
+        {
+            case 0: PaintLocations(g); break;
+            case 1: PaintComponents(g); break;
+            case 2: PaintDlls(g); break;
+            case 3: PaintChecks(g); break;
+            case 4: PaintInstall(g); break;
+        }
+        Skin.Draw(g, "divider_lotus", 440, 650, 400);
+        var back = new RectangleF(150, 644, 190, 62);
+        Skin.ImageButton(g, "btn_back", back, Hit(back, () => Go(step - 1), step > 0 && !running), step > 0 && !running);
+        if (step < 4)
+        {
+            var next = new RectangleF(940, 644, 190, 62);
+            Skin.ImageButton(g, "btn_next", next, Hit(next, () => Go(step + 1)));
+        }
+        else
+        {
+            var install = new RectangleF(880, 650, 310, 52);
+            bool can = build != null && !blocking && !running;
+            Skin.ImageButton(g, "btn_install", install, Hit(install, StartInstall, can), can);
+        }
+    }
+
+    void PaintLocations(Graphics g)
+    {
+        Skin.Title(g, "icon_folder", "01 – Emplacements", "Sélectionnez les dossiers et fichiers nécessaires à l'installation du mod Far Cry 4 Enhanced.", 74, 252);
+        Skin.Draw(g, "divider_gold", 540, 306, 200);
+        var rows = new (string Key, string Badge, string Title, string Desc, bool Folder)[]
+        {
+            ("game", "badge_game.jpg", "Dossier Far Cry 4", "Dossier du jeu (ou son dossier bin).", true),
+            ("golden", "badge_golden.jpg", "Fichier Golden Path", "Votre zip FC4 Golden Path (éclairage E3 2014,\neau émeraude). Facultatif.", false),
+            ("graphics", "badge_graphics.jpg", "Fichier Improved Graphics", "Votre zip Improved Graphics (textures et\narbres HD). Facultatif.", false),
+            ("nvidia", "badge_nvidia.jpg", "Dossier NVIDIA / Streamline", "Dossier contenant vos DLL NVIDIA\n(DLSS, Frame Generation, Reflex 2...).", true),
+        };
+        for (int i = 0; i < rows.Length; i++)
+        {
+            var row = rows[i];
+            float y = 334 + i * 62;
+            Skin.Draw(g, row.Badge, 84, y - 4, 180, 44);
+            Skin.Label(g, row.Title, new RectangleF(286, y - 6, 330, 22), 16, Skin.Text, FontStyle.Bold);
+            Skin.Label(g, row.Desc, new RectangleF(286, y + 16, 330, 34), 11.5f, Skin.Muted);
+            var field = new RectangleF(620, y, 420, 34);
+            Skin.Field(g, field, offscreen ? boxes[row.Key].Text : null);
+            var b = new RectangleF(1056, y - 1, 108, 36);
+            string key = row.Key;
+            bool folder = row.Folder;
+            bool hover = Hit(b, () =>
+            {
+                if (folder) BrowseFolder(key);
+                else BrowseFile(key, key == "golden" ? "Golden Path (*.zip;*.bin)|*.zip;*.bin|Tous les fichiers|*.*" : "Improved Graphics (*.zip)|*.zip|Tous les fichiers|*.*");
+            });
+            Skin.ImageButton(g, "btn_browse", b, hover);
+            if (i < 3)
+                using (var pen = new Pen(Color.FromArgb(60, Skin.GoldDim))) g.DrawLine(pen, 84, y + 52, 1196, y + 52);
+        }
+        var info = new RectangleF(84, 582, 1112, 34);
+        Skin.Box(g, info);
+        Skin.Draw(g, "icon_info", 96, 587, 24);
+        Skin.Label(g, "Les DLL NVIDIA et les mods ne sont pas fournis : ils sont copiés depuis vos propres fichiers.  Aucun fichier n'est modifié dans les dossiers sources.",
+            new RectangleF(130, 582, 1060, 34), 12.5f, Skin.Text, vcenter: true);
+    }
+
+    sealed record ComponentRow(string Name, string Desc, string Tag, bool Available, Func<bool> Get, Action<bool>? Set);
+
+    List<ComponentRow> Components() => new()
+    {
+        new("DLSS Super Resolution", "Mise à l'échelle IA : Qualité, Équilibré, Performance, Ultra Performance.", "DLSS", scan.SrOk, () => true, null),
+        new("DLAA", "Anticrénelage IA en pleine résolution, qualité maximale.", "DLAA", scan.SrOk, () => true, null),
+        new("Frame Generation", "Génération d'images x2 / x3 / x4 (DirectX 12, Streamline).", "FG", scan.FrameGenOk, () => o.FrameGeneration, v => o.FrameGeneration = v),
+        new("DLSS Neural Rendering", "Rendu neuronal NVIDIA (avec la méthode Hybride).", "NR", scan.NrOk && build?.Hybrid != false, () => o.NeuralRendering, v => o.NeuralRendering = v),
+        new("Reflex 2 / Frame Warp", "Latence réduite : l'image suit la souris au dernier moment.", "REFLEX 2", scan.WarpOk, () => o.Reflex2, v => o.Reflex2 = v),
+        new("Textures et arbres HD", "Depuis votre zip Improved Graphics (textures et modèles seulement).", "HD", File.Exists(o.ImprovedGraphics) || Directory.Exists(o.ImprovedGraphics), () => o.HdTextures, v => o.HdTextures = v),
+        new("Éclairage E3 2014 + eau émeraude", "Depuis votre fichier Golden Path.", "GOLDEN PATH", File.Exists(o.GoldenPath) || Directory.Exists(o.GoldenPath), () => o.GoldenLighting, v => o.GoldenLighting = v),
+        new("Journal de diagnostic", "fc4-enhanced.log, pour les rapports d'essai.", "LOG", true, () => o.DiagnosticLog, v => o.DiagnosticLog = v),
+    };
+
+    void PaintComponents(Graphics g)
+    {
+        Skin.Draw(g, "side_castle.jpg", 58, 250, 0, 362);
+        Skin.Title(g, "icon_gear", "Sélection des composants", "Choisissez les technologies à installer et les méthodes DLSS disponibles en jeu.", 290, 250);
+        var list = Components();
+        for (int i = 0; i < list.Count; i++)
+        {
+            var c = list[i];
+            float y = 306 + i * 28.5f;
+            var row = new RectangleF(290, y, 930, 26);
+            bool hover = Hit(row, () => c.Set?.Invoke(!c.Get()), c.Set != null);
+            if (hover || i % 2 == 0)
+                using (var b = new SolidBrush(Color.FromArgb(hover ? 70 : 30, Skin.GoldDim))) g.FillRectangle(b, row);
+            Skin.Draw(g, c.Get() ? "icon_checkbox_on" : "icon_checkbox_off", 298, y + 2, 22);
+            Skin.Label(g, c.Name + (c.Set == null ? "  (inclus)" : ""), new RectangleF(330, y, 300, 26), 14.5f, c.Set == null ? Skin.Gold : Skin.Text, FontStyle.Bold, vcenter: true);
+            Skin.Label(g, c.Desc, new RectangleF(630, y, 470, 26), 12f, Skin.Muted, vcenter: true, ellipsis: true);
+            Skin.Tag(g, new RectangleF(1110, y + 3, 100, 20), c.Available ? c.Tag : "ABSENT", c.Available);
+        }
+        Skin.Draw(g, "icon_gear", 298, 546, 40);
+        Skin.Label(g, "Méthodes DLSS", new RectangleF(344, 538, 170, 26), 16, Skin.Text, FontStyle.Bold);
+        Skin.Label(g, "une, deux ou les trois", new RectangleF(344, 562, 170, 20), 12, Skin.Muted, FontStyle.Italic);
+        var methods = new (string Name, string Desc, Func<bool> Get, Action<bool> Set, bool Ok)[]
+        {
+            ("Enhanced", "Qualité maximale", () => o.MethodEnhanced, v => o.MethodEnhanced = v, true),
+            ("Moteur", "Plus rapide, interface nette", () => o.MethodMoteur, v => o.MethodMoteur = v, true),
+            ("Hybride", "Expérimental, requis pour NR", () => o.MethodHybride, v => o.MethodHybride = v, build?.Hybrid != false),
+        };
+        for (int i = 0; i < methods.Length; i++)
+        {
+            var m = methods[i];
+            var r = new RectangleF(520 + i * 236, 538, 224, 50);
+            bool hover = Hit(r, () => m.Set(!m.Get()));
+            Skin.Box(g, r, m.Get() || hover);
+            Skin.Draw(g, m.Get() ? "icon_checkbox_on" : "icon_checkbox_off", r.X + 12, r.Y + 13, 24);
+            Skin.Label(g, m.Name, new RectangleF(r.X + 46, r.Y + 4, 170, 24), 15.5f, Skin.Text, FontStyle.Bold);
+            Skin.Label(g, m.Ok ? m.Desc : "Build sans Hybride", new RectangleF(r.X + 46, r.Y + 26, 175, 20), 11.5f, m.Ok ? Skin.Muted : Skin.Orange);
+        }
+        var first = o.MethodEnhanced ? "Enhanced" : o.MethodMoteur ? "Moteur" : o.MethodHybride ? "Hybride" : null;
+        Skin.Label(g, first == null ? "Cochez au moins une méthode." : $"Au premier lancement : {first}. Le menu Enhanced en jeu passe de l'une à l'autre.",
+            new RectangleF(520, 594, 700, 22), 12, first == null ? Skin.Red : Skin.Gold, FontStyle.Italic);
+    }
+
+    void PaintDlls(Graphics g)
+    {
+        Skin.Draw(g, "side_nvidia.jpg", 58, 250, 210);
+        var features = new (string Icon, string Name, bool Ok)[]
+        {
+            ("icon_layers", "DLSS / DLAA", scan.SrOk), ("icon_gear", "Neural Rendering (NR)", scan.NrOk),
+            ("icon_mountain", "Reflex 2 / Frame Warp", scan.WarpOk), ("icon_download", "Frame Generation (FG)", scan.FrameGenOk),
+        };
+        for (int i = 0; i < features.Length; i++)
+        {
+            var r = new RectangleF(60, 440 + i * 34, 208, 30);
+            Skin.Box(g, r, false, features[i].Ok ? Color.FromArgb(150, 24, 40, 14) : null);
+            Skin.Draw(g, features[i].Icon, r.X + 6, r.Y + 4, 22);
+            Skin.Label(g, features[i].Name, new RectangleF(r.X + 34, r.Y, 150, 30), 12, Skin.Text, vcenter: true);
+            Skin.Draw(g, features[i].Ok ? "icon_check_circle" : "icon_radio_off", r.Right - 26, r.Y + 6, 18);
+        }
+        Skin.Draw(g, "mountains", 60, 584, 208);
+
+        var table = new RectangleF(292, 250, 930, 262);
+        Skin.Box(g, table);
+        float[] cols = { 340, 548, 676, 770, 880 };
+        string[] heads = { "DLL (requises)", "Statut", "Taille", "Version", "Rôle / fonction" };
+        for (int c = 0; c < cols.Length; c++) Skin.Label(g, heads[c], new RectangleF(cols[c], 252, 200, 24), 13, Skin.Gold, FontStyle.Bold, vcenter: true);
+        using (var pen = new Pen(Color.FromArgb(100, Skin.GoldDim))) g.DrawLine(pen, 300, 277, 1214, 277);
+        for (int i = 0; i < scan.Rows.Count; i++)
+        {
+            var row = scan.Rows[i];
+            float y = 280 + i * 25.5f;
+            Skin.Draw(g, "icon_dll", 308, y + 3, 20);
+            Skin.Label(g, row.Name, new RectangleF(cols[0], y, 205, 25), 13, Skin.Text, vcenter: true);
+            var (text, color, icon) = row.Status switch
+            {
+                DllStatus.Found => ("Trouvée", Skin.Green, "icon_check_circle"),
+                DllStatus.WrongVersion => ("Autre version", Skin.Orange, "icon_info"),
+                DllStatus.Unsigned => ("Non signée", Skin.Red, "icon_info"),
+                _ => ("Absente", Skin.Muted, "icon_radio_off"),
+            };
+            Skin.Draw(g, icon, cols[1], y + 4, 18);
+            Skin.Label(g, text, new RectangleF(cols[1] + 24, y, 110, 25), 13, color, FontStyle.Bold, vcenter: true);
+            Skin.Label(g, row.Bytes > 0 ? $"{row.Bytes / 1048576.0:N1} Mo" : "-", new RectangleF(cols[2], y, 90, 25), 13, Skin.Text, vcenter: true);
+            Skin.Label(g, row.Version.Length > 0 ? row.Version : "-", new RectangleF(cols[3], y, 106, 25), 12, Skin.Text, vcenter: true, ellipsis: true);
+            Skin.Label(g, row.Role, new RectangleF(cols[4], y, 335, 25), 12, Skin.Muted, vcenter: true, ellipsis: true);
+        }
+        Skin.Label(g, "Dossier source (DLL NVIDIA) :", new RectangleF(298, 522, 240, 30), 13, Skin.Text, FontStyle.Bold, vcenter: true);
+        Skin.Field(g, new RectangleF(540, 522, 540, 30), offscreen ? o.NvidiaDir : null);
+        var b = new RectangleF(1096, 520, 108, 34);
+        Skin.ImageButton(g, "btn_browse", b, Hit(b, () => BrowseFolder("nvidia3")));
+        Skin.Label(g, "Copiées dans :", new RectangleF(298, 556, 240, 30), 13, Skin.Text, FontStyle.Bold, vcenter: true);
+        Skin.Field(g, new RectangleF(540, 556, 664, 30), paths.App, readOnly: true);
+        Skin.Label(g, "ID de projet NGX :", new RectangleF(298, 590, 240, 30), 13, Skin.Text, FontStyle.Bold, vcenter: true);
+        Skin.Field(g, new RectangleF(540, 590, 380, 30), offscreen ? o.ProjectGuid : null);
+        var fresh = new RectangleF(932, 590, 120, 30);
+        bool hover = Hit(fresh, () => boxes["guid"].Text = Guid.NewGuid().ToString());
+        Skin.Box(g, fresh, hover);
+        Skin.Label(g, "Nouveau", fresh, 13, Skin.Gold, FontStyle.Bold, StringAlignment.Center, true);
+        if (scan.Truncated) Skin.Label(g, "Dossier très grand : recherche arrêtée, choisir un dossier plus précis.", new RectangleF(1060, 588, 160, 34), 10.5f, Skin.Orange);
+    }
+
+    void PaintChecks(Graphics g)
+    {
+        Skin.Title(g, "icon_clipboard", "Vérification de la configuration", "Contrôle des prérequis, des fichiers et de la compatibilité avant l'installation.", 74, 252);
+        var again = new RectangleF(1050, 256, 160, 30);
+        bool hover = Hit(again, () => { Rescan(); checks = Installer.Check(o, build, scan, paths, out blocking); });
+        Skin.Box(g, again, hover);
+        Skin.Label(g, "Vérifier à nouveau", again, 13, Skin.Gold, FontStyle.Bold, StringAlignment.Center, true);
+        float rowH = Math.Min(40, 236f / Math.Max(1, checks.Count));
+        for (int i = 0; i < checks.Count; i++)
+        {
+            var c = checks[i];
+            var r = new RectangleF(84, 306 + i * rowH, 1112, rowH - 4);
+            Skin.Box(g, r);
+            Skin.Draw(g, "icon_" + c.Icon, r.X + 12, r.Y + (r.Height - 26) / 2, 26);
+            Skin.Label(g, c.Title, new RectangleF(r.X + 52, r.Y, 300, r.Height), 15, Skin.Text, FontStyle.Bold, vcenter: true);
+            Skin.Label(g, c.Detail, new RectangleF(r.X + 360, r.Y + 1, 600, r.Height), rowH < 36 ? 10.5f : 11.5f, Skin.Muted, vcenter: true);
+            Skin.Pill(g, new RectangleF(r.Right - 112, r.Y + (r.Height - 26) / 2, 0, 26), c.State);
+        }
+        var summary = new RectangleF(84, 550, 1112, 64);
+        bool warn = checks.Any(c => c.State == CheckState.Warning);
+        Skin.Box(g, summary, false, blocking ? Color.FromArgb(170, 70, 16, 10) : Color.FromArgb(170, 26, 54, 12));
+        Skin.Draw(g, blocking ? "icon_info" : "icon_check_circle", 100, 560, 44);
+        Skin.Label(g, blocking ? "Installation impossible pour l'instant" : "Tout est prêt pour l'installation",
+            new RectangleF(160, 554, 900, 30), 20, blocking ? Skin.Red : Skin.Green, FontStyle.Bold);
+        Skin.Label(g, blocking ? "Corrigez les points « Bloquant », puis « Vérifier à nouveau »."
+                : warn ? "Les options « À voir » sans leurs fichiers seront ignorées. Vous pouvez passer à l'étape suivante."
+                : "Votre configuration est compatible. Vous pouvez passer à l'étape suivante.",
+            new RectangleF(160, 584, 1000, 24), 13, Skin.Text);
+    }
+
+    void PaintInstall(Graphics g)
+    {
+        Skin.Title(g, "icon_download", running ? "Installation en cours..." : failed ? "Installation interrompue" : "Prêt à installer",
+            running ? "Application du mod Far Cry 4 Enhanced sur votre jeu." : "Cliquez sur « Installer » pour appliquer le mod.", 74, 252);
+        Skin.Progress(g, new RectangleF(90, 318, 1000, 26), progress);
+        Skin.Label(g, $"{progress * 100:0} %", new RectangleF(1100, 312, 110, 36), 24, Skin.Text, FontStyle.Bold, StringAlignment.Far, true);
+        Skin.Draw(g, "icon_layers", 90, 352, 26);
+        Skin.Label(g, "Étape :", new RectangleF(124, 350, 80, 30), 13, Skin.Gold, FontStyle.Bold, vcenter: true);
+        Skin.Label(g, current.Length > 0 ? current : "en attente", new RectangleF(190, 350, 900, 30), 13, Skin.Text, vcenter: true, ellipsis: true);
+        var box = new RectangleF(90, 386, 1110, 150);
+        Skin.Box(g, box, false, Color.FromArgb(200, 12, 10, 9));
+        var shown = log.Skip(Math.Max(0, log.Count - 7)).ToList();
+        for (int i = 0; i < shown.Count; i++)
+            Skin.Label(g, shown[i], new RectangleF(104, 392 + i * 20, 1080, 20), 12, shown[i].Contains("Échec") ? Skin.Red : Skin.Text, ellipsis: true);
+        var statusBox = new RectangleF(90, 548, 1110, 64);
+        Skin.Box(g, statusBox, false, failed ? Color.FromArgb(170, 70, 16, 10) : Color.FromArgb(170, 26, 54, 12));
+        Skin.Draw(g, failed ? "icon_info" : "icon_check_circle", 104, 560, 40);
+        Skin.Label(g, "Statut", new RectangleF(156, 552, 900, 26), 16, Skin.Text, FontStyle.Bold);
+        Skin.Label(g, status.Length > 0 ? status : build == null ? "Aperçu : cet exe ne contient pas le mod (construire avec build_installer.ps1)."
+                : $"Version du mod {build.ShortCommit}. Le jeu sera modifié dans : {o.GameBin}",
+            new RectangleF(156, 578, 1030, 30), 13, failed ? Skin.Red : Skin.Text, ellipsis: true);
+    }
+
+    void PaintDone(Graphics g)
+    {
+        var panel = new RectangleF(250, 240, 780, 380);
+        Skin.Panel(g, panel);
+        Skin.Draw(g, "done_check", 540, 236, 200);
+        Skin.Label(g, "Installation terminée", new RectangleF(250, 338, 780, 44), 34, Skin.Gold, FontStyle.Bold, StringAlignment.Center);
+        Skin.Label(g, "Far Cry 4 Enhanced est installé. Lancez le jeu normalement depuis Ubisoft Connect.", new RectangleF(250, 382, 780, 24), 14, Skin.Text, align: StringAlignment.Center);
+        var all = new[] { "DLSS / DLAA", "Frame Generation", "Neural Rendering", "Reflex 2 / Frame Warp", "Textures et arbres HD", "Éclairage E3 2014 + eau émeraude" };
+        var box = new RectangleF(300, 414, 680, 196);
+        Skin.Box(g, box);
+        for (int i = 0; i < all.Length; i++)
+        {
+            float y = 420 + i * 31;
+            bool on = result.Contains(all[i]);
+            Skin.Draw(g, on ? "icon_check_circle" : "icon_radio_off", 320, y + 4, 22);
+            Skin.Label(g, all[i], new RectangleF(354, y, 330, 30), 15, on ? Skin.Text : Skin.Muted, FontStyle.Bold, vcenter: true);
+            Skin.Label(g, on ? "installé" : "non installé", new RectangleF(700, y, 260, 30), 13, on ? Skin.Green : Skin.Muted, vcenter: true);
+        }
+        Skin.Draw(g, "lotus", 400, 650, 60);
+        Skin.Draw(g, "lotus", 820, 650, 60);
+        var done = new RectangleF(490, 646, 300, 58);
+        Skin.RedButton(g, done, "Terminer", Hit(done, Close));
+    }
+
+    void PaintUninstall(Graphics g)
+    {
+        var panel = new RectangleF(190, 200, 900, 420);
+        Skin.Panel(g, panel);
+        Skin.Title(g, "icon_shield", "Désinstaller Far Cry 4 Enhanced", "Le jeu revient à son état d'origine (proxy retiré, patch_hd d'origine remis).", 230, 220);
+        var lines = new List<string>
+        {
+            previous != null ? $"Version installée : {previous.Commit[..Math.Min(7, previous.Commit.Length)]} du {previous.InstalledUtc[..Math.Min(10, previous.InstalledUtc.Length)]}" : "Aucune installation enregistrée (nettoyage seulement).",
+            $"Dossier du jeu : {previous?.GameBin ?? "-"}",
+            $"Composants : {(previous?.Components.Count > 0 ? string.Join(", ", previous.Components) : "-")}",
+        };
+        for (int i = 0; i < lines.Count; i++) Skin.Label(g, lines[i], new RectangleF(236, 284 + i * 24, 820, 24), 13.5f, Skin.Text, ellipsis: true);
+        var check = new RectangleF(232, 360, 820, 28);
+        bool hover = Hit(check, () => purge = !purge, !running && !finished);
+        Skin.Draw(g, purge ? "icon_checkbox_on" : "icon_checkbox_off", 236, 362, 22);
+        Skin.Label(g, "Supprimer aussi mes réglages du menu Enhanced, les journaux et les copies de mods importées", new RectangleF(268, 360, 790, 28), 13.5f, hover ? Skin.Gold : Skin.Text, vcenter: true);
+        Skin.Progress(g, new RectangleF(236, 400, 810, 22), progress);
+        var box = new RectangleF(236, 432, 810, 110);
+        Skin.Box(g, box, false, Color.FromArgb(200, 12, 10, 9));
+        var shown = log.Skip(Math.Max(0, log.Count - 5)).ToList();
+        for (int i = 0; i < shown.Count; i++) Skin.Label(g, shown[i], new RectangleF(248, 438 + i * 20, 790, 20), 12, Skin.Text, ellipsis: true);
+        if (status.Length > 0) Skin.Label(g, status, new RectangleF(236, 548, 810, 56), 13, failed ? Skin.Red : Skin.Green, FontStyle.Bold);
+        Skin.Draw(g, "divider_lotus", 440, 650, 400);
+        var button = new RectangleF(490, 646, 300, 58);
+        if (finished) Skin.RedButton(g, button, "Fermer", Hit(button, Close));
+        else Skin.RedButton(g, button, "Désinstaller", Hit(button, StartUninstall, !running), !running);
+    }
+
+    // ------------------------------------------------------------------ screenshots (CI)
+    /// <summary>Renders every page at 1920x1080 (150 %) with sample values, for review without Windows UI.</summary>
+    public static void RenderScreenshots(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        using var form = new SetupForm(false) { offscreen = true, scale = 1.5f };
+        form.o.GameBin = @"C:\Game\Far Cry 4\bin";
+        form.o.GoldenPath = @"C:\Users\Joueur\Desktop\FC4GoldenPath_1.48.zip";
+        form.o.ImprovedGraphics = @"C:\Users\Joueur\Desktop\Improved Graphics-115-1-1.zip";
+        form.o.NvidiaDir = @"C:\Users\Joueur\Desktop\GAME\app\dlss\streamline-runtime new";
+        foreach (var (key, value) in new[] { ("game", form.o.GameBin), ("golden", form.o.GoldenPath), ("graphics", form.o.ImprovedGraphics), ("nvidia", form.o.NvidiaDir), ("nvidia3", form.o.NvidiaDir) })
+            form.boxes[key].Text = value;
+        form.scannedDir = form.o.NvidiaDir;
+        form.scan = NvidiaScan.Run(form.o.NvidiaDir, form.build);
+        void Shot(string name)
+        {
+            using var bmp = new Bitmap(1920, 1080);
+            using var g = Graphics.FromImage(bmp);
+            Skin.Setup(g);
+            g.ScaleTransform(1.5f, 1.5f);
+            form.hits.Clear();
+            form.PaintAll(g);
+            bmp.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
+        }
+        for (int i = 0; i < 4; i++) { form.step = i; form.reached = i; if (i == 3) { form.checks = Installer.Check(form.o, form.build, form.scan, form.paths, out var b); form.blocking = b; } Shot($"0{i + 1}-{TabTitles[i]}"); }
+        form.step = 4; form.reached = 4; form.running = true; form.progress = 0.62; form.current = "Copie de Frame Generation (Streamline)";
+        form.log.AddRange(new[] { "[14:27:09] Préparation du dossier du mod", "[14:27:10] Copie de DLSS (nvngx_dlss.dll)", "[14:27:12] Copie de Reflex 2 (nvngx_latewarp.dll)", "[14:27:15] Copie de la version NR / Hybride", "[14:27:19] Copie de Frame Generation (Streamline)" });
+        form.status = "Installation en cours... Veuillez patienter.";
+        Shot("05-Installation");
+        form.running = false; form.finished = true; form.step = 5;
+        form.result = new List<string> { "DLSS / DLAA", "Frame Generation", "Neural Rendering", "Reflex 2 / Frame Warp", "Textures et arbres HD" };
+        Shot("06-Terminee");
+        using var un = new SetupForm(true) { offscreen = true, scale = 1.5f };
+        using (var bmp = new Bitmap(1920, 1080))
+        using (var g = Graphics.FromImage(bmp))
+        {
+            Skin.Setup(g);
+            g.ScaleTransform(1.5f, 1.5f);
+            un.PaintAll(g);
+            bmp.Save(Path.Combine(folder, "07-Desinstallation.png"), ImageFormat.Png);
+        }
+    }
+}
