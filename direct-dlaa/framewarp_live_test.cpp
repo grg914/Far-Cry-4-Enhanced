@@ -159,6 +159,69 @@ int main() {
         check(jumps == 0, "shown late turn never jumps by more than two frames' counts");
         check(pr.state().corrections > 0 && pr.state().dropped == 0, "drift followed, not dropped");
     }
+    // Pass 303: aiming narrows the zoom and halves the turn per count. Hip
+    // fire keeps its exact k, the aimed zoom gets its own, no warp while the
+    // zoom changes, and a zoom seen before warps again from the next still
+    // moment (no new measure needed).
+    {
+        Predictor pr; InputTotals t{};
+        const double kHip = -0.0011, kAim = -0.00045, fHip = 1.0, fAim = 1.9;
+        double yaw = 0, carry = 0, k = kHip, f = fHip;
+        seed(21);
+        int wrong = 0, duringZoom = 0, aimMoving = 0, aimWarped = 0, hipBackFrame = -1;
+        for (int frame = 0; frame < 3000; ++frame) {
+            // 0..799 hip, 800..809 zoom in, 810..1599 aimed, 1600..1609 zoom out, then hip, then aim again from 2400.
+            const int ph = frame < 800 ? 0 : frame < 810 ? 1 : frame < 1600 ? 2 : frame < 1610 ? 3 : frame < 2400 ? 0 : frame < 2410 ? 1 : 2;
+            const bool zooming = ph == 1 || ph == 3;
+            if (ph == 1) f += (fAim - fHip) / 10; else if (ph == 3) f -= (fAim - fHip) / 10;
+            // The game takes the new turn speed when the zoom starts; the hand keeps moving.
+            if (ph == 1 || ph == 2) k = kAim; else k = kHip;
+            if (ph == 2) f = fAim; else if (ph == 0) f = fHip;
+            const bool rest = frame % 40 >= 34;
+            const long long dx = rest ? 0 : ((frame / 40) % 2 ? -1 : 1) * (15 + rnd() % 21 - 10);
+            t.x[0] += dx;
+            yaw += k * carry; carry = 0;
+            if (rnd() % 2 == 0) yaw += k * double(dx); else carry = double(dx);
+            const Mat4 v = rotateView(v0, 2, yaw, 0);
+            pr.present(t, &v, f);
+            double ly = 0, lp = 0;
+            const bool ok = pr.late(ly, lp);
+            if (zooming && ok) ++duringZoom;
+            if (ok && frame > 400 && !zooming && !near(ly, k * carry, 1e-6)) ++wrong;
+            if (frame >= 2410 && dx) { ++aimMoving; if (ok) ++aimWarped; }
+            if (frame >= 1610 && frame < 2400 && hipBackFrame < 0 && ok && dx) hipBackFrame = frame;
+            if (std::getenv("FWDBG") && ok && frame > 400 && !zooming && !near(ly, k * carry, 1e-6)) std::printf("zoom wrong f=%d ly=%.7f exp=%.7f\n", frame, ly, k * carry);
+        }
+        check(duringZoom == 0, "no warp while the zoom changes");
+        check(wrong == 0, "aimed and hip-fire late turns use their own k");
+        check(hipBackFrame >= 1610 && hipBackFrame <= 1640, "hip fire warps again from the first still moment after aiming");
+        check(aimWarped > aimMoving * 9 / 10, "second aim warps at once with its own k");
+        check(pr.state().zoomChanges == 3 && near(pr.state().focal, fAim, 1e-6), "zoom changes counted");
+    }
+    // Pass 303: the player doubles the sensitivity in the options. The warp
+    // must not stay off (measures far from k used to be rejected forever):
+    // two agreeing measures replace k, then late turns are exact again.
+    {
+        Predictor pr; InputTotals t{};
+        double k = -0.0011, yaw = 0, carry = 0;
+        seed(31);
+        int wrongAfter = 0, moving = 0, warped = 0;
+        for (int frame = 0; frame < 2400; ++frame) {
+            if (frame == 800) k *= 2.0;
+            const bool rest = frame % 40 >= 34;
+            const long long dx = rest ? 0 : ((frame / 40) % 2 ? -1 : 1) * (15 + rnd() % 21 - 10);
+            t.x[0] += dx;
+            yaw += k * carry; carry = 0;
+            if (rnd() % 2 == 0) yaw += k * double(dx); else carry = double(dx);
+            const Mat4 v = rotateView(v0, 2, yaw, 0);
+            pr.present(t, &v, 1.0);
+            double ly = 0, lp = 0;
+            const bool ok = pr.late(ly, lp);
+            if (frame >= 1200 && dx) { ++moving; if (ok) ++warped; if (ok && !near(ly, k * carry, 1e-6)) ++wrongAfter; }
+        }
+        check(pr.state().sensitivityChanges == 1 && near(pr.state().kYaw, -0.0022, 1e-6), "new sensitivity measured");
+        check(warped > moving * 9 / 10 && wrongAfter == 0, "warp exact again after a sensitivity change");
+    }
     // Camera holds every count at Present (single-threaded game): nothing late.
     {
         Predictor pr; InputTotals t{}; double yaw = 0;
