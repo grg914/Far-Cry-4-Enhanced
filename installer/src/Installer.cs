@@ -342,8 +342,10 @@ public sealed class Installer
         if (!OperatingSystem.IsWindows()) return;
         using var key = Registry.CurrentUser.CreateSubKey(UninstallKey);
         key.SetValue("DisplayName", "Far Cry 4 Enhanced");
-        key.SetValue("DisplayVersion", build.ShortCommit);
-        key.SetValue("Publisher", "Far Cry 4 Enhanced (mod)");
+        // Windows "Apps" line: author only (owner's choice); the build commit stays in Comments and install.json.
+        key.DeleteValue("DisplayVersion", false);
+        key.SetValue("Publisher", "grg914");
+        key.SetValue("Comments", "Far Cry 4 Enhanced (mod), build " + build.ShortCommit);
         key.SetValue("DisplayIcon", paths.Uninstaller);
         key.SetValue("InstallLocation", paths.App);
         key.SetValue("UninstallString", $"\"{paths.Uninstaller}\" --uninstall");
