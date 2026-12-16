@@ -1632,3 +1632,23 @@ DLAA), and `inPlay()` needs that camera in the last 1.5 s. Should the
 camera never be found, published frames alone count again after 3 minutes
 of them (log `menu_play_rule camera=never fallback=published_frames`).
 `menu_scan_state` lines end with `camera=` (camera found once since start).
+
+## Pass 300 — locks shown live, reason in the name, Frame Warp F7 test (2026-12-16)
+
+Owner: with HDR switched on, "luminosité HDR" stayed greyed, and a locked
+row's reason is never seen (a locked row cannot be selected, so its
+description does not show).
+
+- The reason now goes in the row's name: `[INDISPONIBLE : <raison>] <nom>`
+  (`[UNAVAILABLE: <reason>] <name>` in English).
+- When an applied change locks or unlocks another row, the Enhanced page is
+  built again right after the Apply (`menu_relock rebuild`), with the game's
+  own handler 0xf9a770 (it only reads the page; the tile click does the
+  same).
+
+Frame Warp, trial 17:01 (Pass 298 trace): `fwt` shows the predicted late
+turn equal to the next frame's camera turn on every traced frame (lag 1,
+k = -0.000592 rad/count, trusted). The prediction is right, yet the owner
+sees jerks with the warp on only, so the turn given to NGX is checked in
+game: F7 cycles 1 normal / 2 opposite sign / 3 half / 0 the pass with no
+turn; the counter shows the digit after F7, log `framewarp_variant v=`.
