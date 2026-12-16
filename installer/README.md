@@ -4,6 +4,8 @@ Un seul `.exe` autonome (WinForms .NET 10, runtime inclus, environ 50 Mo) qui in
 L'interface reprend les maquettes du propriétaire (packs « Pack graphique 4K » et « Fenêtres 4K ») :
 01 Emplacements, 02 Composants, 03 DLL NVIDIA, 04 Vérification, 05 Installation, puis « Installation terminée ».
 Bouton « Soutenir sur Ko-fi » en haut à droite (https://ko-fi.com/grg914).
+Quand le mod est déjà installé, un bouton « Désinstaller » sous Ko-fi ouvre directement la page de désinstallation
+(et « Installation » pour revenir).
 Langue : boutons FR / EN dans l'en-tête, à gauche de Ko-fi. Au premier lancement, la langue de Windows
 (français si Windows est en français, sinon anglais), ensuite le dernier choix (gardé dans `install.json`,
 repris par la désinstallation). `--lang fr|en` force la langue ; en mode silencieux, champ `Language` du fichier `--config`.
