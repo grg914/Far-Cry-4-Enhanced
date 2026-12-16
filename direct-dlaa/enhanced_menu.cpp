@@ -1911,7 +1911,8 @@ DWORD WINAPI scanThread(void*) {
             lastState = cls;
             if (stateLogs < 60) {
                 ++stateLogs;
-                logLine("menu_scan_state %s round=%u play=%d lite=%d", cls == 0 ? "fast" : cls == 1 ? "catch_up" : "slow", round, play ? 1 : 0, lite ? 1 : 0);
+                logLine("menu_scan_state %s round=%u play=%d lite=%d camera=%d", cls == 0 ? "fast" : cls == 1 ? "catch_up" : "slow", round, play ? 1 : 0, lite ? 1 : 0,
+                    fc4direct::cameraEverSeen() ? 1 : 0);
             }
         }
         bool full = false;

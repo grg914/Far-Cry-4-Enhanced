@@ -1613,3 +1613,22 @@ the remaining cause needs to be seen frame by frame. New log lines:
   predicted late turn, `out=` what is shown, then the predictor's flag
   (N no camera, S still, D dropped, C corrected, W pending, U not anchored)
   and T when trusted. Angles in mrad.
+
+## Pass 299 — "Paramètres avancés" tile in the main menu (2026-12-16)
+
+Owner, Pass 298 trial: the tile did nothing again. Every log of the day
+shows the same thing: the main menu draws its 3D scene through DLSS at
+~125 fps (7.8 ms a frame), above the 2.5 ms of the menu frame cap, so
+Pass 295's rule (`inPlay()` false while the cap is on) never applied
+there. The scanner went slow (`menu_scan_state slow play=1`) and found the
+main menu's page object only by chance; the tile worked in the pause menu
+(cap on) only.
+
+The Frame Warp counters gave the signal: `no_camera` grew on every main
+menu frame and never in play. The game camera (upload bound at VS b0 with
+the main depth) is now tracked for everyone (`CameraWatch`, every frame
+with DLSS upscaling, Frame Warp or frame generation, one frame in 8 with
+DLAA), and `inPlay()` needs that camera in the last 1.5 s. Should the
+camera never be found, published frames alone count again after 3 minutes
+of them (log `menu_play_rule camera=never fallback=published_frames`).
+`menu_scan_state` lines end with `camera=` (camera found once since start).
