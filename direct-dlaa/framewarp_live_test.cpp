@@ -65,6 +65,11 @@ int main() {
         for (unsigned i = 0; i < 16; ++i) ok &= c.view[i] == v[i];
         ok &= c.proj[11] == -1.f && c.proj[14] > 0.f && c.proj[0] > 0.f;
         check(ok, "decoded matrices");
+        // Pass 304: weapon threshold = the depth 1 m away (depth = n / d with n = 0.1 here, ~0.1).
+        const auto depthOf = [&](double d) { return (c.proj[14] - c.proj[10] * d) / d; };
+        const float near1m = depthAtDistance(c.proj, 1.0f);
+        check(std::abs(near1m - depthOf(1.0)) < 1e-6 && depthOf(0.5) > near1m && depthOf(2.0) < near1m && std::abs(near1m - 0.1f) < 1e-3, "weapon depth threshold at 1 m");
+        check(depthAtDistance(c.proj, 0.05f) == 0.f && depthAtDistance(Mat4{}, 1.0f) == 0.f, "no threshold inside the near plane or without a projection");
         auto bad = w; bad[134] = 1.f; // proj[11] (m[2][3] at 120 + 4*3 + 2)
         check(!decodeCamera(bad.data(), 240, c), "refuse non reverse-Z");
         bad = w; bad[208] = 3840.5f;

@@ -86,6 +86,38 @@ int main() {
             if (!near1(outBgra[i], e[2]) || !near1(outBgra[i + 1], e[1]) || !near1(outBgra[i + 2], e[0]) || outBgra[i + 3] != 255) ++bad;
         }
     if (bad) { std::printf("framewarp pass: %u wrong values\n", bad); return 9; }
+    // Pass 304: depth >= 0.9 (the bottom rows here) is the weapon: it joins
+    // the unwarped layer (grown like the HUD) and the scene under it takes
+    // the colour of the nearest farther pixel, G past the weapon's edge.
+    {
+        const auto vm = [](int x, int y) {
+            if (x < 0 || y < 0 || x >= int(W) || y >= int(H)) return false;
+            const UINT i = UINT(y / 2) * DW + UINT(x / 2);
+            return float(i) / float(DW * DH) >= 0.9f;
+        };
+        // The publish above wrote the back buffer: the game's final picture again.
+        c->UpdateSubresource(back.Get(), 0, nullptr, rgba.data(), W * 4, 0);
+        c1->SwapDeviceContextState(pass.scratch(), old.ReleaseAndGetAddressOf());
+        const HRESULT split2 = pass.split(c.Get(), back.Get(), bd, depthSrv.Get(), DW, DH, 0.9f);
+        c1->ClearState(); c1->SwapDeviceContextState(old.Get(), nullptr);
+        if (FAILED(split2) || !readback(d.Get(), c.Get(), pass.scene(), 4, scene) || !readback(d.Get(), c.Get(), pass.ui(), 4, ui)) return 10;
+        const int g = fc4fw::kUiGrow;
+        unsigned vmBad = 0, inLayer = 0;
+        for (int y = 0; y < int(H); ++y)
+            for (int x = 0; x < int(W); ++x) {
+                bool grownVm = false;
+                for (int dy = -g; dy <= g; ++dy) for (int dx = -g; dx <= g; ++dx) grownVm |= vm(x + dx, y + dy);
+                const UINT i = (UINT(y) * W + UINT(x)) * 4;
+                const unsigned char alpha = grownVm || grown(UINT(x), UINT(y)) ? 255 : 0;
+                if (ui[i + 3] != alpha || ui[i] != rgba[i] || ui[i + 1] != rgba[i + 1] || ui[i + 2] != rgba[i + 2]) ++vmBad;
+                if (grownVm) ++inLayer;
+                else if (scene[i] != bgra[i + 2] || scene[i + 1] != bgra[i + 1] || scene[i + 2] != bgra[i]) ++vmBad; // world untouched
+            }
+        // (40,35): every direction is weapon or edge except up: first farther pixel 6 up (y 29), colour from y 27.
+        const UINT in = (35 * W + 40) * 4, from = (27 * W + 40) * 4;
+        if (scene[in] != bgra[from + 2] || scene[in + 1] != bgra[from + 1] || scene[in + 2] != bgra[from]) ++vmBad;
+        if (vmBad || !inLayer) { std::printf("framewarp weapon layer: %u wrong values (%u pixels in layer)\n", vmBad, inLayer); return 12; }
+    }
     std::printf("warp_framewarp_pass ok\n");
     return 0;
 }

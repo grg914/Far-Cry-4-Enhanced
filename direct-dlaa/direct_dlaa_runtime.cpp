@@ -4927,7 +4927,9 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
         ComPtr<ID3DDeviceContextState> old;
         c1->SwapDeviceContextState(fw.pass.scratch(), old.GetAddressOf());
         c1->ClearState();
-        if (SUCCEEDED(fw.pass.split(c, back.Get(), bd, fw.depthSrv.Get(), dd.Width, dd.Height))) {
+        // Pass 304: the weapon (nearer than kViewmodelMeters) stays unwarped.
+        const float nearDepth = fc4fw::depthAtDistance(gCam.frameCam.proj, fc4fw::kViewmodelMeters);
+        if (SUCCEEDED(fw.pass.split(c, back.Get(), bd, fw.depthSrv.Get(), dd.Width, dd.Height, nearDepth))) {
             fc4warp::Inputs<ID3D11Texture2D> in{};
             in.scene = fw.pass.scene(); in.ui = fw.pass.ui(); in.depth = fw.pass.depth(); in.motion = fw.pass.motion(); in.output = fw.pass.output();
             in.targetView = targetView.data(); in.targetProjection = targetProj.data();

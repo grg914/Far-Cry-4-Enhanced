@@ -34,38 +34,70 @@ inline bool srgbFormat(DXGI_FORMAT f) noexcept { return f == DXGI_FORMAT_R8G8B8A
 // colour are HUD too), and the publish step lays the HUD over the warped
 // picture itself (the warp's output was not seen to hold the HUD).
 constexpr int kUiGrow = 2;
+// Pass 304 (2026-12-16 trial 18:2x: "slight jerks without aiming, as if the
+// weapon caught while the picture moves"): the first-person weapon is part
+// of the scene, so the warp moved it by the late turn and the next frame put
+// it back: it shook while the world turned smoothly. Pixels nearer than
+// kViewmodelMeters (depth at or above the threshold) now go to the unwarped
+// layer like the HUD, and the scene under them is filled with the nearest
+// farther pixel (up to REACH = 48 pixels along x or y), so the warp shifts
+// world colour, not a copy of the weapon, into the strip beside it.
+constexpr float kViewmodelMeters = 1.0f;
 constexpr char kFrameWarpSplit[] = R"(
 Texture2D<float4> Final : register(t0);
 Texture2D<float4> Hudless : register(t1);
 Texture2D<float> Depth : register(t2);
-cbuffer P : register(b0) { uint W, H, DW, DH; float Lo, Tol, Pad0, Pad1; };
+cbuffer P : register(b0) { uint W, H, DW, DH; float Lo, Tol, Near, Pad1; };
 RWTexture2D<unorm float4> Scene : register(u0);
 RWTexture2D<unorm float4> Ui : register(u1);
 RWTexture2D<float> DepthOut : register(u2);
 #define G 2
 #define T (8 + 2 * G)
+#define REACH 48
+#define STEP 3
 groupshared float sA[T * T];
+groupshared float sV[T * T];
+float depthAt(int2 p) {
+    uint2 dp = min(uint2((float2(p) + 0.5) * float2(DW, DH) / float2(W, H)), uint2(DW - 1, DH - 1));
+    return Depth.Load(int3(dp, 0));
+}
+// Reverse-Z: nearer is larger. Near = 0: no viewmodel layer.
+bool viewmodel(int2 p) { return Near > 0 && depthAt(p) >= Near; }
 [numthreads(8, 8, 1)] void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, uint3 id : SV_DispatchThreadID) {
     const int2 base = int2(gid.xy) * 8 - G;
     for (uint i = tid.y * 8 + tid.x; i < T * T; i += 64) {
         const int2 p = base + int2(i % T, i / T);
-        float a = 0;
+        float a = 0, v = 0;
         if (p.x >= 0 && p.y >= 0 && p.x < int(W) && p.y < int(H)) {
             float3 d3 = abs(Final.Load(int3(p, 0)).rgb - Hudless.Load(int3(p, 0)).rgb);
             a = smoothstep(Lo, Tol, max(d3.r, max(d3.g, d3.b)));
+            v = viewmodel(p) ? 1 : 0;
         }
-        sA[i] = a;
+        sA[i] = a; sV[i] = v;
     }
     GroupMemoryBarrierWithGroupSync();
     if (id.x >= W || id.y >= H) return;
-    float a = 0;
-    [unroll] for (int y = 0; y <= 2 * G; ++y) [unroll] for (int x = 0; x <= 2 * G; ++x) a = max(a, sA[(tid.y + y) * T + tid.x + x]);
+    float a = 0, v = 0;
+    [unroll] for (int y = 0; y <= 2 * G; ++y) [unroll] for (int x = 0; x <= 2 * G; ++x) { const uint k = (tid.y + y) * T + tid.x + x; a = max(a, sA[k]); v = max(v, sV[k]); }
     float3 f = Final.Load(int3(id.xy, 0)).rgb;
     float3 s = Hudless.Load(int3(id.xy, 0)).rgb;
+    if (v > 0) {
+        // Nearest farther pixel along the four axes; its colour is taken G
+        // pixels further out, past the grown edge of the weapon layer.
+        const int2 dirs[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
+        const int2 hi = int2(W, H) - 1;
+        int best = REACH + 1;
+        for (int d = 0; d < 4; ++d)
+            for (int r = STEP; r < best; r += STEP) {
+                const int2 q = int2(id.xy) + dirs[d] * r;
+                if (any(q < 0) || any(q > hi)) break;
+                if (!viewmodel(q)) { best = r; s = Hudless.Load(int3(clamp(q + dirs[d] * G, int2(0, 0), hi), 0)).rgb; break; }
+            }
+        a = 1; // the weapon stays where the game drew it
+    }
     Scene[id.xy] = float4(s, 1);
     Ui[id.xy] = float4(f, a);
-    uint2 dp = min(uint2((float2(id.xy) + 0.5) * float2(DW, DH) / float2(W, H)), uint2(DW - 1, DH - 1));
-    DepthOut[id.xy] = Depth.Load(int3(dp, 0));
+    DepthOut[id.xy] = depthAt(int2(id.xy));
 }
 )";
 constexpr char kFrameWarpBlitVs[] = R"(
@@ -143,13 +175,14 @@ public:
         return S_OK;
     }
     // Inside the caller's scratch state: back buffer -> scene / UI / depth.
-    HRESULT split(ID3D11DeviceContext* c, ID3D11Texture2D* back, const D3D11_TEXTURE2D_DESC& bd, ID3D11ShaderResourceView* depthSrv, UINT depthW, UINT depthH) noexcept {
+    // nearDepth (Pass 304): depth at or above which a pixel is the weapon (0: none).
+    HRESULT split(ID3D11DeviceContext* c, ID3D11Texture2D* back, const D3D11_TEXTURE2D_DESC& bd, ID3D11ShaderResourceView* depthSrv, UINT depthW, UINT depthH, float nearDepth = 0) noexcept {
         if (!device_ || !c || !back || !depthSrv || !hudlessSrv_ || !output_ || !depthW || !depthH) return E_INVALIDARG;
         if (bd.Width != width_ || bd.Height != height_ || hudlessDesc_.Width != width_ || hudlessDesc_.Height != height_) return E_INVALIDARG;
         if (!ensureCopy(final_, finalSrv_, finalDesc_, bd)) return E_FAIL;
         c->CopyResource(final_.Get(), back);
         if (!motionCleared_) { const FLOAT zero[4]{}; c->ClearUnorderedAccessViewFloat(motionUav_.Get(), zero); motionCleared_ = true; }
-        struct alignas(16) P { UINT w, h, dw, dh; float lo, tol, p0, p1; } p{width_, height_, depthW, depthH, 1.5f / 255.f, 3.5f / 255.f, 0, 0}; // a 1-step difference (rounding) is scene
+        struct alignas(16) P { UINT w, h, dw, dh; float lo, tol, p0, p1; } p{width_, height_, depthW, depthH, 1.5f / 255.f, 3.5f / 255.f, nearDepth, 0}; // a 1-step difference (rounding) is scene
         c->UpdateSubresource(params_.Get(), 0, nullptr, &p, 0, 0);
         ID3D11ShaderResourceView* srv[3]{finalSrv_.Get(), hudlessSrv_.Get(), depthSrv};
         ID3D11UnorderedAccessView* uav[3]{sceneUav_.Get(), uiUav_.Get(), depthUav_.Get()};
