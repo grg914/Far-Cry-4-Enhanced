@@ -125,8 +125,29 @@ public sealed class SetupForm : Form
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
         scale = Math.Min(dpi / 96f, Math.Min(area.Width * 0.96f / LW, area.Height * 0.96f / LH));
         ClientSize = new Size((int)(LW * scale), (int)(LH * scale));
+        RoundCorners();
         PlaceBoxes();
         Invalidate();
+    }
+
+    // Rounded window corners: Windows 11 draws them smooth (DWM); on Windows 10
+    // the window is cut to a rounded region instead.
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+    bool dwmCorners;
+
+    void RoundCorners()
+    {
+        if (!IsHandleCreated) return;
+        if (!dwmCorners)
+        {
+            int round = 2; // DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2
+            try { dwmCorners = DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int)) == 0; } catch { }
+        }
+        if (dwmCorners) return;
+        using var path = Skin.Round(new RectangleF(0, 0, ClientSize.Width, ClientSize.Height), 12 * scale);
+        var old = Region;
+        Region = new Region(path);
+        old?.Dispose();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -653,6 +674,7 @@ public sealed class SetupForm : Form
             using var g = Graphics.FromImage(bmp);
             Skin.Setup(g);
             g.ScaleTransform(1.5f, 1.5f);
+            using (var round = Skin.Round(new RectangleF(0, 0, LW, LH), 8)) g.SetClip(round);
             f.hits.Clear();
             f.PaintAll(g);
             bmp.Save(file, ImageFormat.Png);
