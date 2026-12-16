@@ -9,6 +9,10 @@ namespace {
 int failures = 0;
 void check(bool ok, const char* what) { if (!ok) { std::printf("FAIL %s\n", what); ++failures; } }
 bool near(double a, double b, double eps) { return std::abs(a - b) <= eps; }
+// Same numbers on every compiler (std::rand differs between MSVC and GCC).
+unsigned gSeed = 1;
+void seed(unsigned s) { gSeed = s ? s : 1; }
+int rnd() { gSeed ^= gSeed << 13; gSeed ^= gSeed >> 17; gSeed ^= gSeed << 5; return int(gSeed & 0x7fffffff); }
 // Camera at pos looking along +X, world Z up (FC4's Dunia convention is not assumed: up is learned).
 Mat4 baseView(const double pos[3]) {
     const double c[3][3]{{0, -1, 0}, {0, 0, 1}, {-1, 0, 0}}; // right, up, back
@@ -80,18 +84,20 @@ int main() {
         InputTotals t{};
         const double kYaw = -0.0011, kPitch = 0.0009; // sign and scale unknown to the predictor
         double yaw = 0, pitch = 0, carryX = 0, carryY = 0;
-        std::srand(7);
+        seed(7);
         int warped = 0, moving = 0, wrong = 0;
         for (int frame = 0; frame < 1500; ++frame) {
             // Sweeps one way then the other, the hand stopping in between.
             const bool rest = frame % 40 >= 34;
             const long long sweep = (frame / 40) % 3 == 0 ? 1 : (frame / 40) % 3 == 1 ? -1 : 0;
-            const long long dx = rest ? 0 : sweep * 12 + std::rand() % 41 - 20, dy = rest ? 0 : std::rand() % 41 - 20;
+            // (the pitch stays clear of the game's pitch stop)
+            const long long pull = pitch > 0.4 ? -6 : pitch < -0.4 ? 6 : 0;
+            const long long dx = rest ? 0 : sweep * 12 + rnd() % 41 - 20, dy = rest ? 0 : pull + ((frame / 80) % 2 ? 8 : -8) + rnd() % 41 - 20;
             t.x[0] += dx; t.y[0] += dy;
-            t.x[1] += std::rand() % 3 - 1; // unrelated raw input noise (an overlay)
+            t.x[1] += rnd() % 3 - 1; // unrelated raw input noise (an overlay)
             // Last frame's leftover counts always land now; this frame's land
             // now or next frame.
-            const bool now = std::rand() % 2 == 0;
+            const bool now = rnd() % 2 == 0;
             yaw += kYaw * carryX; pitch += kPitch * carryY; carryX = carryY = 0;
             if (now) { yaw += kYaw * double(dx); pitch += kPitch * double(dy); } else { carryX = double(dx); carryY = double(dy); }
             const Mat4 v = rotateView(v0, 2, yaw, pitch);
@@ -100,7 +106,7 @@ int main() {
             if (frame > 400 && dx) ++moving;
             if (pr.late(ly, lp)) {
                 if (frame > 400 && dx) ++warped;
-                if (frame > 400 && (!near(ly, kYaw * carryX, 1e-6) || !near(lp, kPitch * carryY, 1e-6))) ++wrong;
+                if (frame > 400 && (!near(ly, kYaw * carryX, 1e-6) || !near(lp, kPitch * carryY, 1e-6))) { ++wrong; if (std::getenv("FWDBG")) std::printf("wrong f=%d ly=%.9f exp=%.9f lp=%.9f exp=%.9f pitch=%.4f yaw=%.4f dx=%lld dy=%lld kp=%.7f\n", frame, ly, kYaw * carryX, lp, kPitch * carryY, pitch, yaw, dx, dy, pr.state().kPitch); }
             }
         }
         const auto& s = pr.state();
@@ -121,10 +127,10 @@ int main() {
     // Camera holds every count at Present (single-threaded game): nothing late.
     {
         Predictor pr; InputTotals t{}; double yaw = 0;
-        std::srand(11);
+        seed(11);
         double worst = 0;
         for (int frame = 0; frame < 800; ++frame) {
-            const long long dx = frame % 40 >= 34 ? 0 : std::rand() % 61 - 30;
+            const long long dx = frame % 40 >= 34 ? 0 : rnd() % 61 - 30;
             t.x[0] += dx; yaw += 0.001 * double(dx);
             const Mat4 v = rotateView(v0, 2, yaw, 0);
             pr.present(t, &v);

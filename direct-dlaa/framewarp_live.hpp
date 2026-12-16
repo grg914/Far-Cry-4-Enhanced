@@ -212,7 +212,9 @@ private:
         double rx = 0, ry = 0;
         for (int k = 0; k < 3; ++k) { rx += std::abs(cx_[s][k]); ry += std::abs(cy_[s][k]); }
         if (std::abs(py) > std::abs(kYaw()) * rx + 2e-3) { anchored_ = false; ++state_.dropped; return; }
-        if (std::abs(angles_.pitch) >= kPitchLimit || std::abs(pp) > std::abs(kPitch()) * ry + 2e-3) pp = 0;
+        // No pitch warp before an exact pitch factor (the frame-by-frame fit
+        // is biased), near the pitch stop, or when the pitch does not follow.
+        if (!pitchCal_ || std::abs(angles_.pitch) >= kPitchLimit || std::abs(pp) > std::abs(kPitch()) * ry + 2e-3) pp = 0;
         pendYaw_ = py; pendPitch_ = pp; pendOk_ = true;
     }
     void finish() noexcept {
