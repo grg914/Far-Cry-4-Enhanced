@@ -587,6 +587,11 @@ struct Render {
     ComPtr<ID3D11Texture2D> fullDepth; ComPtr<ID3D11DepthStencilView> fullDsv; DXGI_FORMAT fullDsvFormat{};
     bool fullDepthDirty{true}; unsigned bindLines{};
     bool standInBound{}, fullDepthTouched{}; // Pass 291: stand-in bound now / written by a draw since its fill
+    // Pass 302: the stand-in's source depth is bound now (scene passes). It
+    // goes stale at the first draw that can write it, not at the bind: the
+    // passes that only test depth no longer force a 4K refill.
+    bool sourceBound{};
+    unsigned depthStandInFills{}, depthTwinFills{}, depthReuses{}, gpuDepthStandIn{}, gpuDepthTwin{}, gpuDepthReuse{};
     // DLSS Quality, after the anchor: the rest of the frame (compose, post,
     // interface) runs on full-size twins of the render-scale textures.
     struct Twin { ComPtr<ID3D11Resource> game; ComPtr<ID3D11Texture2D> tex; ComPtr<ID3D11DepthStencilView> fillDsv; uint64_t frame{~0ull}, preFrame{~0ull}, preGen{}; bool written{}, depth{}; };
@@ -1833,8 +1838,9 @@ ID3D11DepthStencilView* depthFor(ID3D11DeviceContext* c, UINT n, ID3D11RenderTar
     for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT && !first; ++i) first = rtv[i];
     ComPtr<ID3D11Resource> rr; UINT rw = 0, rh = 0; bool rm = false;
     if (!first || !realSizeOf(first, rr, rw, rh, rm) || (rw == dw && rh == dh)) { // the scene depth itself
-        gR->fullDepthDirty = true;
-        if (gR->fullDepth) dropStencil(gR->fullDepth.Get()); // refilled, with its stencil, before its next use
+        // Pass 302: stale only once a draw can write it (sourceWriteCheck).
+        if (dr.Get() == gR->fullDepthSource) gR->sourceBound = true;
+        else { gR->fullDepthDirty = true; if (gR->fullDepth) dropStencil(gR->fullDepth.Get()); }
         return dsv;
     }
     D3D11_DEPTH_STENCIL_VIEW_DESC vd{}; dsv->GetDesc(&vd);
@@ -1861,7 +1867,7 @@ ID3D11DepthStencilView* depthFor(ID3D11DeviceContext* c, UINT n, ID3D11RenderTar
     if (fd.Width != rw || fd.Height != rh) { gR->fullDepthSource = nullptr; return nullptr; } // target size changed: rebuilt next time
     if (gR->fullDepthDirty) {
         if (!upscaleDepth(c, dr.Get(), f.srv, gR->fullDsv.Get(), rw, rh)) return nullptr;
-        gR->fullDepthDirty = false; gR->fullDepthTouched = false;
+        gR->fullDepthDirty = false; gR->fullDepthTouched = false; ++gR->depthStandInFills;
     }
     gR->standInBound = true;
     return gR->fullDsv.Get();
@@ -1957,8 +1963,8 @@ void fillTwin(ID3D11DeviceContext* c, Render::Twin& t, bool force = false) noexc
     SegScope seg(gR->fullPhase ? segFillPost : segFillFull);
     if (t.depth) {
         D3D11_TEXTURE2D_DESC d{}; realDesc(t.tex.Get(), &d); DepthFormats f{};
-        if (reuseStandIn(c, t, d)) return;
-        if (depthFromTexture(d.Format, f)) upscaleDepth(c, t.game.Get(), f.srv, t.fillDsv.Get(), d.Width, d.Height);
+        if (reuseStandIn(c, t, d)) { ++gR->depthReuses; return; }
+        if (depthFromTexture(d.Format, f) && upscaleDepth(c, t.game.Get(), f.srv, t.fillDsv.Get(), d.Width, d.Height)) ++gR->depthTwinFills;
     } else {
         scaledCopy(c, t.tex.Get(), 0, 0, 0, t.game.Get(), 0, nullptr, false);
     }
@@ -2083,7 +2089,7 @@ void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStenci
 void subresDraw() noexcept;
 void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) {
     CpuHook cpu(cpuBind);
-    if (gR && onRender(c)) gR->standInBound = false; // depthFor sets it again (Pass 291)
+    if (gR && onRender(c)) gR->standInBound = gR->sourceBound = false; // depthFor sets them again (Pass 291, 302)
     if (gCfg.subres && onRender(c)) subresTargets(n, rtv, dsv);
     if (gCfg.quality && gR && gR->fullPhase && onRender(c) && n <= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) {
         ID3D11RenderTargetView* m[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{}; ID3D11DepthStencilView* md = nullptr;
@@ -2109,7 +2115,7 @@ void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT 
     ID3D11RenderTargetView* const* targets = rtv;
     if (gCfg.subres && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL && onRender(c)) subresTargets(n, rtv, dsv);
     if (gCfg.quality && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL && onRender(c)) {
-        gR->standInBound = false; // depthFor sets it again (Pass 291)
+        gR->standInBound = gR->sourceBound = false; // depthFor sets them again (Pass 291, 302)
         if (gR->fullPhase && n <= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) { mapTargets(c, n, rtv, dsv, m, &bound); targets = m; }
         else bound = depthFor(c, n, rtv, dsv);
     }
@@ -2364,6 +2370,8 @@ void STDMETHODCALLTYPE hkExecuteCommandList(ID3D11DeviceContext* c, ID3D11Comman
     if (!gR || c != gR->ctx.Get()) return;
     gCmdLists.fetch_add(1, std::memory_order_relaxed);
     gR->fullDepthTouched = true; // Pass 291: recorded work may write the source depth, no stand-in reuse
+    gR->fullDepthDirty = true; gR->sourceBound = false; // Pass 302: nor an up-to-date stand-in
+    if (gR->fullDepth) dropStencil(gR->fullDepth.Get());
     if (!restore) forgetBoundState(c);
 }
 void STDMETHODCALLTYPE hkPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
@@ -3623,6 +3631,19 @@ void swapScaledConstants() noexcept;
 void stencilForDraw() noexcept;
 // Pass 291: a draw that may write depth or stencil into the stand-in makes it
 // differ from the scaled-up source: the twin then gets its own fill again.
+bool depthStateWrites() noexcept {
+    ComPtr<ID3D11DepthStencilState> state; UINT ref = 0;
+    gR->ctx->OMGetDepthStencilState(state.GetAddressOf(), &ref);
+    if (!state) return true; // default state writes depth
+    D3D11_DEPTH_STENCIL_DESC d{}; state->GetDesc(&d);
+    return (d.DepthEnable && d.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO) || (d.StencilEnable && d.StencilWriteMask);
+}
+// Pass 302: a draw that can write the bound source depth makes the stand-in stale.
+void sourceWriteCheck() noexcept {
+    if (!depthStateWrites()) return;
+    gR->fullDepthDirty = true; gR->sourceBound = false;
+    if (gR->fullDepth) dropStencil(gR->fullDepth.Get()); // refilled, with its stencil, before its next use
+}
 void standInWriteCheck() noexcept {
     ComPtr<ID3D11DepthStencilState> state; UINT ref = 0;
     gR->ctx->OMGetDepthStencilState(state.GetAddressOf(), &ref);
@@ -3639,6 +3660,7 @@ void beforeDraw() noexcept {
     if (gCfg.subres) subresDraw();
     if (!gR->stencilPending.empty()) stencilForDraw();
     if (gR->standInBound && !gR->fullDepthTouched) standInWriteCheck(); // Pass 291
+    if (gR->sourceBound && !gR->fullDepthDirty) sourceWriteCheck();     // Pass 302
     roleDraw();
     if (!gR->fullPhase && gR->targetScaled && gR->sceneStarted) swapScaledConstants();
     if (gR->fullPhase) swapPublishedScene();
@@ -4265,6 +4287,7 @@ void gpuOnPresent() noexcept {
         gR->gpuSampling = false; gR->gpuPending = true;
         gR->gpuFillsCompute = gR->fillsCompute; gR->gpuFillsPost = gR->fillsPost; gR->gpuFillsSmall = gR->fillsSmall;
         gR->gpuStencilCopies = gR->stencilCopies; gR->gpuStencilSkipped = gR->stencilSkipped;
+        gR->gpuDepthStandIn = gR->depthStandInFills; gR->gpuDepthTwin = gR->depthTwinFills; gR->gpuDepthReuse = gR->depthReuses;
         // Pass 238: CPU side of the same frame, known at once.
         if (gR->frequency.QuadPart) {
             const double f = 1000.0 / double(gR->frequency.QuadPart);
@@ -4315,8 +4338,8 @@ void gpuOnPresent() noexcept {
                 for (int i = 0; i < segCount && k > 0 && k < int(sizeof(split)) - 40; ++i)
                     k += std::snprintf(split + k, sizeof(split) - size_t(k), " %s=%.2f/%u", kSegNames[i], ms[i], marks[i]);
                 if (k > 0 && k < int(sizeof(split)) - 80)
-                    std::snprintf(split + k, sizeof(split) - size_t(k), " marks=%u overflow=%d stencil_copies=%u stencil_skipped=%u\r\n",
-                        gR->segN, gR->segOverflow ? 1 : 0, gR->gpuStencilCopies, gR->gpuStencilSkipped);
+                    std::snprintf(split + k, sizeof(split) - size_t(k), " marks=%u overflow=%d stencil_copies=%u stencil_skipped=%u depth_standin=%u depth_twin=%u depth_reuse=%u\r\n",
+                        gR->segN, gR->segOverflow ? 1 : 0, gR->gpuStencilCopies, gR->gpuStencilSkipped, gR->gpuDepthStandIn, gR->gpuDepthTwin, gR->gpuDepthReuse);
                 logRaw(split);
             }
         }
@@ -4520,6 +4543,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();
     gR->fillsCompute = gR->fillsPost = gR->fillsSmall = 0; gR->stencilCopies = gR->stencilSkipped = 0;
+    gR->depthStandInFills = gR->depthTwinFills = gR->depthReuses = 0;
     // Twins are refilled at their first use in the next frame: their pending
     // stencil copies go. The stand-in keeps its own until its depth changes.
     {
