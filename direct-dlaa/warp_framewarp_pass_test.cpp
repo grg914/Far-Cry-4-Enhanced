@@ -98,7 +98,15 @@ int main() {
         // The publish above wrote the back buffer: the game's final picture again.
         c->UpdateSubresource(back.Get(), 0, nullptr, rgba.data(), W * 4, 0);
         c1->SwapDeviceContextState(pass.scratch(), old.ReleaseAndGetAddressOf());
-        const HRESULT split2 = pass.split(c.Get(), back.Get(), bd, depthSrv.Get(), DW, DH, 0.9f);
+        // Pass 310: the weapon is where the depth changed (mask A != mask B).
+        std::vector<float> ma(DW * DH, 0.f), mb(DW * DH, 0.f);
+        for (UINT i = 0; i < DW * DH; ++i) mb[i] = float(i) / float(DW * DH) >= 0.9f ? 1.f : 0.f;
+        ComPtr<ID3D11Texture2D> maTex, mbTex; ComPtr<ID3D11ShaderResourceView> maSrv, mbSrv;
+        if (FAILED(texture(d.Get(), DXGI_FORMAT_R32_FLOAT, DW, DH, ma.data(), DW * 4, D3D11_BIND_SHADER_RESOURCE, maTex)) ||
+            FAILED(texture(d.Get(), DXGI_FORMAT_R32_FLOAT, DW, DH, mb.data(), DW * 4, D3D11_BIND_SHADER_RESOURCE, mbTex)) ||
+            FAILED(d->CreateShaderResourceView(maTex.Get(), nullptr, maSrv.GetAddressOf())) ||
+            FAILED(d->CreateShaderResourceView(mbTex.Get(), nullptr, mbSrv.GetAddressOf()))) return 11;
+        const HRESULT split2 = pass.split(c.Get(), back.Get(), bd, depthSrv.Get(), DW, DH, maSrv.Get(), mbSrv.Get(), DW, DH);
         c1->ClearState(); c1->SwapDeviceContextState(old.Get(), nullptr);
         if (FAILED(split2) || !readback(d.Get(), c.Get(), pass.scene(), 4, scene) || !readback(d.Get(), c.Get(), pass.ui(), 4, ui)) return 10;
         const int g = fc4fw::kUiGrow;
@@ -117,6 +125,13 @@ int main() {
         const UINT in = (35 * W + 40) * 4, from = (27 * W + 40) * 4;
         if (scene[in] != bgra[from + 2] || scene[in + 1] != bgra[from + 1] || scene[in + 2] != bgra[from]) ++vmBad;
         if (vmBad || !inLayer) { std::printf("framewarp weapon layer: %u wrong values (%u pixels in layer)\n", vmBad, inLayer); return 12; }
+        // Reach 3 stops before the pixel 6 up: (40,35) keeps its own colour.
+        c1->SwapDeviceContextState(pass.scratch(), old.ReleaseAndGetAddressOf());
+        const HRESULT split3 = pass.split(c.Get(), back.Get(), bd, depthSrv.Get(), DW, DH, maSrv.Get(), mbSrv.Get(), DW, DH, 3);
+        c1->ClearState(); c1->SwapDeviceContextState(old.Get(), nullptr);
+        if (FAILED(split3) || !readback(d.Get(), c.Get(), pass.scene(), 4, scene)) return 13;
+        if (scene[in] != bgra[in + 2] || scene[in + 1] != bgra[in + 1] || scene[in + 2] != bgra[in]) { std::printf("framewarp reach not applied\n"); return 14; }
+        if (fc4fw::fillReach(0) != 48 || fc4fw::fillReach(100) != 232 || fc4fw::fillReach(1e6) != 1024 || fc4fw::fillStep(1024) != 43) { std::printf("framewarp reach math\n"); return 15; }
     }
     std::printf("warp_framewarp_pass ok\n");
     return 0;

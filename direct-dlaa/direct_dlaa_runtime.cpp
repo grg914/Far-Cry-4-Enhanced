@@ -193,7 +193,12 @@ struct FrameWarpLive {
     ComPtr<ID3D11ShaderResourceView> depthSrv; ID3D11Texture2D* depthFor{};
     unsigned prepareFailures{};
     // Log counters (framewarp_summary every ~10 s).
-    uint64_t frames{}, warped{}, still{}, noCamera{}, noHudless{}, untrusted{}, noFrame{}, other{}, failures{}, hip{};
+    uint64_t frames{}, warped{}, still{}, noCamera{}, noHudless{}, untrusted{}, noFrame{}, other{}, failures{};
+    // Pass 310: weapon mask = main depth copied before / after the draws made
+    // with a second camera upload (the weapon's own field of view).
+    ComPtr<ID3D11Texture2D> vmTex[2]; ComPtr<ID3D11ShaderResourceView> vmSrv[2];
+    uint64_t vmFrame[2]{~0ull, ~0ull}, vmRunFrame{~0ull}, vmMasks{}, vmDraws{};
+    bool vmRun{}; unsigned vmLogs{};
     const char* lastOther{"none"};
     double sumYaw{}, sumPitch{};
     unsigned refusalLogs{};
@@ -221,6 +226,7 @@ struct CameraWatch {
     struct Upload { ID3D11Resource* buffer{}; fc4fw::Camera cam{}; };
     Upload uploads[4]{}; unsigned uploadNext{};
     fc4fw::Camera frameCam{};
+    ID3D11Resource* camBuffer{}; // Pass 310: the scene camera's upload (identity only)
     uint64_t camFrame{~0ull}, camCheckFrame{~0ull};
     unsigned camChecks{};
 } gCam;
@@ -3666,9 +3672,11 @@ void standInWriteCheck() noexcept {
 void hdrBeforeCompose() noexcept;
 void hdrAfterCompose() noexcept;
 void cameraBind() noexcept;
+void frameWarpViewmodelDraw() noexcept;
 void beforeDraw() noexcept {
     ++gR->frameDraws;
     if (gR->mainBound && gCam.camFrame != gR->frameNo && cameraWatching()) cameraBind(); // Pass 289, 299
+    if (gR->mainBound && gCam.camFrame == gR->frameNo && frameWarpObserving()) frameWarpViewmodelDraw(); // Pass 310
     if (gCfg.subres) subresDraw();
     if (!gR->stencilPending.empty()) stencilForDraw();
     if (gR->standInBound && !gR->fullDepthTouched) standInWriteCheck(); // Pass 291
@@ -4835,15 +4843,75 @@ void cameraBind() noexcept {
     if (!cb) return;
     for (const auto& u : gCam.uploads)
         if (u.buffer == cb) {
-            gCam.frameCam = u.cam; gCam.camFrame = gR->frameNo;
+            gCam.frameCam = u.cam; gCam.camFrame = gR->frameNo; gCam.camBuffer = u.buffer;
             gCameraTick.store(GetTickCount64(), std::memory_order_relaxed);
             gCameraEver.store(true, std::memory_order_relaxed);
             break;
         }
     cb->Release();
 }
+// Pass 310: copy the main depth (any single-sample depth format) into an
+// SRV-readable texture of the same family.
+bool vmDepthFormats(DXGI_FORMAT f, DXGI_FORMAT& tex, DXGI_FORMAT& srv) noexcept {
+    switch (f) {
+    case DXGI_FORMAT_R32G8X24_TYPELESS: case DXGI_FORMAT_D32_FLOAT_S8X24_UINT: tex = DXGI_FORMAT_R32G8X24_TYPELESS; srv = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS; return true;
+    case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_D24_UNORM_S8_UINT: tex = DXGI_FORMAT_R24G8_TYPELESS; srv = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; return true;
+    case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_D32_FLOAT: tex = DXGI_FORMAT_R32_TYPELESS; srv = DXGI_FORMAT_R32_FLOAT; return true;
+    case DXGI_FORMAT_R16_TYPELESS: case DXGI_FORMAT_D16_UNORM: tex = DXGI_FORMAT_R16_TYPELESS; srv = DXGI_FORMAT_R16_UNORM; return true;
+    default: return false;
+    }
+}
+bool vmCopy(FrameWarpLive& fw, int i) noexcept {
+    ComPtr<ID3D11Texture2D> src;
+    if (!gR->mainDepth || FAILED(gR->mainDepth.As(&src))) return false;
+    D3D11_TEXTURE2D_DESC d{}; realDesc(src.Get(), &d);
+    DXGI_FORMAT tf{}, sf{};
+    if (d.SampleDesc.Count != 1 || d.ArraySize != 1 || d.MipLevels != 1 || !vmDepthFormats(d.Format, tf, sf)) return false;
+    D3D11_TEXTURE2D_DESC have{}; if (fw.vmTex[i]) fw.vmTex[i]->GetDesc(&have);
+    if (!fw.vmTex[i] || have.Width != d.Width || have.Height != d.Height || have.Format != tf) {
+        fw.vmTex[i].Reset(); fw.vmSrv[i].Reset();
+        D3D11_TEXTURE2D_DESC n{}; n.Width = d.Width; n.Height = d.Height; n.MipLevels = n.ArraySize = n.SampleDesc.Count = 1;
+        n.Format = tf; n.Usage = D3D11_USAGE_DEFAULT; n.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SHADER_RESOURCE_VIEW_DESC v{}; v.Format = sf; v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; v.Texture2D.MipLevels = 1;
+        if (FAILED(oCreateTexture2D(gR->device.Get(), &n, nullptr, fw.vmTex[i].GetAddressOf())) ||
+            FAILED(gR->device->CreateShaderResourceView(fw.vmTex[i].Get(), &v, fw.vmSrv[i].GetAddressOf()))) { fw.vmTex[i].Reset(); fw.vmSrv[i].Reset(); return false; }
+    }
+    Inside inside;
+    oCopyResource(gR->ctx.Get(), fw.vmTex[i].Get(), src.Get());
+    fw.vmFrame[i] = gR->frameNo;
+    return true;
+}
+// Pass 310: before a draw with the main depth bound: a camera upload other
+// than the scene's at VS b0 is the weapon (own field of view). Depth copied
+// when such a run starts (first of the frame) and when it ends.
+void frameWarpViewmodelDraw() noexcept {
+    auto& fw = *gFw;
+    if (fw.vmRunFrame != gR->frameNo) { fw.vmRunFrame = gR->frameNo; fw.vmRun = false; }
+    ID3D11Buffer* cb = nullptr;
+    gR->ctx->VSGetConstantBuffers(0, 1, &cb);
+    bool vm = false; float focal = 0.f;
+    if (cb) {
+        // Another camera upload, or the scene's buffer filled again with another projection.
+        const float sf = gCam.frameCam.proj[0];
+        for (const auto& u : gCam.uploads)
+            if (u.buffer && u.buffer == cb) { focal = u.cam.proj[0]; vm = cb != gCam.camBuffer || std::abs(focal - sf) > 1e-3f * std::abs(sf); break; }
+        cb->Release();
+    }
+    if (vm) ++fw.vmDraws;
+    if (vm == fw.vmRun) return;
+    fw.vmRun = vm;
+    if (vm) {
+        if (fw.vmFrame[0] != gR->frameNo) vmCopy(fw, 0);
+        if (fw.vmLogs < 6) {
+            ++fw.vmLogs;
+            char line[128]; std::snprintf(line, sizeof(line), "framewarp_vm start focal=%.3f scene_focal=%.3f frame=%llu\r\n", double(focal), double(gCam.frameCam.proj[0]), (unsigned long long)gR->frameNo);
+            logRaw(line);
+        }
+    } else vmCopy(fw, 1);
+}
 void frameWarpAfterCompose() noexcept {
     auto& fw = *gFw;
+    if (fw.vmRun && fw.vmRunFrame == gR->frameNo) { fw.vmRun = false; vmCopy(fw, 1); } // the weapon's draws were the last with the main depth
     Inside inside;
     if (FAILED(fw.pass.initialize(gR->device.Get()))) { fw.dead = true; logRaw("framewarp_off why=shader_compile\r\n"); return; }
     ComPtr<ID3D11RenderTargetView> rtv; ComPtr<ID3D11DepthStencilView> dsv;
@@ -4885,11 +4953,6 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     else if (!cam) { ++fw.noCamera; return; }
     else if (fw.hudlessFrame != gR->frameNo) { ++fw.noHudless; return; }
     else if (!fw.predictor.late(dyaw, dpitch)) { ++fw.untrusted; return; }
-    // Pass 308 (owner's choice after the Pass 304/307 trials: the weapon
-    // cannot be told from the ground by depth, so a warped frame moved it):
-    // Frame Warp only while aiming (right button held, as for the aim dot).
-    // Without aiming the frame is left as the game drew it.
-    else if (!(GetAsyncKeyState(VK_RBUTTON) & 0x8000)) { ++fw.hip; return; }
     else if (std::abs(dyaw) < 2e-5 && std::abs(dpitch) < 2e-5) { ++fw.still; return; } // nothing to show: no GPU work
     // Pass 301 (Pass 300 F7 trial 17:32: full turn jerky, opposite turn
     // jerky, half turn and no turn smooth): NGX moves the image by twice the
@@ -4897,6 +4960,7 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     // traced late turn equals the next frame's turn exactly, so half of it
     // shows the next frame's view: one frame less of mouse latency, smooth.
     constexpr double kNgxTurnScale = 0.5;
+    const double turnYaw = dyaw, turnPitch = dpitch; // the picture moves by the whole turn
     dyaw *= kNgxTurnScale; dpitch *= kNgxTurnScale;
     ComPtr<ID3D11Texture2D> back;
     D3D11_TEXTURE2D_DESC bd{};
@@ -4946,9 +5010,16 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
         ComPtr<ID3DDeviceContextState> old;
         c1->SwapDeviceContextState(fw.pass.scratch(), old.GetAddressOf());
         c1->ClearState();
-        // Pass 304 weapon layer stays off (Pass 304/307 trials: depth cannot
-        // tell the weapon from the ground). Pass 309: depth probe removed.
-        if (SUCCEEDED(fw.pass.split(c, back.Get(), bd, fw.depthSrv.Get(), dd.Width, dd.Height, 0.f))) {
+        // Pass 310: weapon layer from the mask of this frame (both copies
+        // taken), the scene under it searched past the shift in pixels.
+        const bool mask = fw.vmFrame[0] == gR->frameNo && fw.vmFrame[1] == gR->frameNo && fw.vmSrv[0] && fw.vmSrv[1];
+        D3D11_TEXTURE2D_DESC md{}; if (mask) fw.vmTex[0]->GetDesc(&md);
+        const double shiftX = std::abs(turnYaw) * std::abs(double(gCam.frameCam.proj[0])) * 0.5 * bd.Width;
+        const double shiftY = std::abs(turnPitch) * std::abs(double(gCam.frameCam.proj[5])) * 0.5 * bd.Height;
+        const int reach = fc4fw::fillReach(std::sqrt(shiftX * shiftX + shiftY * shiftY));
+        if (mask) ++fw.vmMasks;
+        if (SUCCEEDED(fw.pass.split(c, back.Get(), bd, fw.depthSrv.Get(), dd.Width, dd.Height, mask ? fw.vmSrv[0].Get() : nullptr, mask ? fw.vmSrv[1].Get() : nullptr,
+                                    md.Width, md.Height, reach))) {
             fc4warp::Inputs<ID3D11Texture2D> in{};
             in.scene = fw.pass.scene(); in.ui = fw.pass.ui(); in.depth = fw.pass.depth(); in.motion = fw.pass.motion(); in.output = fw.pass.output();
             in.targetView = targetView.data(); in.targetProjection = targetProj.data();
@@ -5046,14 +5117,14 @@ void frameWarpSummary() noexcept {
     unsigned long long di = 0, raw = 0; fc4fw::inputCalls(di, raw);
     char line[800]; std::snprintf(line, sizeof(line),
         "framewarp_summary on=%d dead=%d frames=%llu warped=%llu still=%llu untrusted=%llu no_camera=%llu no_hudless=%llu no_frame=%llu other=%llu last_other=%s failures=%llu "
-        "source=%s lag=%d up=%d r2=%.3f k_yaw=%.3g k_pitch=%.3g mismatch=%.2f trusted=%d anchored=%d calibrations=%u rejected=%u dropped=%u corrections=%llu zoom_changes=%u focal=%.3f sensitivity_changes=%u avg_turn_mrad=%.2f/%.2f di_calls=%llu raw_calls=%llu inputs=%s ui_grow=%d hip=%llu\r\n",
+        "source=%s lag=%d up=%d r2=%.3f k_yaw=%.3g k_pitch=%.3g mismatch=%.2f trusted=%d anchored=%d calibrations=%u rejected=%u dropped=%u corrections=%llu zoom_changes=%u focal=%.3f sensitivity_changes=%u avg_turn_mrad=%.2f/%.2f di_calls=%llu raw_calls=%llu inputs=%s ui_grow=%d vm_masks=%llu vm_draws=%llu\r\n",
         gFrameWarp.load() ? 1 : 0, fw.dead ? 1 : 0, (unsigned long long)fw.frames, (unsigned long long)fw.warped, (unsigned long long)fw.still,
         (unsigned long long)fw.untrusted, (unsigned long long)fw.noCamera, (unsigned long long)fw.noHudless, (unsigned long long)fw.noFrame,
         (unsigned long long)fw.other, fw.lastOther, (unsigned long long)fw.failures,
         st.source == 0 ? "directinput" : st.source == 1 ? "raw_input" : "none", st.lag, st.up, st.r2, st.kYaw, st.kPitch, st.mismatch, st.trusted ? 1 : 0,
         st.anchored ? 1 : 0, st.calibrations, st.rejected, st.dropped, st.corrections, st.zoomChanges, st.focal, st.sensitivityChanges,
         fw.warped ? 1000.0 * fw.sumYaw / double(fw.warped) : 0.0, fw.warped ? 1000.0 * fw.sumPitch / double(fw.warped) : 0.0, di, raw, fw.inputs,
-        fc4fw::kUiGrow, (unsigned long long)fw.hip);
+        fc4fw::kUiGrow, (unsigned long long)fw.vmMasks, (unsigned long long)fw.vmDraws);
     logRaw(line);
 }
 
