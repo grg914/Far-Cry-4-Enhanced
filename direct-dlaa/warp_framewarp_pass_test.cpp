@@ -26,6 +26,9 @@ bool readback(ID3D11Device* d, ID3D11DeviceContext* c, ID3D11Texture2D* src, UIN
     return true;
 }
 bool hud(UINT x, UINT y) { return x >= 4 && x < 20 && y >= 2 && y < 10; }
+// Pass 296: the HUD mask grows by fc4fw::kUiGrow pixels.
+bool grown(UINT x, UINT y) { const int g = fc4fw::kUiGrow; return int(x) >= 4 - g && int(x) < 20 + g && int(y) >= 2 - g && int(y) < 10 + g; }
+bool near1(unsigned char a, unsigned char b) { return a > b ? a - b <= 1 : b - a <= 1; }
 }
 int main() {
     ComPtr<ID3D11Device> d; ComPtr<ID3D11DeviceContext> c;
@@ -71,13 +74,16 @@ int main() {
             const UINT i = (y * W + x) * 4;
             // Scene = compose picture in RGBA order; UI = final picture, alpha 1 on the HUD only.
             if (scene[i] != bgra[i + 2] || scene[i + 1] != bgra[i + 1] || scene[i + 2] != bgra[i] || scene[i + 3] != 255) ++bad;
-            if (ui[i] != rgba[i] || ui[i + 1] != rgba[i + 1] || ui[i + 2] != rgba[i + 2] || ui[i + 3] != (hud(x, y) ? 255 : 0)) ++bad;
+            if (ui[i] != rgba[i] || ui[i + 1] != rgba[i + 1] || ui[i + 2] != rgba[i + 2] || ui[i + 3] != (grown(x, y) ? 255 : 0)) ++bad;
             float z; std::memcpy(&z, &depthOut[(y * W + x) * 4], 4);
             if (z != depth[(y / 2) * DW + x / 2]) ++bad;
             if (motion[i] || motion[i + 1] || motion[i + 2] || motion[i + 3]) ++bad;
-            // NGX did not run here: both publish paths must reproduce the output texture.
-            if (std::memcmp(&outBack[i], &output[i], 4)) ++bad;
-            if (outBgra[i] != output[i + 2] || outBgra[i + 1] != output[i + 1] || outBgra[i + 2] != output[i] || outBgra[i + 3] != 255) ++bad;
+            // NGX did not run here (output untouched): both publish paths give
+            // the output texture with the HUD laid over it.
+            unsigned char e[4]{output[i], output[i + 1], output[i + 2], 255};
+            if (grown(x, y)) { e[0] = rgba[i]; e[1] = rgba[i + 1]; e[2] = rgba[i + 2]; }
+            if (outBack[i] != e[0] || outBack[i + 1] != e[1] || outBack[i + 2] != e[2] || outBack[i + 3] != 255) ++bad;
+            if (!near1(outBgra[i], e[2]) || !near1(outBgra[i + 1], e[1]) || !near1(outBgra[i + 2], e[0]) || outBgra[i + 3] != 255) ++bad;
         }
     if (bad) { std::printf("framewarp pass: %u wrong values\n", bad); return 9; }
     std::printf("warp_framewarp_pass ok\n");

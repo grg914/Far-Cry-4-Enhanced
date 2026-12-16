@@ -1,3 +1,4 @@
+#include <algorithm>
 // Pass 289: Frame Warp live math (camera decode, late turn predictor, late view).
 #include "framewarp_live.hpp"
 #include <cstdio>
@@ -8,6 +9,10 @@ namespace {
 int failures = 0;
 void check(bool ok, const char* what) { if (!ok) { std::printf("FAIL %s\n", what); ++failures; } }
 bool near(double a, double b, double eps) { return std::abs(a - b) <= eps; }
+// Same numbers on every compiler (std::rand differs between MSVC and GCC).
+unsigned gSeed = 1;
+void seed(unsigned s) { gSeed = s ? s : 1; }
+int rnd() { gSeed ^= gSeed << 13; gSeed ^= gSeed >> 17; gSeed ^= gSeed << 5; return int(gSeed & 0x7fffffff); }
 // Camera at pos looking along +X, world Z up (FC4's Dunia convention is not assumed: up is learned).
 Mat4 baseView(const double pos[3]) {
     const double c[3][3]{{0, -1, 0}, {0, 0, 1}, {-1, 0, 0}}; // right, up, back
@@ -71,54 +76,68 @@ int main() {
         for (unsigned i = 0; i < 240; ++i) noise[i] = float((i * 7919u) % 1000u) * 0.37f;
         check(!decodeCamera(noise.data(), 240, c), "refuse other buffers");
     }
-    // Predictor: DirectInput counts drive the camera one Present later.
+    // Predictor (Pass 296): the game reads the mouse on its own thread, so a
+    // frame's counts reach the presented camera now or one frame later, at
+    // random. The late turn must be exactly the counts not in the camera yet.
     {
         Predictor pr;
         InputTotals t{};
         const double kYaw = -0.0011, kPitch = 0.0009; // sign and scale unknown to the predictor
-        double yaw = 0, pitch = 0, prevX = 0, prevY = 0;
-        std::srand(7);
-        bool trusted = false, lateOk = true;
-        for (int frame = 0; frame < 600; ++frame) {
-            const long long dx = std::rand() % 61 - 30, dy = std::rand() % 41 - 20;
+        double yaw = 0, pitch = 0, carryX = 0, carryY = 0;
+        seed(7);
+        int warped = 0, moving = 0, wrong = 0;
+        for (int frame = 0; frame < 1500; ++frame) {
+            // Sweeps one way then the other, the hand stopping in between.
+            const bool rest = frame % 40 >= 34;
+            const long long sweep = (frame / 40) % 3 == 0 ? 1 : (frame / 40) % 3 == 1 ? -1 : 0;
+            // (the pitch stays clear of the game's pitch stop)
+            const long long pull = pitch > 0.4 ? -6 : pitch < -0.4 ? 6 : 0;
+            const long long dx = rest ? 0 : sweep * 12 + rnd() % 41 - 20, dy = rest ? 0 : pull + ((frame / 80) % 2 ? 8 : -8) + rnd() % 41 - 20;
             t.x[0] += dx; t.y[0] += dy;
-            t.x[1] += std::rand() % 3 - 1; // unrelated raw input noise (an overlay)
-            yaw += kYaw * prevX; pitch += kPitch * prevY;
+            t.x[1] += rnd() % 3 - 1; // unrelated raw input noise (an overlay)
+            // Last frame's leftover counts always land now; this frame's land
+            // now or next frame.
+            const bool now = rnd() % 2 == 0;
+            yaw += kYaw * carryX; pitch += kPitch * carryY; carryX = carryY = 0;
+            if (now) { yaw += kYaw * double(dx); pitch += kPitch * double(dy); } else { carryX = double(dx); carryY = double(dy); }
             const Mat4 v = rotateView(v0, 2, yaw, pitch);
             pr.present(t, &v);
-            prevX = double(dx); prevY = double(dy);
             double ly = 0, lp = 0;
+            if (frame > 400 && dx) ++moving;
             if (pr.late(ly, lp)) {
-                trusted = true;
-                if (frame > 200 && (!near(ly, kYaw * dx, 2e-4) || !near(lp, kPitch * dy, 2e-4))) lateOk = false;
+                if (frame > 400 && dx) ++warped;
+                if (frame > 400 && (!near(ly, kYaw * carryX, 1e-6) || !near(lp, kPitch * carryY, 1e-6))) { ++wrong; if (std::getenv("FWDBG")) std::printf("wrong f=%d ly=%.9f exp=%.9f lp=%.9f exp=%.9f pitch=%.4f yaw=%.4f dx=%lld dy=%lld kp=%.7f\n", frame, ly, kYaw * carryX, lp, kPitch * carryY, pitch, yaw, dx, dy, pr.state().kPitch); }
             }
         }
         const auto& s = pr.state();
-        check(trusted && s.trusted, "predictor trusted");
-        check(s.source == 0 && s.lag == 1 && s.up == 2, "predictor picks DirectInput, lag 1, Z up");
-        check(near(s.kYaw, kYaw, 1e-5) && near(s.kPitch, kPitch, 1e-5), "predictor factors");
-        check(lateOk, "late turn = counts since the presented frame");
-        // Menu: mouse moves, camera does not -> stop warping quickly.
+        check(s.trusted && s.source == 0 && s.up == 2, "predictor trusted, DirectInput, Z up");
+        check(near(s.kYaw, kYaw, 1e-6) && near(s.kPitch, kPitch, 1e-6), "exact factors from still moments");
+        check(wrong == 0, "late turn = counts not in the camera yet, never counted twice");
+        check(warped > moving * 9 / 10, "late turn available while moving");
+        // Menu: mouse moves, camera does not -> stop warping within 3 frames.
         const Mat4 frozen = rotateView(v0, 2, yaw, pitch);
-        for (int frame = 0; frame < 12; ++frame) { t.x[0] += 25; pr.present(t, &frozen); }
+        for (int frame = 0; frame < 2; ++frame) { t.x[0] += 0; pr.present(t, &frozen); } // settle
+        for (int frame = 0; frame < 4; ++frame) { t.x[0] += 25; pr.present(t, &frozen); }
         double ly = 0, lp = 0;
         check(!pr.late(ly, lp) && ly == 0 && lp == 0, "no warp when the camera ignores the mouse");
         // No camera this frame -> no warp.
         pr.present(t, nullptr);
         check(!pr.late(ly, lp), "no warp without a camera");
     }
-    // Lag 0 (single-threaded game): nothing late to show, never trusted.
+    // Camera holds every count at Present (single-threaded game): nothing late.
     {
         Predictor pr; InputTotals t{}; double yaw = 0;
-        std::srand(11);
-        for (int frame = 0; frame < 400; ++frame) {
-            const long long dx = std::rand() % 61 - 30;
+        seed(11);
+        double worst = 0;
+        for (int frame = 0; frame < 800; ++frame) {
+            const long long dx = frame % 40 >= 34 ? 0 : rnd() % 61 - 30;
             t.x[0] += dx; yaw += 0.001 * double(dx);
             const Mat4 v = rotateView(v0, 2, yaw, 0);
             pr.present(t, &v);
+            double ly = 0, lp = 0;
+            if (pr.late(ly, lp) && frame > 300) worst = std::max(worst, std::abs(ly));
         }
-        double ly = 0, lp = 0;
-        check(pr.state().lag == 0 && !pr.late(ly, lp), "lag 0 is not warped");
+        check(worst < 1e-6, "nothing pending when the camera holds every count");
     }
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("framewarp_live ok\n");

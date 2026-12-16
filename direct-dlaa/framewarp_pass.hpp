@@ -29,6 +29,11 @@ inline DXGI_FORMAT eightBitUnorm(DXGI_FORMAT f) noexcept {
 }
 inline bool srgbFormat(DXGI_FORMAT f) noexcept { return f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB; }
 
+// Pass 296 (2026-12-16 trial: subtitles looked transparent): the HUD mask
+// grows by kUiGrow pixels (text edges and soft shadows close to the scene
+// colour are HUD too), and the publish step lays the HUD over the warped
+// picture itself (the warp's output was not seen to hold the HUD).
+constexpr int kUiGrow = 2;
 constexpr char kFrameWarpSplit[] = R"(
 Texture2D<float4> Final : register(t0);
 Texture2D<float4> Hudless : register(t1);
@@ -37,12 +42,26 @@ cbuffer P : register(b0) { uint W, H, DW, DH; float Lo, Tol, Pad0, Pad1; };
 RWTexture2D<unorm float4> Scene : register(u0);
 RWTexture2D<unorm float4> Ui : register(u1);
 RWTexture2D<float> DepthOut : register(u2);
-[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID) {
+#define G 2
+#define T (8 + 2 * G)
+groupshared float sA[T * T];
+[numthreads(8, 8, 1)] void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, uint3 id : SV_DispatchThreadID) {
+    const int2 base = int2(gid.xy) * 8 - G;
+    for (uint i = tid.y * 8 + tid.x; i < T * T; i += 64) {
+        const int2 p = base + int2(i % T, i / T);
+        float a = 0;
+        if (p.x >= 0 && p.y >= 0 && p.x < int(W) && p.y < int(H)) {
+            float3 d3 = abs(Final.Load(int3(p, 0)).rgb - Hudless.Load(int3(p, 0)).rgb);
+            a = smoothstep(Lo, Tol, max(d3.r, max(d3.g, d3.b)));
+        }
+        sA[i] = a;
+    }
+    GroupMemoryBarrierWithGroupSync();
     if (id.x >= W || id.y >= H) return;
+    float a = 0;
+    [unroll] for (int y = 0; y <= 2 * G; ++y) [unroll] for (int x = 0; x <= 2 * G; ++x) a = max(a, sA[(tid.y + y) * T + tid.x + x]);
     float3 f = Final.Load(int3(id.xy, 0)).rgb;
     float3 s = Hudless.Load(int3(id.xy, 0)).rgb;
-    float3 d3 = abs(f - s);
-    float a = smoothstep(Lo, Tol, max(d3.r, max(d3.g, d3.b)));
     Scene[id.xy] = float4(s, 1);
     Ui[id.xy] = float4(f, a);
     uint2 dp = min(uint2((float2(id.xy) + 0.5) * float2(DW, DH) / float2(W, H)), uint2(DW - 1, DH - 1));
@@ -54,9 +73,11 @@ float4 main(uint i : SV_VertexID) : SV_Position { float2 uv = float2((i << 1) & 
 )";
 constexpr char kFrameWarpBlitPs[] = R"(
 Texture2D<float4> Src : register(t0);
+Texture2D<float4> Ui : register(t1);
 cbuffer P : register(b0) { uint Srgb, Pad0, Pad1, Pad2; };
 float4 main(float4 pos : SV_Position) : SV_Target {
-    float4 c = Src.Load(int3(pos.xy, 0));
+    float4 u = Ui.Load(int3(pos.xy, 0));
+    float4 c = float4(lerp(Src.Load(int3(pos.xy, 0)).rgb, u.rgb, u.a), 1);
     if (Srgb) c.rgb = c.rgb <= 0.04045 ? c.rgb / 12.92 : pow((c.rgb + 0.055) / 1.055, 2.4); // the sRGB view encodes again
     return float4(c.rgb, 1);
 }
@@ -111,6 +132,7 @@ public:
         HRESULT hr;
         if (FAILED(hr = make(DXGI_FORMAT_R8G8B8A8_UNORM, w, h, scene_, &sceneUav_)) ||
             FAILED(hr = make(DXGI_FORMAT_R8G8B8A8_UNORM, w, h, ui_, &uiUav_)) ||
+            FAILED(hr = device_->CreateShaderResourceView(ui_.Get(), nullptr, uiSrv_.GetAddressOf())) ||
             FAILED(hr = make(DXGI_FORMAT_R32_FLOAT, w, h, depth_, &depthUav_)) ||
             FAILED(hr = make(DXGI_FORMAT_R16G16_FLOAT, w, h, motion_, &motionUav_)) ||
             FAILED(hr = make(DXGI_FORMAT_R8G8B8A8_UNORM, w, h, output_, nullptr)) ||
@@ -141,14 +163,18 @@ public:
         c->CSSetShaderResources(0, 3, noSrv); c->CSSetUnorderedAccessViews(0, 3, noUav, nullptr);
         return S_OK;
     }
-    // Inside the caller's scratch state: warped output -> back buffer.
+    // Inside the caller's scratch state: warped output with the HUD laid
+    // over it (straight alpha, stored bytes) -> back buffer.
     HRESULT publish(ID3D11DeviceContext* c, ID3D11Texture2D* back, const D3D11_TEXTURE2D_DESC& bd) noexcept {
-        if (!device_ || !c || !back || !output_) return E_INVALIDARG;
+        if (!device_ || !c || !back || !output_ || !uiSrv_) return E_INVALIDARG;
         if (bd.Width != width_ || bd.Height != height_) return E_INVALIDARG;
-        if (eightBitTypeless(bd.Format) == DXGI_FORMAT_R8G8B8A8_TYPELESS) { c->CopyResource(back, output_.Get()); return S_OK; } // same bytes
-        if (eightBitTypeless(bd.Format) != DXGI_FORMAT_B8G8R8A8_TYPELESS) return E_INVALIDARG;
+        if (eightBitTypeless(bd.Format) == DXGI_FORMAT_UNKNOWN) return E_INVALIDARG;
+        // A typeless back buffer gets a plain UNORM view: the shader then
+        // writes the stored bytes as they are.
+        D3D11_RENDER_TARGET_VIEW_DESC rd{}; rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        rd.Format = srgbFormat(bd.Format) ? bd.Format : eightBitUnorm(bd.Format);
         ComPtr<ID3D11RenderTargetView> rtv;
-        HRESULT hr = device_->CreateRenderTargetView(back, nullptr, rtv.GetAddressOf());
+        HRESULT hr = device_->CreateRenderTargetView(back, &rd, rtv.GetAddressOf());
         if (FAILED(hr)) return hr;
         struct alignas(16) P { UINT srgb, p0, p1, p2; float f[4]; } p{srgbFormat(bd.Format) ? 1u : 0u, 0, 0, 0, {}};
         c->UpdateSubresource(params_.Get(), 0, nullptr, &p, 0, 0);
@@ -156,10 +182,11 @@ public:
         c->RSSetViewports(1, &vp); c->RSSetState(raster_.Get());
         c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         c->VSSetShader(vs_.Get(), nullptr, 0); c->PSSetShader(ps_.Get(), nullptr, 0);
-        ID3D11ShaderResourceView* srv = outputSrv_.Get(); c->PSSetShaderResources(0, 1, &srv);
+        ID3D11ShaderResourceView* srv[2]{outputSrv_.Get(), uiSrv_.Get()}; c->PSSetShaderResources(0, 2, srv);
         ID3D11Buffer* cb = params_.Get(); c->PSSetConstantBuffers(0, 1, &cb);
         ID3D11RenderTargetView* target = rtv.Get(); c->OMSetRenderTargets(1, &target, nullptr);
         c->Draw(3, 0);
+        ID3D11ShaderResourceView* none[2]{}; c->PSSetShaderResources(0, 2, none);
         return S_OK;
     }
     ID3D11Texture2D* scene() const noexcept { return scene_.Get(); }
@@ -191,7 +218,7 @@ private:
         return hr;
     }
     void releaseSurfaces() noexcept {
-        scene_.Reset(); ui_.Reset(); depth_.Reset(); motion_.Reset(); output_.Reset(); outputSrv_.Reset();
+        scene_.Reset(); ui_.Reset(); uiSrv_.Reset(); depth_.Reset(); motion_.Reset(); output_.Reset(); outputSrv_.Reset();
         sceneUav_.Reset(); uiUav_.Reset(); depthUav_.Reset(); motionUav_.Reset(); width_ = height_ = 0;
     }
     ComPtr<ID3D11Device> device_;
@@ -202,7 +229,7 @@ private:
     ComPtr<ID3D11Buffer> params_;
     ComPtr<ID3D11RasterizerState> raster_;
     ComPtr<ID3D11Texture2D> hudless_, final_, scene_, ui_, depth_, motion_, output_;
-    ComPtr<ID3D11ShaderResourceView> hudlessSrv_, finalSrv_, outputSrv_;
+    ComPtr<ID3D11ShaderResourceView> hudlessSrv_, finalSrv_, outputSrv_, uiSrv_;
     ComPtr<ID3D11UnorderedAccessView> sceneUav_, uiUav_, depthUav_, motionUav_;
     D3D11_TEXTURE2D_DESC hudlessDesc_{}, finalDesc_{};
     UINT width_{}, height_{};

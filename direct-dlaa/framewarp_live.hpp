@@ -105,6 +105,16 @@ inline Mat4 rotateView(const Mat4& v, int up, double dyaw, double dpitch) noexce
 // cumulative since the start.
 struct InputTotals { long long x[2]{}, y[2]{}; };
 
+// Pass 296 (2026-12-16 trial: jerky turns): the late turn is no longer "the
+// counts of the last lag frames", which counted some counts twice when the
+// game's simulation thread and Present raced (the game reads the mouse on
+// its own thread; a frame's camera holds the counts up to a moving point).
+// Instead the camera angle is tied to the running total of counts: at
+// moments when the mouse and the camera are both still, nothing is pending,
+// so camera = k * total + offset exactly. Those moments give the offset
+// (anchor) and, between two of them, an exact k (turn / counts, no timing
+// involved). While moving, the pending turn is offset + k * total now minus
+// the rendered camera angle: never counted twice, whatever the timing.
 class Predictor {
 public:
     static constexpr int kSources = 2, kLags = 4;
@@ -112,6 +122,8 @@ public:
         int source{-1}, lag{-1}, up{-1};
         double r2{}, kYaw{}, kPitch{}, mismatch{1.};
         bool trusted{};
+        bool anchored{};
+        unsigned calibrations{}, rejected{}, dropped{};
     };
     // Once per Present, after the frame's camera is known (nullptr: none).
     void present(const InputTotals& t, const Mat4* view) noexcept {
@@ -121,24 +133,34 @@ public:
             cx_[s][0] = double(dx); cy_[s][0] = double(dy);
         }
         last_ = t; primed_ = true;
-        if (!view) { haveAngles_ = false; return; }
-        if (!trackUp(*view)) { haveAngles_ = false; return; }
+        pendYaw_ = pendPitch_ = 0; pendOk_ = false;
+        if (!view || !trackUp(*view)) { haveAngles_ = false; anchored_ = refValid_ = false; stillRun_ = 0; finish(); return; }
         const int up = up_;
         const Angles a = anglesOf(*view, up);
+        double dyaw = 0, dpitch = 0;
         if (haveAngles_ && up == lastUp_) {
-            const double dyaw = wrapAngle(a.yaw - angles_.yaw), dpitch = a.pitch - angles_.pitch;
-            // Ignore teleports / cuts: no mouse turns 0.5 rad in one frame here.
-            if (std::abs(dyaw) < 0.5 && std::abs(dpitch) < 0.5) learn(dyaw, dpitch);
-        }
+            dyaw = wrapAngle(a.yaw - angles_.yaw); dpitch = a.pitch - angles_.pitch;
+            // Teleports / cuts: no mouse turns 0.5 rad in one frame here.
+            if (std::abs(dyaw) < 0.5 && std::abs(dpitch) < 0.5) { learn(dyaw, dpitch); yawAbs_ += dyaw; }
+            else { anchored_ = refValid_ = false; yawAbs_ = a.yaw; }
+        } else { anchored_ = refValid_ = false; yawAbs_ = a.yaw; stillRun_ = 0; }
         angles_ = a; lastUp_ = up; haveAngles_ = true;
+        // Still: no counts for two Presents and no turn (walking bob and
+        // recoil move the pitch a little; the pitch bound below handles it).
+        const bool cameraStill = std::abs(dyaw) < 1e-4;
+        const int s = state_.source >= 0 ? state_.source : 0;
+        const bool moved = cx_[s][0] != 0 || cy_[s][0] != 0; // the input API that drives the camera
+        stillRun_ = (!moved && cameraStill) ? stillRun_ + 1 : 0;
+        if (stillRun_ >= 2) anchor(s, t);
+        else if (anchored_) pending(s, t);
+        finish();
     }
-    // Late turn for the frame just rendered: counts consumed after its sample.
+    // Late turn for the frame just rendered: the counts the game consumed
+    // that its camera does not hold yet.
     bool late(double& dyaw, double& dpitch) const noexcept {
         dyaw = dpitch = 0;
-        if (!state_.trusted || !haveAngles_) return false;
-        double x = 0, y = 0;
-        for (int k = 0; k < state_.lag; ++k) { x += cx_[state_.source][k]; y += cy_[state_.source][k]; }
-        dyaw = clampAngle(state_.kYaw * x); dpitch = clampAngle(state_.kPitch * y);
+        if (!state_.trusted || !haveAngles_ || !pendOk_) return false;
+        dyaw = clampAngle(pendYaw_); dpitch = clampAngle(pendPitch_);
         return true;
     }
     const State& state() const noexcept { return state_; }
@@ -147,7 +169,62 @@ private:
     static double clampAngle(double a) noexcept { return a > kMaxTurn ? kMaxTurn : a < -kMaxTurn ? -kMaxTurn : a; }
     static constexpr double kMaxTurn = 0.06;   // rad (~3.4 deg) per frame at most
     static constexpr double kDecay = 0.985;    // ~1 s of frames
-    static constexpr double kFast = 0.8;       // recent mismatch (menus, vehicles)
+    static constexpr double kFast = 0.8;       // recent mismatch (logs only)
+    static constexpr double kMinCounts = 100.; // counts between two still moments to measure k
+    static constexpr double kPitchLimit = 1.25; // rad: near the game's pitch stop, no pitch warp
+    double kYaw() const noexcept { return yawCal_ ? kYaw_ : state_.kYaw; }
+    double kPitch() const noexcept { return pitchCal_ ? kPitch_ : state_.kPitch; }
+    // Mouse and camera still: nothing pending. Between two such moments the
+    // camera turned exactly k * counts.
+    void anchor(int s, const InputTotals& t) noexcept {
+        const double x = double(t.x[s]), y = double(t.y[s]);
+        // The reference survives a dropped warp (a wrong first k): only cuts,
+        // missing cameras and a change of input API end it.
+        if (refValid_ && anchorSource_ == s && state_.kYaw != 0) {
+            const double dx = x - aX_, dy = y - aY_;
+            if (std::abs(dx) >= kMinCounts) {
+                const double k = (yawAbs_ - aYaw_) / dx;
+                // Same sign and within 2x of the frame-by-frame fit, else the
+                // camera did not follow the mouse (menu, vehicle, cutscene).
+                // (The frame-by-frame fit is biased low when the timing races.)
+                const double ratio = k / state_.kYaw;
+                if (ratio > 0.3 && ratio < 3.0 && (!yawCal_ || std::abs(k - kYaw_) <= 0.5 * std::abs(kYaw_))) {
+                    agree_ = yawCal_ && std::abs(k - kYaw_) <= 0.15 * std::abs(kYaw_);
+                    kYaw_ = yawCal_ ? 0.6 * kYaw_ + 0.4 * k : k; yawCal_ = true; ++state_.calibrations;
+                } else { ++state_.rejected; agree_ = false; }
+            }
+            if (std::abs(dy) >= kMinCounts && std::abs(aPitch_) < kPitchLimit && std::abs(angles_.pitch) < kPitchLimit && state_.kPitch != 0) {
+                const double k = (angles_.pitch - aPitch_) / dy, ratio = k / state_.kPitch;
+                if (ratio > 0.3 && ratio < 3.0) { kPitch_ = pitchCal_ ? 0.6 * kPitch_ + 0.4 * k : k; pitchCal_ = true; }
+            }
+        }
+        anchored_ = refValid_ = true; anchorSource_ = s;
+        aX_ = x; aY_ = y; aYaw_ = yawAbs_; aPitch_ = angles_.pitch;
+        pendOk_ = true; // nothing pending
+    }
+    void pending(int s, const InputTotals& t) noexcept {
+        if (s != anchorSource_) { anchored_ = false; return; }
+        const double py = aYaw_ + kYaw() * (double(t.x[s]) - aX_) - yawAbs_;
+        double pp = aPitch_ + kPitch() * (double(t.y[s]) - aY_) - angles_.pitch;
+        // The game holds back at most the last few frames of counts; more
+        // means the camera does not follow the mouse (or k is off): stop
+        // until the next still moment.
+        double rx = 0, ry = 0;
+        for (int k = 0; k < 3; ++k) { rx += std::abs(cx_[s][k]); ry += std::abs(cy_[s][k]); }
+        if (std::abs(py) > std::abs(kYaw()) * rx + 2e-3) { anchored_ = false; ++state_.dropped; return; }
+        // No pitch warp before an exact pitch factor (the frame-by-frame fit
+        // is biased), near the pitch stop, or when the pitch does not follow.
+        if (!pitchCal_ || std::abs(angles_.pitch) >= kPitchLimit || std::abs(pp) > std::abs(kPitch()) * ry + 2e-3) pp = 0;
+        pendYaw_ = py; pendPitch_ = pp; pendOk_ = true;
+    }
+    void finish() noexcept {
+        state_.anchored = anchored_;
+        if (yawCal_) state_.kYaw = kYaw_;
+        if (pitchCal_) state_.kPitch = kPitch_;
+        // Two still-to-still measures of k that agree: the camera follows
+        // the mouse (the frame-by-frame r2 is low when the timing races).
+        state_.trusted = anchored_ && yawCal_ && agree_ && state_.kYaw != 0;
+    }
     // World up: the axis the camera's right vector never leans on (no roll
     // in first person). Only measured turns around a clear up axis are used.
     bool trackUp(const Mat4& v) noexcept {
@@ -160,6 +237,8 @@ private:
         if (up_ < 0 || upScore_[best] < 0.5 * upScore_[up_]) up_ = best;
         return upScore_[up_] <= 0.1 * second;
     }
+    // Frame-by-frame fit: which input API drives the camera, the sign and a
+    // first k (biased when the timing races; the still moments refine it).
     void learn(double dyaw, double dpitch) noexcept {
         for (int s = 0; s < kSources; ++s)
             for (int l = 0; l < kLags; ++l) {
@@ -179,19 +258,22 @@ private:
         if (bs >= 0 && (state_.source < 0 || bs != state_.source || bl != state_.lag)) {
             const auto& cur = state_.source >= 0 ? fit_[state_.source][state_.lag] : fit_[bs][bl];
             const double curR2 = cur.xx > 0 && cur.yy > 0 ? cur.xy * cur.xy / (cur.xx * cur.yy) : 0;
-            if (state_.source < 0 || best > curR2 + 0.05) { state_.source = bs; state_.lag = bl; }
+            if (state_.source < 0 || best > curR2 + 0.05) {
+                if (state_.source >= 0 && bs != state_.source) { yawCal_ = pitchCal_ = agree_ = false; anchored_ = refValid_ = false; }
+                state_.source = bs; state_.lag = bl;
+            }
         }
         if (state_.source < 0) return;
+        // The fit's r2 over lags 0..lag (counts split across neighbouring
+        // frames when the timing races): the best single lag is a lower bound.
         const auto& f = fit_[state_.source][state_.lag];
         state_.r2 = f.xx > 0 && f.yy > 0 ? f.xy * f.xy / (f.xx * f.yy) : 0;
         state_.kYaw = f.xx > 0 ? f.xy / f.xx : 0;
         state_.kPitch = f.pp >= kMinActivity ? f.py / f.pp : 0;
         state_.up = up_;
-        // Recent agreement: predicted vs real turn of the last frames.
         const double pred = state_.kYaw * cx_[state_.source][state_.lag];
         const double scale = std::abs(pred) + std::abs(dyaw);
         if (scale > 1e-4) state_.mismatch = state_.mismatch * kFast + (1 - kFast) * std::abs(pred - dyaw) / scale;
-        state_.trusted = state_.lag >= 1 && state_.r2 >= 0.6 && state_.mismatch < 0.35 && state_.kYaw != 0;
     }
     static constexpr double kMinActivity = 400.; // decayed sum of squared counts
     struct Fit { double xy{}, xx{}, yy{}, py{}, pp{}; };
@@ -201,7 +283,9 @@ private:
     InputTotals last_{};
     Angles angles_{};
     State state_{};
-    int up_{-1}, lastUp_{-1};
-    bool primed_{}, haveAngles_{};
+    double yawAbs_{}, aYaw_{}, aPitch_{}, aX_{}, aY_{}, kYaw_{}, kPitch_{}, pendYaw_{}, pendPitch_{};
+    int up_{-1}, lastUp_{-1}, anchorSource_{-1};
+    unsigned stillRun_{};
+    bool primed_{}, haveAngles_{}, anchored_{}, refValid_{}, agree_{}, yawCal_{}, pitchCal_{}, pendOk_{};
 };
 }

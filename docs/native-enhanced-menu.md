@@ -1543,3 +1543,25 @@ through DLSS (a published frame). The page object was found only at round
 360, and only then was the tile's handler registered. `inPlay()` is now
 false while the menu frame cap (Pass 290) is on, so the scanner stays fast
 in the main menu and the pause menu.
+
+## Pass 296 — Reflex 2: no jerky turns, HUD kept (2026-12-16)
+
+Trial 2 of the 16th (owner): the picture jerked when turning and subtitles
+looked transparent. Log: warps were made (`warped=1119`), but about half the
+frames were not (`untrusted=835`), with `lag=1 r2=1.000`.
+
+- Jerks: the late turn was "the counts of the last `lag` frames". FC4 reads
+  the mouse on its own thread, so a frame's counts reach the presented
+  camera now or one frame later: some counts were shown twice. Now the
+  camera angle is tied to the running count total. When the mouse and the
+  camera are both still, nothing is pending: that moment anchors the
+  offset, and two such moments give the exact counts-to-angle factor. While
+  moving, the late turn is exactly the counts the camera does not hold yet.
+  Warping waits for two agreeing measures (`calibrations=`), and stops until
+  the next still moment when the camera does not follow the mouse (menus,
+  vehicles: `dropped=`). Test: random timing, sweeps, menu, no camera.
+- Subtitles: the warp's output was not seen to hold the HUD (GPT T52 test),
+  so the HUD came and went between warped and plain frames. The publish
+  step now lays the HUD over the warped picture itself, and the HUD mask
+  grows by 2 pixels (text edges and soft shadows). `framewarp_summary` adds
+  `anchored= calibrations= rejected= dropped= ui_grow=`.
