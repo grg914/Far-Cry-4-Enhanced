@@ -95,13 +95,12 @@ int main() {
             const UINT i = UINT(y / 2) * DW + UINT(x / 2);
             return float(i) / float(DW * DH) >= 0.9f;
         };
-        c1->SwapDeviceContextState(pass.scratch(), old.GetAddressOf());
+        // The publish above wrote the back buffer: the game's final picture again.
+        c->UpdateSubresource(back.Get(), 0, nullptr, rgba.data(), W * 4, 0);
+        c1->SwapDeviceContextState(pass.scratch(), old.ReleaseAndGetAddressOf());
         const HRESULT split2 = pass.split(c.Get(), back.Get(), bd, depthSrv.Get(), DW, DH, 0.9f);
         c1->ClearState(); c1->SwapDeviceContextState(old.Get(), nullptr);
         if (FAILED(split2) || !readback(d.Get(), c.Get(), pass.scene(), 4, scene) || !readback(d.Get(), c.Get(), pass.ui(), 4, ui)) return 10;
-        // back now holds the published output: the UI colour is that picture.
-        std::vector<unsigned char> now;
-        if (!readback(d.Get(), c.Get(), back.Get(), 4, now)) return 11;
         const int g = fc4fw::kUiGrow;
         unsigned vmBad = 0, inLayer = 0;
         for (int y = 0; y < int(H); ++y)
@@ -110,7 +109,7 @@ int main() {
                 for (int dy = -g; dy <= g; ++dy) for (int dx = -g; dx <= g; ++dx) grownVm |= vm(x + dx, y + dy);
                 const UINT i = (UINT(y) * W + UINT(x)) * 4;
                 const unsigned char alpha = grownVm || grown(UINT(x), UINT(y)) ? 255 : 0;
-                if (ui[i + 3] != alpha || ui[i] != now[i] || ui[i + 1] != now[i + 1] || ui[i + 2] != now[i + 2]) ++vmBad;
+                if (ui[i + 3] != alpha || ui[i] != rgba[i] || ui[i + 1] != rgba[i + 1] || ui[i + 2] != rgba[i + 2]) ++vmBad;
                 if (grownVm) ++inLayer;
                 else if (scene[i] != bgra[i + 2] || scene[i + 1] != bgra[i + 1] || scene[i + 2] != bgra[i]) ++vmBad; // world untouched
             }
