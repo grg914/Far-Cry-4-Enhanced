@@ -13,6 +13,21 @@ static class Program
     ///   --lang fr|en           (window language; default: remembered choice, else Windows language)
     /// Exit code 0 = success.
     /// </summary>
+    /// <summary>Console text without accents: PowerShell decodes the output with the
+    /// OEM code page and showed "DÚsinstallation". The --report file stays UTF-8.</summary>
+    static string Ascii(string text)
+    {
+        var sb = new System.Text.StringBuilder(text.Length);
+        string decomposed;
+        try { decomposed = text.Normalize(System.Text.NormalizationForm.FormD); } catch { decomposed = text; }
+        foreach (var c in decomposed)
+        {
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark) continue;
+            sb.Append(c switch { '«' or '»' => '"', '’' => '\'', '–' or '—' => '-', _ => c < 128 ? c : '?' });
+        }
+        return sb.ToString();
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -27,7 +42,7 @@ static class Program
         void Note(string text, double fraction)
         {
             lines.Add(fraction >= 0 ? $"[{fraction * 100,3:0}%] {text}" : text);
-            Console.WriteLine(lines[^1]);
+            Console.WriteLine(Ascii(lines[^1]));
         }
         try
         {
