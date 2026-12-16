@@ -190,7 +190,17 @@ jobs:
           git -C local/minhook fetch --depth 1 origin c3fcafdc10146beb5919319d0683e44e3c30d537
           git -C local/minhook checkout --detach FETCH_HEAD
           if ((git -C local/minhook rev-parse HEAD) -ne 'c3fcafdc10146beb5919319d0683e44e3c30d537') { exit 1 }
-      - run: cmake -S native-runtime -B build-native -A x64 -DMINHOOK_SOURCE_DIR="${{ github.workspace }}/local/minhook"
+      - name: Fetch pinned Streamline headers only (frame generation compile check)
+        shell: pwsh
+        run: |
+          git init local/streamline-fg
+          git -C local/streamline-fg remote add origin https://github.com/NVIDIA-RTX/Streamline.git
+          git -C local/streamline-fg sparse-checkout init --cone
+          git -C local/streamline-fg sparse-checkout set include
+          git -C local/streamline-fg fetch --depth 1 --filter=blob:none origin 625db07d4bca5abc67d781c42af7e7fb0761f1b6
+          git -C local/streamline-fg checkout --detach FETCH_HEAD
+          if ((git -C local/streamline-fg rev-parse HEAD) -ne '625db07d4bca5abc67d781c42af7e7fb0761f1b6') { exit 1 }
+      - run: cmake -S native-runtime -B build-native -A x64 -DMINHOOK_SOURCE_DIR="${{ github.workspace }}/local/minhook" -DSTREAMLINE_INCLUDE_DIR="${{ github.workspace }}/local/streamline-fg/include"
       - run: cmake --build build-native --config Release
       - run: ctest --test-dir build-native -C Release --output-on-failure
       - name: Upload diagnostic DLLs (not a game installer)

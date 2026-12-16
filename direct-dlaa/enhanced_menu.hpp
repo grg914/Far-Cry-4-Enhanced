@@ -79,6 +79,7 @@ struct Settings {
     int mouseFix{0};   // Pass 285: Mouse Fix package of the owner's Golden Path file (input action map): 0 game, 1 on (next launch, fc4e_mods.ps1)
     int noIntro{0};    // Pass 287: No Startup Videos package (logo videos replaced by an empty one): 0 game, 1 on (next launch, fc4e_mods.ps1)
     int sharpSights{0}; // Pass 287: Ceano's Sharper Vanilla Sights package (5 sight textures): 0 game, 1 on (next launch, fc4e_mods.ps1)
+    int frameGen{0};    // Pass 293: DLSS Frame Generation: 0 off, 1 x2, 2 x3, 3 x4 (loads at launch, then live; Enhanced/DLAA, DX12 SDR)
     int dlssExposure{0}; // Pass 283: exposure given to DLSS: 0 the game's (1.0, the scene is already exposed for the tone curve), 1 DLSS auto (live, feature recreated)
 };
 
@@ -105,7 +106,7 @@ void setNrBuild(bool nr) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 63;
+constexpr int kRows = 64;
 // Row 0..59 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
@@ -152,6 +153,8 @@ float hdrPaperNits(int hdrWhite) noexcept;
 // locked in the menu, its value kept), or nullptr when it can. nrBuild: the
 // proxy was compiled with the experimental NR (hybrid) backend.
 const wchar_t* lockReason(const Settings& s, int row, bool nrBuild) noexcept;
+// Pass 293: row 63 asks for frame generation and nothing locks it.
+bool frameGenActive(const Settings& s) noexcept;
 // Pass 279: side of the aim dot in back buffer pixels (0: none) for a height.
 unsigned aimDotSize(int aimDot, unsigned height) noexcept;
 } // namespace detail

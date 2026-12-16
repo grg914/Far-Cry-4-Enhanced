@@ -124,7 +124,8 @@ constexpr SettingField kFields[] = {
     {"sparks", &Settings::sparks, 1},
     {"mouse_fix", &Settings::mouseFix, 1},
     {"no_intro", &Settings::noIntro, 1},
-    {"sharp_sights", &Settings::sharpSights, 1}
+    {"sharp_sights", &Settings::sharpSights, 1},
+    {"frame_gen", &Settings::frameGen, 3}
 };
 static_assert(sizeof(kFields)/sizeof(kFields[0]) == kRows, "every menu row must persist");
 }
@@ -262,8 +263,13 @@ const wchar_t* lockReason(const Settings& s, int row, bool nrBuild) noexcept {
     case 29: return off ? kOff : s.mode == 0 ? L"en DLAA, la m\u00e9thode ne change rien" : nullptr;
     case 27: return s.dx12 ? nullptr : L"activez d'abord l'affichage DX12";
     case 28: return !s.dx12 ? L"activez d'abord l'affichage DX12" : !s.hdr ? L"activez d'abord le HDR" : nullptr;
+    // Pass 293: DLSS Frame Generation on the DX12 presenter, Enhanced method or DLAA, SDR, without NR.
+    case 63: return off ? kOff : s.mode >= 1 && s.mode <= 4 && s.route != 0 ? L"r\u00e9glage de la m\u00e9thode Enhanced et du DLAA" :
+        !s.dx12 ? L"activez d'abord l'affichage DX12" : s.hdr ? L"G\u00e9n\u00e9ration d'images : sans HDR pour l'instant" :
+        s.nrEnhanced == 1 || s.nrEnhanced == 2 ? L"G\u00e9n\u00e9ration d'images : sans DLSS NR pour l'instant" : nullptr;
     // Pass 289: Frame Warp runs live on the Enhanced method only (D3D11 NGX, SDR).
-    case 38: return off ? kOff : s.mode >= 1 && s.mode <= 4 && s.route != 0 ? L"r\u00e9glage de la m\u00e9thode Enhanced et du DLAA" :
+    case 38: if (!off && frameGenActive(s)) return L"Frame Warp : pas avec la g\u00e9n\u00e9ration d'images pour l'instant";
+        return off ? kOff : s.mode >= 1 && s.mode <= 4 && s.route != 0 ? L"r\u00e9glage de la m\u00e9thode Enhanced et du DLAA" :
         s.dx12 && s.hdr ? L"Frame Warp : sans HDR pour l'instant" :
         s.nrEnhanced == 1 || s.nrEnhanced == 2 ? L"Frame Warp : sans DLSS NR pour l'instant" : nullptr;
     case 39: case 41: return L"Frame Warp : m\u00e9thode Enhanced seulement pour l'instant";
@@ -288,6 +294,7 @@ const wchar_t* lockReason(const Settings& s, int row, bool nrBuild) noexcept {
     if (row == 55) return nr == 1 ? nullptr : L"Pre-SR seulement";
     return nullptr;
 }
+bool frameGenActive(const Settings& s) noexcept { return s.frameGen > 0 && !lockReason(s, 63, false); }
 unsigned aimDotSize(int aimDot, unsigned height) noexcept {
     if (aimDot < 1 || aimDot > 2 || height < 480) return 0;
     return aimDot == 1 ? 3u : 5u;
@@ -425,6 +432,7 @@ int gLaunchLighting = 0;      // Pass 273: Golden Path lighting / water packages
 int gLaunchWaterColor = 0;
 int gLaunchMouseFix = 0;      // Pass 285: Golden Path Mouse Fix (patch_hd) this launch started with
 int gLaunchNoIntro = 0, gLaunchSharpSights = 0; // Pass 287: Golden Path startup videos / sights (patch_hd)
+bool gLaunchFrameGen = false; // Pass 293: Streamline loaded this launch (row 63 on and the launcher's folder)
 bool gLaunchDiagnostic = false;
 int gLaunchNr = 0, gLaunchNrPhotometric = 0, gLaunchNrResolution = 0;
 int gLaunchNrModelPreset=0,gLaunchNrDeferred=0,gLaunchNrPasses=0;
@@ -441,8 +449,10 @@ int nrPreference(const Settings& s) noexcept {
 // Pass 289: live Frame Warp follows the launch method (Enhanced or DLAA).
 bool frameWarpWanted(const Settings& s) noexcept {
     return !gLaunchDiagnostic && gLaunchMode >= 0 && gLaunchMode <= 4 && (gLaunchMode == 0 || gLaunchRoute == 0) &&
-        s.latewarpEnhanced == 1 && !(gLaunchDx12 && s.hdr) && nrPreference(s) == 0;
+        s.latewarpEnhanced == 1 && !(gLaunchDx12 && s.hdr) && nrPreference(s) == 0 && !frameGenActive(s);
 }
+// Pass 293: generated frames sent to the runtime (live once Streamline is loaded).
+int frameGenLive(const Settings& s) noexcept { return gLaunchFrameGen && gLaunchDx12 && frameGenActive(s) ? s.frameGen : 0; }
 int liveNrStrength(const Settings& s) noexcept {
     return gLaunchMenuHybrid&&gLaunchNr!=0&&nrPreference(s)==0?0:s.nrStrength;
 }
@@ -585,6 +595,7 @@ const wchar_t* const kDof[] = {L"Jeu d'origine", L"D\u00e9sactiv\u00e9"};
 const wchar_t* const kGrade[] = {L"Jeu d'origine", L"L\u00e9ger", L"Fort", L"R\u00e9duit"};
 const wchar_t* const kExposure[] = {L"Jeu d'origine", L"-0,5 IL", L"-0,25 IL", L"+0,25 IL", L"+0,5 IL"};
 const wchar_t* const kAimDot[] = {L"D\u00e9sactiv\u00e9", L"Point fin", L"Point moyen"};
+const wchar_t* const kFrameGen[] = {L"D\u00e9sactiv\u00e9", L"x2", L"x3", L"x4"};
 const wchar_t* const kPostTarget[] = {L"Image du jeu (apr\u00e8s DLSS)", L"Image finale (avec l'interface)"};
 
 void addRows() noexcept {
@@ -725,6 +736,9 @@ void addRows() noexcept {
         L"Far Cry Enhanced. Les vid\u00e9os des logos au lancement sont saut\u00e9es (paquet No Startup Videos de votre fichier Golden Path). Pris en compte au prochain lancement du jeu.", kHd, 2, gShown.noIntro);
     addSelector(kFirstIndex + 62, L"Enhanced : viseurs plus nets",
         L"Far Cry Enhanced. R\u00e9ticules plus nets pour les viseurs des pistolets, fusils et de l'arc ; lunettes de pr\u00e9cision inchang\u00e9es (paquet Ceano's Sharper Vanilla Sights de votre fichier Golden Path). Pris en compte au prochain lancement du jeu.", kHd, 2, gShown.sharpSights);
+    // Pass 293: DLSS Frame Generation (Streamline DLSS-G) on the DX12 presenter.
+    addSelector(kFirstIndex + 63, L"Enhanced : g\u00e9n\u00e9ration d'images DLSS",
+        L"Far Cry Enhanced. DLSS Frame Generation : NVIDIA calcule des images entre les vraies (x2 : une image ajout\u00e9e par image du jeu). M\u00e9thode Enhanced et DLAA, affichage DX12 sans HDR. Reflex reste actif. Demande les fichiers Streamline de NVIDIA. Activer : au prochain lancement du jeu ; ensuite changer ou d\u00e9sactiver : tout de suite.", kFrameGen, 4, gShown.frameGen);
 }
 
 // A wrong address must end the menu, never the game.
@@ -859,6 +873,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     if (next.vignette != gShown.vignette) fc4direct::setVignetteOff(next.vignette != 0);
     if (next.aimDot != gShown.aimDot) fc4direct::setAimDot(aimDotSize(next.aimDot, 2160));
     if (frameWarpWanted(next) != frameWarpWanted(gShown)) fc4direct::setFrameWarp(frameWarpWanted(next));
+    if (frameGenLive(next) != frameGenLive(gShown)) fc4direct::setFrameGen(frameGenLive(next));
     if (next.sparks != gShown.sparks) fc4direct::setSparks(next.sparks ? 1.f : 0.f);
     if(next.nrStrength!=gShown.nrStrength||next.nrLimit!=gShown.nrLimit||next.nrHighlights!=gShown.nrHighlights||
        liveNrStrength(next)!=liveNrStrength(gShown))
@@ -886,6 +901,7 @@ void applyOurs(int row, uint32_t value) noexcept {
     else if (row == 60) logLine("menu_apply_golden mouse_fix=%d launch=%d", next.mouseFix, gLaunchMouseFix);
     else if (row == 61) logLine("menu_apply_golden no_intro=%d launch=%d", next.noIntro, gLaunchNoIntro);
     else if (row == 62) logLine("menu_apply_golden sharp_sights=%d launch=%d", next.sharpSights, gLaunchSharpSights);
+    else if (row == 63) logLine("menu_apply_framegen frame_gen=%d active=%d live=%d loaded=%d", next.frameGen, int(frameGenActive(next)), frameGenLive(next), int(gLaunchFrameGen));
     else if (row == 59) logLine("menu_apply_sparks sparks=%d", next.sparks);
     else if (row == 58) logLine("menu_apply_dlss_exposure exposure=%s", next.dlssExposure ? "auto" : "game");
     else if (row == 57) logLine("menu_apply_aim_dot dot=%d", next.aimDot);
@@ -910,6 +926,7 @@ void applyOurs(int row, uint32_t value) noexcept {
         (row == 29 && gLaunchMode >= 1 && gLaunchMode <= 4 && next.route != gLaunchRoute) || (row == 34 && next.lighting != gLaunchLighting) ||
         (row == 35 && next.waterColor != gLaunchWaterColor) || (row == 60 && next.mouseFix != gLaunchMouseFix) ||
         (row == 61 && next.noIntro != gLaunchNoIntro) || (row == 62 && next.sharpSights != gLaunchSharpSights) ||
+        (row == 63 && frameGenActive(next) && !gLaunchFrameGen) ||
         (gLaunchMenuHybrid && ((row==45 && next.nrPhotometric!=gLaunchNrPhotometric)||(row==53&&next.nrResolution!=gLaunchNrResolution)||
           (row>=46&&row<=49&&fc4direct::nrModelPack(next.nrModelIntensity,next.nrModelStructure,next.nrModelTone,next.nrModelSkin)!=gLaunchModelTuning)||
           (row==54&&next.nrModelPreset!=gLaunchNrModelPreset)||(row==55&&next.nrDeferredPre!=gLaunchNrDeferred)||(row==56&&next.nrPasses!=gLaunchNrPasses))) ||
@@ -1022,7 +1039,7 @@ void __fastcall hkUpdate(void* self) {
         if (gShown.mode != gLaunchMode || gShown.af != gLaunchAf || gShown.mip0 != gLaunchMip0 ||
             gShown.hdTextures != gLaunchHd || gShown.dx12 != gLaunchDx12 || (gLaunchMode >= 1 && gLaunchMode <= 4 && gShown.route != gLaunchRoute) ||
             gShown.lighting != gLaunchLighting || gShown.waterColor != gLaunchWaterColor || gShown.mouseFix != gLaunchMouseFix ||
-            gShown.noIntro != gLaunchNoIntro || gShown.sharpSights != gLaunchSharpSights ||
+            gShown.noIntro != gLaunchNoIntro || gShown.sharpSights != gLaunchSharpSights || (frameGenActive(gShown) && !gLaunchFrameGen) ||
             (gLaunchMenuHybrid && (gShown.nrPhotometric!=gLaunchNrPhotometric ||gShown.nrResolution!=gLaunchNrResolution||
              gShown.nrModelPreset!=gLaunchNrModelPreset||gShown.nrDeferredPre!=gLaunchNrDeferred||gShown.nrPasses!=gLaunchNrPasses||fc4direct::nrModelPack(gShown.nrModelIntensity,gShown.nrModelStructure,gShown.nrModelTone,gShown.nrModelSkin)!=gLaunchModelTuning||
              nrNeedsRestart(gShown)))) offerRestart();
@@ -2064,6 +2081,9 @@ HRESULT install(const Settings& active, bool diagnostic) noexcept {
     gLaunchNoIntro = active.noIntro;
     gLaunchSharpSights = active.sharpSights;
     gLaunchDx12 = active.dx12;
+    { wchar_t dir[8]{}; gLaunchFrameGen = frameGenActive(active) && active.mode >= 0 && active.mode <= 4 && !diagnostic &&
+        GetEnvironmentVariableW(L"FC4_DIRECT_FRAMEGEN_DIR", dir, 8) > 0; }
+    fc4direct::setFrameGen(frameGenLive(active));
     fc4direct::setDisplay(active.dx12 != 0, active.hdr != 0, hdrPaperNits(active.hdrWhite));
     fc4direct::setTerrainMipBias(sharpBias(active.sharp));
     fc4direct::setPostEffects(sharpenAmount(active.sharpen), vibranceAmount(active.vibrance));

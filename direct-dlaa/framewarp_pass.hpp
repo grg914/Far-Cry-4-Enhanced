@@ -102,6 +102,7 @@ public:
         return true;
     }
     D3D11_TEXTURE2D_DESC hudlessDesc() const noexcept { return hudlessDesc_; }
+    ID3D11Texture2D* hudless() const noexcept { return hudless_.Get(); } // Pass 293: frame generation
     // Display-size NGX surfaces.
     HRESULT ensureSurfaces(UINT w, UINT h) noexcept {
         if (!device_) return E_FAIL;

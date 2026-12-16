@@ -13,6 +13,7 @@
 #include "latewarp_query_boundary.hpp"
 #include "framewarp_live.hpp"
 #include "framewarp_pass.hpp"
+#include "framegen_math.hpp"
 #include "framewarp_input.hpp"
 #include "menu_pacing.hpp"
 #include "../private-ngx/latewarp_parameter_contract.hpp"
@@ -197,6 +198,21 @@ struct FrameWarpLive {
 };
 FrameWarpLive* gFw = nullptr; // never freed (process lifetime, like the presenter)
 inline bool frameWarpObserving() noexcept { return gFw && !gFw->dead && gFrameWarp.load(std::memory_order_relaxed); }
+// Pass 293: DLSS Frame Generation (Streamline DLSS-G on the DX12 presenter).
+// It reads the same camera and image without interface as Frame Warp.
+std::atomic<int> gFrameGenWanted{0};       // generated frames per real one (menu, live)
+std::atomic<bool> gFrameGenObserve{false}; // presenter ready and generation wanted: capture camera + hudless
+wchar_t gFrameGenDir[MAX_PATH]{};          // Streamline folder; empty: not loaded this launch
+inline bool cameraObserving() noexcept {
+    return gFw && ((!gFw->dead && gFrameWarp.load(std::memory_order_relaxed)) || gFrameGenObserve.load(std::memory_order_relaxed));
+}
+struct FrameGenFrame {
+    bool valid{}; uint64_t frame{};
+    fc4native::FrameGenSource src{};
+    fc4fw::Camera prevCam{}; uint64_t prevFrame{~0ull};
+    float jitterX{}, jitterY{}; bool reset{}; uint64_t evalFrame{~0ull};
+    const char* lastState{""}; int lastWanted{-1}; unsigned refusals{};
+} gFg;
 // Pass 262: depth of field off. The DOF pixel shaders keep cbuffer
 // CPostFxDepthOfFieldParameterProvider with _BlurScale; the same table and
 // buffer patch as the terrain bias carry it, tagged with kVtKindDof (bit 61),
@@ -2998,6 +3014,7 @@ void onAnchor() noexcept {
     gpuMark(2);
     gR->st.lastBackend = hr;
     if (FAILED(hr)) { gR->backendFailed = true; return; }
+    gFg.jitterX = in.jitterX; gFg.jitterY = in.jitterY; gFg.reset = in.reset; gFg.evalFrame = gR->frameNo; // Pass 293
     applyPost(c);
     if (gCfg.quality) {
         gR->publishedScene = res.Get();
@@ -3631,7 +3648,7 @@ HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT 
     CpuHook cpu(cpuConst);
     HRESULT hr;
     { CpuOrig o; hr = oMap(c, r, sub, type, flags, m); }
-    if (SUCCEEDED(hr) && m && m->pData && (gCfg.quality || frameWarpObserving()) && (type == D3D11_MAP_WRITE_DISCARD || type == D3D11_MAP_WRITE_NO_OVERWRITE || type == D3D11_MAP_WRITE) && onRender(c)) {
+    if (SUCCEEDED(hr) && m && m->pData && (gCfg.quality || cameraObserving()) && (type == D3D11_MAP_WRITE_DISCARD || type == D3D11_MAP_WRITE_NO_OVERWRITE || type == D3D11_MAP_WRITE) && onRender(c)) {
         UINT w = 0;
         // Pass 289: without DLSS upscaling, only the camera uploads get a CPU shadow (Frame Warp reads them).
         if (constantBuffer(r, &w) && (gCfg.quality || (type == D3D11_MAP_WRITE_DISCARD && !sub && fc4fw::cameraUploadBytes(w)))) {
@@ -3673,7 +3690,7 @@ void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s
             gCbMapped.erase(r);
             if (it.real) {
                 std::memcpy(it.real, it.data, it.width); // the game's data reaches the driver first
-                if (onRender(c) && frameWarpObserving()) frameWarpNoteUpload(r, it.data, it.width);
+                if (onRender(c) && cameraObserving()) frameWarpNoteUpload(r, it.data, it.width);
                 if(gCfg.latewarpCapture&&onRender(c))
                     gR->warpCamera.noteShadowBeforeUnmap(c,r,sub,it.data,it.width,
                         gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);
@@ -3702,8 +3719,8 @@ void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resourc
     if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);gR->warpHistoricalJoin.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r,FC4_CALLER(),data,gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);else gR->warpCamera.noteOpaqueWrite(c,r);}
     if (!box && data && gCfg.quality && onRender(c)) {
         UINT w = 0;
-        if (auto* b = constantBuffer(r, &w)) { noteConstants(b, data, w); if (!sub && frameWarpObserving()) frameWarpNoteUpload(r, data, w); }
-    } else if (!box && !sub && data && frameWarpObserving() && onRender(c)) {
+        if (auto* b = constantBuffer(r, &w)) { noteConstants(b, data, w); if (!sub && cameraObserving()) frameWarpNoteUpload(r, data, w); }
+    } else if (!box && !sub && data && cameraObserving() && onRender(c)) {
         UINT w = 0;
         if (constantBuffer(r, &w)) frameWarpNoteUpload(r, data, w);
     }
@@ -3821,7 +3838,7 @@ void hdrAfterCompose() noexcept;
 void frameWarpBindCamera() noexcept;
 void beforeDraw() noexcept {
     ++gR->frameDraws;
-    if (gR->mainBound && gFw && gFw->camFrame != gR->frameNo && frameWarpObserving()) frameWarpBindCamera(); // Pass 289
+    if (gR->mainBound && gFw && gFw->camFrame != gR->frameNo && cameraObserving()) frameWarpBindCamera(); // Pass 289
     if (gCfg.subres) subresDraw();
     if (!gR->stencilPending.empty()) stencilForDraw();
     if (gR->standInBound && !gR->fullDepthTouched) standInWriteCheck(); // Pass 291
@@ -3841,7 +3858,7 @@ void beforeDraw() noexcept {
     }
     gR->warpComposePending=gCfg.latewarpCapture&&!gCfg.subres&&gR->published&&gR->currentRole==roleCompose;
     // Pass 289: the frame's first compose draw gives the Frame Warp its picture without HUD.
-    if (gR->currentRole == roleCompose && gR->published && !gCfg.subres && gFw && gFw->hudlessFrame != gR->frameNo && frameWarpObserving())
+    if (gR->currentRole == roleCompose && gR->published && !gCfg.subres && gFw && gFw->hudlessFrame != gR->frameNo && cameraObserving())
         gFw->composePending = true;
 }
 bool inList(ID3D11PixelShader* const* list, UINT n, ID3D11PixelShader* ps) noexcept {
@@ -4795,6 +4812,8 @@ void drawAimDot(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c, 
 
 void frameWarpPresent(IDXGISwapChain* chain) noexcept;
 void frameWarpSummary() noexcept;
+void frameGenCollect() noexcept;
+void frameGenSummary() noexcept;
 void onPresent(IDXGISwapChain* chain) noexcept {
     if (!gR) {
         if (!bind(chain)) return;
@@ -4832,6 +4851,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (gCfg.subres && gR->subresLarge && !gR->subresRan) subresRun("present"); // Pass 271
     finishWarpCandidate(chain); // before overlays, state reset and Present
     frameWarpPresent(chain);    // Pass 289: before the final grade, aim dot and counter
+    frameGenCollect();          // Pass 293: this frame's inputs for DLSS Frame Generation
     FrameReport report{};
     // Pass 271: with the engine's SubResolution the frame's structure is the enlarge, not the anchor shader.
     report.motionSeen = gR->motionSeen; report.anchorSeen = gCfg.subres ? gR->subresEnlarged : gR->anchorSeen;
@@ -4964,6 +4984,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
             (unsigned long long)gVtDrawsDeferred.load(), gVtContexts.load(), (unsigned long long)gVtPatches.load(), gVtFull.load() ? 1 : 0);
         logRaw(line);
         frameWarpSummary(); // Pass 289
+        frameGenSummary();  // Pass 293
         if (gCfg.subres) { // Pass 271
             std::snprintf(line, sizeof(line), "subres_summary runs=%llu enlarged=%llu prepared=%llu scene=%ux%u display=%ux%u failed=%d late_jitter_end=%llu\r\n",
                 (unsigned long long)gR->subresRuns, (unsigned long long)gR->subresEnlargedFrames, (unsigned long long)gR->subresPreparedFrames,
@@ -5105,6 +5126,14 @@ void sampleLatency() noexcept {
     char line[200]; std::snprintf(line, sizeof(line), "frame_split cpu_ms=%.2f present_ms=%.2f gpu_active_ms=%.2f gpu_frame_ms=%.2f latency_ms=%.1f frames=%u\r\n",
         cpu / m / 1000.0, present / m / 1000.0, active / m / 1000.0, gframe / m / 1000.0, gLatencyMs, m);
     logRaw(line);
+}
+// Pass 293: Streamline's Reflex takes over (frame generation): our low
+// latency mode off on the game's device, no more markers or sleeps from us.
+void standDown() noexcept {
+    if (!active) { tried = true; return; }
+    if (setSleep) { SleepParams p{}; p.version = uint32_t(sizeof(p)) | (1u << 16); setSleep(device.Get(), &p); }
+    active = false; tried = true; gLatencyMs = 0.;
+    logRaw("reflex_handover to=streamline\r\n");
 }
 bool begin(IDXGISwapChain* chain) noexcept {
     if(!tried)start(chain);
@@ -5287,6 +5316,66 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     ++fw.warped; fw.sumYaw += std::abs(dyaw); fw.sumPitch += std::abs(dpitch);
     if (fw.warped == 1) logRaw("framewarp_first_warp\r\n");
 }
+// ---------------------------------------------------------------- Pass 293: DLSS Frame Generation
+// At Present (onPresent, before frameNo advances): depth and motion as given
+// to DLSS (render size), the camera of this frame and of the previous one,
+// the jitter sent to DLSS and the compose output (scene without interface).
+void frameGenCollect() noexcept {
+    gFg.valid = false;
+    if (!gFrameGenObserve.load(std::memory_order_relaxed)) { gFg.prevFrame = ~0ull; return; }
+    if (!gFw) { gFw = new (std::nothrow) FrameWarpLive(); if (!gFw) return; }
+    auto& fw = *gFw;
+    const char* why = nullptr;
+    if (gCfg.subres) why = "moteur_route";
+    else if (!gR->published) why = "no_scene";
+    else if (gFg.evalFrame != gR->frameNo) why = "no_dlss_frame";
+    else if (fw.camFrame != gR->frameNo) why = "no_camera";
+    else if (!gR->depth || !gR->motion) why = "no_depth";
+    if (why) {
+        gFg.prevFrame = ~0ull;
+        if (std::strcmp(why, "no_scene") && gFg.refusals < 6) { ++gFg.refusals; char line[80]; std::snprintf(line, sizeof(line), "framegen_input_refused why=%s\r\n", why); logRaw(line); }
+        return;
+    }
+    const bool reset = gFg.reset || gFg.prevFrame + 1 != gR->frameNo;
+    auto& k = gFg.src.constants;
+    if (!fc4fg::slCamera(fw.frameCam, reset ? fw.frameCam : gFg.prevCam, k.camera)) {
+        gFg.prevFrame = ~0ull;
+        if (gFg.refusals < 6) { ++gFg.refusals; logRaw("framegen_input_refused why=camera\r\n"); }
+        return;
+    }
+    k.jitterX = gFg.jitterX; k.jitterY = gFg.jitterY; k.reset = reset;
+    gFg.src.depth = gR->depth.Get(); gFg.src.motion = gR->motion.Get();
+    gFg.src.renderWidth = gR->width; gFg.src.renderHeight = gR->height;
+    // The grade on the final image would make every pixel differ from the
+    // compose output: no image without interface then (the HUD is generated too).
+    gFg.src.hudless = fw.hudlessFrame == gR->frameNo && !(gPostFinal.load(std::memory_order_relaxed) && gradeActive()) ? fw.pass.hudless() : nullptr;
+    gFg.prevCam = fw.frameCam; gFg.prevFrame = gR->frameNo;
+    gFg.frame = gR->frameNo; gFg.valid = true;
+}
+// After our Present: follow the presenter's state (log on change).
+void frameGenAfterPresent() noexcept {
+    if (!gPresenter) return;
+    const bool ready = gPresenter->frameGenReady();
+    const int wanted = gFrameGenWanted.load(std::memory_order_relaxed);
+    gFrameGenObserve = ready && wanted > 0;
+    const auto st = gPresenter->frameGenStats();
+    if (st.state != gFg.lastState || wanted != gFg.lastWanted) {
+        gFg.lastState = st.state; gFg.lastWanted = wanted;
+        char line[160]; std::snprintf(line, sizeof(line), "framegen state=%s wanted=x%d max=x%d init=%d\r\n", st.state, wanted + 1, st.maxGenerated + 1, st.initResult);
+        logRaw(line);
+    }
+}
+void frameGenSummary() noexcept {
+    if (!gFrameGenDir[0] || !gPresenter) return;
+    const auto st = gPresenter->frameGenStats();
+    static unsigned long long lastReal = 0, lastShown = 0, lastGen = 0;
+    const unsigned long long real = st.realFrames - lastReal, shown = st.shownFrames - lastShown, gen = st.generatedRealFrames - lastGen;
+    lastReal = st.realFrames; lastShown = st.shownFrames; lastGen = st.generatedRealFrames;
+    char line[256]; std::snprintf(line, sizeof(line), "framegen_summary state=%s wanted=x%d generating=x%d real=%llu with_generation=%llu shown=%llu shown_per_real=%.2f status=0x%x vram_mb=%llu hudless=%d\r\n",
+        st.state, gFrameGenWanted.load() + 1, st.generating + 1, real, gen, shown, real ? double(shown) / double(real) : 0.0, st.lastStatus,
+        st.vramEstimate >> 20, gFg.src.hudless ? 1 : 0);
+    logRaw(line);
+}
 void frameWarpSummary() noexcept {
     if (!gFw) return;
     auto& fw = *gFw;
@@ -5365,6 +5454,7 @@ void hdrAfterCompose() noexcept {
         hdrCopy(2,r.Get(),noSrgb(rd.Format))&&SUCCEEDED(r.As(&gHdrCap.composeOutput));
     if(!gHdrCap.stamp.finish(gR->lastChain,gR->frameNo,copied))gHdrCap.invalidate();
 }
+void frameGenAfterPresent() noexcept;
 // Our Direct3D 12 chain instead of the game's Present. false: present the game's chain.
 bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c, UINT sync, UINT flags, HRESULT& hr,
                  bool sourceFrameValid=false,std::uint64_t sourceFrame=0) noexcept {
@@ -5373,6 +5463,11 @@ bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c,
     if (!gPresenter) gPresenter = new (std::nothrow) fc4native::Dx12Presenter();
     if (!gPresenter) return false;
     fc4native::DisplayOptions o{}; o.hdr = gHdrOn.load(std::memory_order_relaxed); o.paperNits = gHdrPaper.load(std::memory_order_relaxed);
+    // Pass 293: Streamline loads at the presenter's first frame when the menu asked for frame generation at launch.
+    o.frameGenDir = gFrameGenDir[0] ? gFrameGenDir : nullptr;
+    o.frameGen = gFrameGenWanted.load(std::memory_order_relaxed);
+    o.reflexLevel = gReflexLevel.load(std::memory_order_relaxed);
+    const fc4native::FrameGenSource* fgSource = sourceFrameValid && gFg.valid && gFg.frame == sourceFrame ? &gFg.src : nullptr;
     auto& cap = gHdrCap;
     fc4native::HdrSources s{};
     const bool have = o.hdr&&sourceFrameValid&&!gDead.load(std::memory_order_relaxed)&&
@@ -5402,7 +5497,9 @@ bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c,
     }
     cap.invalidate(); // cached SRVs remain owned through the synchronous presenter call
     HRESULT r;
-    { Inside inside; r = gPresenter->present(chain, d, c, sync, flags, o, have ? &s : nullptr); }
+    { Inside inside; r = gPresenter->present(chain, d, c, sync, flags, o, have ? &s : nullptr, fgSource); }
+    gFg.valid = false;
+    frameGenAfterPresent();
     const bool used = r != S_FALSE;
     gHdrCapture = r==S_OK && gPresenter->hdrActive() && o.hdr && !gLite.load(std::memory_order_relaxed);
     char line[512];
@@ -5606,6 +5703,8 @@ void menuPace() noexcept {
     QueryPerformanceCounter(&gPaceRelease);
 }
 HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags) {
+    // Pass 293: Streamline's own swap chains (generated frames come from its threads).
+    if (fc4native::Dx12Presenter::ownsChain(chain)) { Inside inside; return oPresent(chain, sync, flags); }
     const bool outer = !tInside;
     if(flags&DXGI_PRESENT_TEST){Inside inside;return oPresent(chain,sync,flags);}
     if (gLite.load(std::memory_order_relaxed)) {
@@ -5643,7 +5742,11 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
     const bool lowLatency = outer && owner() && gR && gR->lastChain==chain && gR->lastChainOurs && !gDead.load(std::memory_order_relaxed);
     Inside inside; // DXGI composition, overlays and Auto HDR run inside: never observed
     if (lowLatency) menuPace(); // Pass 290: menus only, never gameplay
-    const bool marks = lowLatency && reflex::begin(chain);
+    // Pass 293: once frame generation runs, Streamline's Reflex (on the D3D12
+    // presenter) replaces ours: never two sleeps per frame.
+    const bool streamlineReflex = gPresenter && gPresenter->frameGenReady();
+    if (streamlineReflex) reflex::standDown();
+    const bool marks = lowLatency && !streamlineReflex && reflex::begin(chain);
     // Pass 269: our Direct3D 12 chain (menu "affichage DX12") for the bound device's chain.
     HRESULT hr;
     const bool ours = lowLatency &&
@@ -5661,6 +5764,7 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
 
 void noteDisplay(IDXGISwapChain* chain) noexcept;
 HRESULT STDMETHODCALLTYPE hkResizeBuffers(IDXGISwapChain* chain, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT flags) {
+    if (fc4native::Dx12Presenter::ownsChain(chain)) { Inside inside; return oResizeBuffers(chain, n, w, h, f, flags); } // Pass 293
     if (gLite.load()) {
         const bool own=!tInside&&liteOwns(chain);
         if(own)presentWindow.clear();
@@ -5831,6 +5935,15 @@ void setAimDot(unsigned pixels) noexcept { gAimDot = pixels > 9 ? 9 : pixels; }
 void requestFeatureRecreate() noexcept { gRecreateFeature = true; }
 void setDepthOfFieldOff(bool off) noexcept { gDofOff = off; }
 void setFrameWarp(bool on) noexcept { gFrameWarp = on; }
+// Pass 293: DLSS Frame Generation.
+void setFrameGen(int generated) noexcept { gFrameGenWanted = generated < 0 ? 0 : generated > 3 ? 3 : generated; }
+void frameGenLog(const char* line) noexcept { char b[600]; std::snprintf(b, sizeof(b), "%s\r\n", line); logRaw(b); }
+void setFrameGenLaunch(const wchar_t* dir) noexcept {
+    gFrameGenDir[0] = 0;
+    if (!dir || !dir[0] || std::wcslen(dir) >= MAX_PATH) return;
+    wcscpy_s(gFrameGenDir, dir);
+    fc4native::FrameGen::setLog(&frameGenLog);
+}
 float cameraFovDegrees() noexcept { gFovTracking.store(true, std::memory_order_relaxed); return gCameraFovDeg.load(std::memory_order_relaxed); }
 void stopFovTracking() noexcept { gFovTracking.store(false, std::memory_order_relaxed); }
 bool inPlay(unsigned withinMs) noexcept {

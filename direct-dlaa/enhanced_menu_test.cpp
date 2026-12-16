@@ -18,7 +18,7 @@ int main() {
     using fc4menu::detail::Group;
     // Exercise every pair of persisted controls, including nonzero defaults.
     constexpr int maxValue[]{5,3,2,3,1,2,1,2,2,2,2,2,2,2,4,1,1,1,2,2,2,1,5,
-                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,3,1,4,4,4,5,4,4,4,1,2,1,1,2,1,1,1,1,1};
+                             5,3,1,1,1,6,2,3,3,4,1,1,1,2,2,1,1,2,1,4,6,3,1,4,4,4,5,4,4,4,1,2,1,1,2,1,1,1,1,1,3};
     static_assert(sizeof(maxValue)/sizeof(int)==kRows && kRows<=64);
     for(int a=0;a<kRows;++a) for(int b=a+1;b<kRows;++b) {
         for(int x=0;x<=maxValue[a];++x) for(int y=0;y<=maxValue[b];++y) {
@@ -63,8 +63,9 @@ int main() {
     check(ourRow(0x7E3A, &row) && row == 57, "aim dot row");
     check(ourRow(0x7E3B, &row) && row == 58 && ourRow(0x7E3C, &row) && row == 59, "Pass 283 exposure and sparks rows");
     check(ourRow(0x7E3D, &row) && row == 60, "Pass 285 mouse fix row");
-    check(ourRow(0x7E3E, &row) && row == 61 && ourRow(0x7E3F, &row) && row == 62 && !ourRow(0x7E40, &row), "Pass 287 startup videos and sights rows");
-    check(!ourRow(0x7E00, &row) && !ourRow(0x7E40, &row) && !ourRow(0x48, &row), "game rows");
+    check(ourRow(0x7E3E, &row) && row == 61 && ourRow(0x7E3F, &row) && row == 62, "Pass 287 startup videos and sights rows");
+    check(ourRow(0x7E40, &row) && row == 63, "Pass 293 frame generation row");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E41, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
     s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
@@ -256,6 +257,18 @@ int main() {
         check(!lockReason(off, 57, true), "Pass 283: aim dot in mode off");
         for (int r : {0, 2, 3, 12, 13, 14, 26, 30}) check(!lockReason(off, r, true), "mode off keeps the others");
         for (int r = 0; r < kRows; ++r) { const auto* w = lockReason(off, r, false); check(!w || (w[0] && std::wcslen(w) < 120), "short reasons"); }
+        {   // Pass 293: frame generation row 63.
+            fc4menu::Settings g{}; g.mode = 1; g.frameGen = 1;
+            check(lockReason(g, 63, false) && !frameGenActive(g), "frame gen needs dx12");
+            g.dx12 = 1; check(!lockReason(g, 63, false) && frameGenActive(g), "frame gen on dx12 sdr");
+            g.latewarpEnhanced = 1; check(lockReason(g, 38, true) != nullptr, "frame warp locked by frame gen");
+            auto h = g; h.hdr = 1; check(lockReason(h, 63, false) && !frameGenActive(h) && !lockReason(h, 38, true) == false, "frame gen sdr only");
+            h = g; h.route = 1; check(lockReason(h, 63, false) != nullptr, "frame gen enhanced method only");
+            h = g; h.mode = 0; h.route = 1; check(!lockReason(h, 63, false), "frame gen dlaa ignores route");
+            h = g; h.mode = 5; check(lockReason(h, 63, false) != nullptr, "frame gen not in mode off");
+            h = g; h.nrEnhanced = 2; check(lockReason(h, 63, false) != nullptr, "frame gen without nr");
+            h = g; h.frameGen = 0; h.latewarpEnhanced = 1; check(!lockReason(h, 38, true), "frame warp free when frame gen off");
+        }
         check(aimDotSize(0, 2160) == 0 && aimDotSize(1, 2160) == 3 && aimDotSize(2, 1080) == 5 && aimDotSize(3, 2160) == 0, "aim dot sizes");
     }
     {   // Pass 292: English menu. Every lock reason has its English line, the
