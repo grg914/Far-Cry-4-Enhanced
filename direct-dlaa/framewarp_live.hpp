@@ -225,7 +225,7 @@ private:
     // outside [lo, hi] (0 inside).
     static double outside(double v, double k, double c0, double c1) noexcept {
         const double a = k * c0, b = k * (c0 + c1);
-        const double lo = std::min(0.0, std::min(a, b)), hi = std::max(0.0, std::max(a, b));
+        const double lo = (std::min)(0.0, (std::min)(a, b)), hi = (std::max)(0.0, (std::max)(a, b));
         return v < lo ? v - lo : v > hi ? v - hi : 0.0;
     }
     void pending(int s, const InputTotals& t) noexcept {
