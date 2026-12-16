@@ -432,7 +432,7 @@ public sealed class SetupForm : Form
             Skin.Draw(g, c.Get() ? "icon_checkbox_on" : "icon_checkbox_off", 298, y + 2, 22);
             Skin.Label(g, c.Name + (c.Set == null ? Lang.T("  (inclus)", "  (included)") : ""), new RectangleF(330, y, 300, 26), 14.5f, c.Set == null ? Skin.Gold : Skin.Text, FontStyle.Bold, vcenter: true);
             Skin.Label(g, c.Desc, new RectangleF(630, y, 470, 26), 12f, Skin.Muted, vcenter: true, ellipsis: true);
-            Skin.Tag(g, new RectangleF(1110, y + 3, 100, 20), c.Available ? c.Tag : "ABSENT", c.Available);
+            Skin.Tag(g, new RectangleF(1110, y + 3, 100, 20), c.Available ? c.Tag : Lang.T("ABSENT", "MISSING"), c.Available);
         }
         Skin.Draw(g, "icon_gear", 298, 546, 40);
         Skin.Label(g, Lang.T("Méthodes DLSS", "DLSS methods"), new RectangleF(344, 538, 170, 26), 16, Skin.Text, FontStyle.Bold);
@@ -507,7 +507,7 @@ public sealed class SetupForm : Form
         Skin.Label(g, Lang.T("Dossier source (DLL NVIDIA) :", "Source folder (NVIDIA DLLs):"), new RectangleF(298, 522, 240, 30), 13, Skin.Text, FontStyle.Bold, vcenter: true);
         Skin.Field(g, new RectangleF(540, 522, 540, 30), offscreen ? o.NvidiaDir : null);
         var b = new RectangleF(1096, 520, 108, 34);
-        Skin.ImageButton(g, "btn_browse", b, Hit(b, () => BrowseFolder("nvidia3")));
+        Skin.BrowseButton(g, b, Hit(b, () => BrowseFolder("nvidia3")));
         Skin.Label(g, Lang.T("Copiées dans :", "Copied to:"), new RectangleF(298, 556, 240, 30), 13, Skin.Text, FontStyle.Bold, vcenter: true);
         Skin.Field(g, new RectangleF(540, 556, 664, 30), paths.App, readOnly: true);
         Skin.Label(g, Lang.T("ID de projet NGX :", "NGX project ID:"), new RectangleF(298, 590, 240, 30), 13, Skin.Text, FontStyle.Bold, vcenter: true);

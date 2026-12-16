@@ -358,11 +358,10 @@ static class Skin
     public static void NvidiaSide(Graphics g, float x, float y, float w)
     {
         if (!Lang.En) { Draw(g, "side_nvidia.jpg", x, y, w); return; }
-        float h = w * 300 / 420;
-        using (var black = new SolidBrush(Color.Black)) g.FillRectangle(black, x, y, w, h);
+        using (var black = new SolidBrush(Color.Black)) g.FillRectangle(black, x, y, w, 164);
         Draw(g, "side_nvidia_logo.jpg", x, y, w);
-        Label(g, "DLL libraries", new RectangleF(x + 8, y + 56, w - 8, 28), 19, Color.FromArgb(240, 222, 184), FontStyle.Bold);
-        Draw(g, "divider_gold", x + 10, y + 84, w - 30);
-        Label(g, "Select and check the NVIDIA libraries needed by the Far Cry 4 Enhanced mod.", new RectangleF(x + 8, y + 94, w - 8, 56), 12.5f, Text);
+        Label(g, "DLL libraries", new RectangleF(x + 8, y + 54, w - 8, 28), 19, Color.FromArgb(240, 222, 184), FontStyle.Bold);
+        Draw(g, "divider_gold", x + (w - 140) / 2, y + 80, 140);
+        Label(g, "Select and check the NVIDIA libraries needed by the Far Cry 4 Enhanced mod.", new RectangleF(x + 8, y + 104, w - 10, 58), 12.5f, Text);
     }
 }
