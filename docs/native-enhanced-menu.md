@@ -1672,3 +1672,17 @@ of every vertex shader with DLSS upscaling, up to 64 MB), the Moteur edge
 probe (staging readbacks), the pixel-shader bisection and F9 variants
 (`-Diag`, `FC4_DIRECT_DLSS_DIAG`). The Latewarp capture route stays (opt-in,
 off unless `FC4_DIRECT_LATEWARP_CAPTURE` is set; no cost when off).
+
+## Pass 302 — scene depth refilled only when written (2026-12-16)
+
+Trial 17:32 (DLSS Quality, about 73 fps, GPU-bound): the mod's GPU work was
+about 1.1 ms per frame, of which `depth=0.42/3` (three 4K depth passes) and
+the Pass 291 reuse never ran (no `quality_depth_reuse` line). The full-size
+stand-in of the scene depth was marked stale every time the game bound the
+scene depth itself, even for passes that only test depth. It is now stale
+at the first draw that can write depth or stencil while the scene depth is
+bound (`sourceWriteCheck`), at a clear or copy into it (as before), and
+after any command list (deferred work may write it). `gpu_split` ends with
+`depth_standin= depth_twin= depth_reuse=` (fills of the sampled frame).
+Not covered: indirect draws (not hooked), which FC4 is not seen to use
+for depth writes.
