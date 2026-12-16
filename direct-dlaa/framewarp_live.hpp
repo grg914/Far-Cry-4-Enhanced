@@ -55,6 +55,16 @@ inline bool decodeCamera(const float* w, unsigned words, Camera& out) noexcept {
     return true;
 }
 
+// Pass 304: reverse-Z depth of a point `meters` in front of the camera
+// (z_clip = A z + B, w_clip = -z: depth = B / d - A). 0 when the projection
+// gives nothing usable (the weapon layer is then off).
+inline float depthAtDistance(const Mat4& proj, float meters) noexcept {
+    const double a = proj[10], b = proj[14];
+    if (!(meters > 0.f) || !(b > 0)) return 0.f;
+    const double d = b / meters - a;
+    return d > 0 && d < 1 ? float(d) : 0.f;
+}
+
 // Camera axes in world space: column j of the 3x3 part (0 right, 1 up, 2 back).
 inline void cameraAxes(const Mat4& v, double c[3][3]) noexcept {
     for (unsigned j = 0; j < 3; ++j) for (unsigned i = 0; i < 3; ++i) c[j][i] = v[i * 4 + j];

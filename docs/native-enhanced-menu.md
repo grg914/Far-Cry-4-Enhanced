@@ -1715,3 +1715,24 @@ readers) and `depth_twin_post=` (after it).
 Trial 18:09 also showed `depth_standin=0 depth_twin=3 depth_reuse=0`: the
 three 4K depth passes (`depth=0.42/3`) are twin fills, not stand-in fills,
 so Pass 302 did not lower them; the new split says which path to target.
+
+## Pass 304 — Reflex 2 keeps the weapon still (2026-12-16)
+
+Trial 18:2x (Pass 303): aiming smooth now (`zoom_changes=16`, focal 1.570
+hip / 1.731 aimed, k -0.000592 / -0.000528), but slight jerks without
+aiming, "as if the weapon caught while the picture moves". The weapon is
+drawn in the scene, so the warp turned it with the world by the late turn
+and the next frame put it back where the game draws it: it shook while the
+world turned smoothly (less visible when aiming, where turns are slower).
+
+The split pass now puts every pixel nearer than 1 m (`kViewmodelMeters`,
+reverse-Z depth `B / d - A` from the frame's projection,
+`depthAtDistance`) into the unwarped layer with the HUD, grown by
+`kUiGrow`. Under it, the scene takes the colour of the nearest farther
+pixel along x or y (up to 48 pixels, 3-pixel steps), so the warp shifts
+world colour, not a copy of the weapon, into the strip beside it. A wall
+closer than 1 m stays unwarped too. WARP test: weapon rows in the layer,
+world untouched, fill colour from past the edge.
+
+Also answered: the counter's latency (render pipeline) does not change with
+Reflex 2; the warp shows the turn one frame earlier (~14 ms at 70 fps).
