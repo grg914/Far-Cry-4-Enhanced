@@ -320,7 +320,9 @@ private:
             if (hyphen ? ch != L'-' : !((ch >= L'0' && ch <= L'9') || (ch >= L'a' && ch <= L'f') || (ch >= L'A' && ch <= L'F'))) return E_INVALIDARG;
             guid_[i] = char(ch);
         }
-        if (GetModuleHandleW(L"nvngx_dlss.dll") || GetModuleHandleW(L"sl.interposer.dll") ||
+        // Pass 294: Streamline (frame generation, D3D12 presenter) may be
+        // loaded; it shares NGX with us under the same project id.
+        if (GetModuleHandleW(L"nvngx_dlss.dll") ||
             (nativeWithoutSr&&(GetModuleHandleW(L"nvngx_latewarp.dll")||GetModuleHandleW(L"nvngx_dlssnr.dll")))) return E_INVALIDARG;
         directory_ = runtime; if (directory_.back() != L'\\') directory_ += L'\\';
         data_ = data;

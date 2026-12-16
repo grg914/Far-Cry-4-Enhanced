@@ -202,6 +202,19 @@ void tags(ID3D12GraphicsCommandList* list, const FrameGenTags* t) noexcept {
     };
     ok(sl_.tag(*gToken, kViewport, list3, 3, reinterpret_cast<sl::CommandBuffer*>(list)), "tags");
 }
+// The DLSS backend's project id (launcher, FC4_ENHANCED_NGX_PROJECT_GUID).
+bool ngxProject(char (&out)[37]) noexcept {
+    wchar_t w[64]{};
+    if (GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_PROJECT_GUID", w, 64) != 36) return false;
+    for (int i = 0; i < 36; ++i) {
+        const wchar_t c = w[i];
+        const bool hyphen = i == 8 || i == 13 || i == 18 || i == 23;
+        if (hyphen ? c != L'-' : !((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F'))) return false;
+        out[i] = char(c);
+    }
+    out[36] = 0;
+    return true;
+}
 } // namespace
 
 bool FrameGen::loaded() const noexcept { return gLoaded; }
@@ -240,7 +253,13 @@ bool FrameGen::load(const wchar_t* dir, IDXGIAdapter* adapter) noexcept {
     p.logMessageCallback = onSlMessage;
     p.pathsToPlugins = folders; p.numPathsToPlugins = 1;
     p.featuresToLoad = features; p.numFeaturesToLoad = 3;
-    p.engine = sl::EngineType::eCustom; p.engineVersion = "1.0"; p.projectId = kProjectId;
+    // NGX is one per process: Streamline's DLSS-G must start it with the
+    // same project id and engine as our DLSS backend, or that backend
+    // cannot start after it.
+    static char project[37]{};
+    const bool shared = ngxProject(project);
+    p.engine = sl::EngineType::eCustom; p.engineVersion = "FC4Enhanced-Direct";
+    p.projectId = shared ? project : kProjectId;
     p.renderAPI = sl::RenderAPI::eD3D12;
     // No over-the-air downloads. A factory proxy object, never a patched
     // DXGI v-table that the game's own factory shares.
@@ -260,7 +279,7 @@ bool FrameGen::load(const wchar_t* dir, IDXGIAdapter* adapter) noexcept {
         return false; // loaded but unused; shut down at exit
     }
     hookExit();
-    logf("framegen_loaded sdk=0x%016llx", (unsigned long long)sl::kSDKVersion);
+    logf("framegen_loaded sdk=0x%016llx project=%s", (unsigned long long)sl::kSDKVersion, shared ? "dlss" : "own");
     return true;
 }
 

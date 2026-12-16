@@ -1520,3 +1520,16 @@ last free row (64 rows).
   real frame, status, VRAM), `streamline <message>`.
 - CI compiles it with the pinned public Streamline headers; the first run
   is in game.
+
+## Pass 294 — frame generation and DLSS together (2026-12-16)
+
+First trial of Pass 293 (owner, 15:31 local): Streamline started (the game
+window refused the flip chain, the child window worked, `framegen_ready`),
+but the D3D11 DLSS backend then refused to start because `sl.interposer.dll`
+was loaded (`backend_broken mode=dead last_backend=0x80070057`), so the
+DLSS modes showed a black picture. Fixes:
+
+- `direct_ngx_backend.cpp` no longer refuses when Streamline is loaded.
+- Streamline starts NGX with the DLSS backend's project id
+  (`FC4_ENHANCED_NGX_PROJECT_GUID`) and engine version, as FarCry4-DLSS
+  does (one NGX per process). Log `framegen_loaded ... project=dlss`.
