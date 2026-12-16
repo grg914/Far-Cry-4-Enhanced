@@ -32,21 +32,21 @@ public sealed class Installer
     {
         var items = new List<CheckItem>();
         var bin = GameLocator.ResolveBin(o.GameBin);
-        if (bin == null) items.Add(new("gamepad", "Jeu détecté", "FarCry4.exe introuvable : choisir le dossier du jeu (ou son dossier bin).", CheckState.Error));
+        if (bin == null) items.Add(new("gamepad", Lang.T("Jeu détecté", "Game found"), Lang.T("FarCry4.exe introuvable : choisir le dossier du jeu (ou son dossier bin).", "FarCry4.exe not found: choose the game folder (or its bin folder)."), CheckState.Error));
         else
         {
             var running = GameLocator.Running();
-            items.Add(new("gamepad", "Jeu détecté", $"Far Cry 4 {GameLocator.GameVersion(bin)}\n{bin}" + (running ? "\nFermer le jeu avant d'installer." : ""), running ? CheckState.Error : CheckState.Ok));
+            items.Add(new("gamepad", Lang.T("Jeu détecté", "Game found"), $"Far Cry 4 {GameLocator.GameVersion(bin)}\n{bin}" + (running ? Lang.T("\nFermer le jeu avant d'installer.", "\nClose the game before installing.") : ""), running ? CheckState.Error : CheckState.Ok));
         }
 
         var mods = new List<string>();
         var modState = CheckState.Ok;
         void Mod(string name, string source, bool wanted)
         {
-            if (!wanted) { mods.Add($"{name} : non installé"); return; }
-            if (string.IsNullOrWhiteSpace(source)) { mods.Add($"{name} : fichier non choisi (case ignorée)"); modState = CheckState.Warning; return; }
-            if (File.Exists(source) || Directory.Exists(source)) mods.Add($"{name} : trouvé (vérifié à l'installation)");
-            else { mods.Add($"{name} : introuvable"); modState = CheckState.Warning; }
+            if (!wanted) { mods.Add(Lang.T($"{name} : non installé", $"{name}: not installed")); return; }
+            if (string.IsNullOrWhiteSpace(source)) { mods.Add(Lang.T($"{name} : fichier non choisi (case ignorée)", $"{name}: no file chosen (option skipped)")); modState = CheckState.Warning; return; }
+            if (File.Exists(source) || Directory.Exists(source)) mods.Add(Lang.T($"{name} : trouvé (vérifié à l'installation)", $"{name}: found (checked during install)"));
+            else { mods.Add(Lang.T($"{name} : introuvable", $"{name}: not found")); modState = CheckState.Warning; }
         }
         Mod("Golden Path", o.GoldenPath, o.GoldenLighting);
         Mod("Improved Graphics", o.ImprovedGraphics, o.HdTextures);
@@ -58,39 +58,40 @@ public sealed class Installer
         if (o.FrameGeneration) needed.AddRange(NvidiaScan.FrameGenNames);
         int ready = needed.Count(n => scan.Row(n)?.Ok == true);
         var dllState = !scan.SrOk ? CheckState.Error : ready < needed.Count ? CheckState.Warning : CheckState.Ok;
-        var dllText = $"{ready} / {needed.Count} fichiers prêts";
-        if (!scan.SrOk) dllText += "\nnvngx_dlss.dll exact introuvable : obligatoire.";
-        else if (ready < needed.Count) dllText += "\nLes options sans leurs fichiers seront ignorées.";
-        if (o.NeuralRendering && build is { Hybrid: false }) { dllText += "\nNR demande une build Hybride de l'installateur."; dllState = CheckState.Warning; }
-        items.Add(new("dll", "DLL NVIDIA", dllText, dllState));
+        var dllText = Lang.T($"{ready} / {needed.Count} fichiers prêts", $"{ready} / {needed.Count} files ready");
+        if (!scan.SrOk) dllText += Lang.T("\nnvngx_dlss.dll exact introuvable : obligatoire.", "\nExact nvngx_dlss.dll not found: required.");
+        else if (ready < needed.Count) dllText += Lang.T("\nLes options sans leurs fichiers seront ignorées.", "\nOptions without their files will be skipped.");
+        if (o.NeuralRendering && build is { Hybrid: false }) { dllText += Lang.T("\nNR demande une build Hybride de l'installateur.", "\nNR needs a Hybrid build of the installer."); dllState = CheckState.Warning; }
+        items.Add(new("dll", Lang.T("DLL NVIDIA", "NVIDIA DLLs"), dllText, dllState));
 
         if (bin != null)
         {
             var slot = ProxySlot(bin);
-            items.Add(new("shield", "Fichiers du jeu", slot switch
+            items.Add(new("shield", Lang.T("Fichiers du jeu", "Game files"), slot switch
             {
-                ProxyState.Free => "Aucun d3d11.dll dans le jeu. patch_hd d'origine gardé dans\n" + Path.Combine(paths.Mods, "stock"),
-                ProxyState.Ours => "Far Cry 4 Enhanced déjà installé : mise à jour.",
-                _ => "Un autre d3d11.dll est dans le dossier du jeu (ReShade ?) : le retirer d'abord.",
+                ProxyState.Free => Lang.T("Aucun d3d11.dll dans le jeu. patch_hd d'origine gardé dans\n", "No d3d11.dll in the game. Original patch_hd kept in\n") + Path.Combine(paths.Mods, "stock"),
+                ProxyState.Ours => Lang.T("Far Cry 4 Enhanced déjà installé : mise à jour.", "Far Cry 4 Enhanced already installed: update."),
+                _ => Lang.T("Un autre d3d11.dll est dans le dossier du jeu (ReShade ?) : le retirer d'abord.", "Another d3d11.dll is in the game folder (ReShade?): remove it first."),
             }, slot == ProxyState.Foreign ? CheckState.Error : CheckState.Ok));
             var writable = CanWrite(bin);
             long free = 0;
             try { free = new DriveInfo(Path.GetPathRoot(paths.Root)!).AvailableFreeSpace; } catch { }
             const long need = 600L << 20;
-            items.Add(new("folder", "Espace disque / droits d'écriture",
-                $"Espace libre : {free / (1L << 30):N1} Go (requis : environ 0,6 Go)\nDroits d'écriture dans le jeu : {(writable ? "OK" : "refusés, lancer l'installateur en administrateur")}",
+            items.Add(new("folder", Lang.T("Espace disque / droits d'écriture", "Disk space / write access"),
+                Lang.T($"Espace libre : {free / (1L << 30):N1} Go (requis : environ 0,6 Go)\nDroits d'écriture dans le jeu : {(writable ? "OK" : "refusés, lancer l'installateur en administrateur")}",
+                       $"Free space: {free / (1L << 30):N1} GB (needed: about 0.6 GB)\nWrite access to the game: {(writable ? "OK" : "denied, run the installer as administrator")}"),
                 writable && free > need ? CheckState.Ok : CheckState.Error));
         }
 
         bool guidOk = Guid.TryParse(o.ProjectGuid, out var g) && g != Guid.Empty;
-        items.Add(new("info", "ID de projet NGX", guidOk ? g.ToString() : "GUID invalide.", guidOk ? CheckState.Ok : CheckState.Error));
+        items.Add(new("info", Lang.T("ID de projet NGX", "NGX project ID"), guidOk ? g.ToString() : Lang.T("GUID invalide.", "Invalid GUID."), guidOk ? CheckState.Ok : CheckState.Error));
         if (!o.MethodEnhanced && !o.MethodMoteur && !o.MethodHybride)
-            items.Add(new("gear", "Méthode DLSS", "Cocher au moins une méthode.", CheckState.Error));
+            items.Add(new("gear", Lang.T("Méthode DLSS", "DLSS method"), Lang.T("Cocher au moins une méthode.", "Tick at least one method."), CheckState.Error));
         else if (o.MethodHybride && build is { Hybrid: false })
-            items.Add(new("gear", "Méthode DLSS", "Hybride demande une build Hybride de l'installateur.", CheckState.Warning));
+            items.Add(new("gear", Lang.T("Méthode DLSS", "DLSS method"), Lang.T("Hybride demande une build Hybride de l'installateur.", "Hybrid needs a Hybrid build of the installer."), CheckState.Warning));
         else if ((o.FrameGeneration || o.Reflex2) && !o.MethodEnhanced)
-            items.Add(new("gear", "Méthode DLSS", "Frame Generation et Reflex 2 ne marchent qu'avec la méthode Enhanced :\ncocher Enhanced pour les utiliser.", CheckState.Warning));
-        if (build == null) items.Add(new("info", "Installateur", "Aperçu sans d3d11.dll : construire l'exe avec build_installer.ps1.", CheckState.Error));
+            items.Add(new("gear", Lang.T("Méthode DLSS", "DLSS method"), Lang.T("Frame Generation et Reflex 2 ne marchent qu'avec la méthode Enhanced :\ncocher Enhanced pour les utiliser.", "Frame Generation and Reflex 2 only work with the Enhanced method:\ntick Enhanced to use them."), CheckState.Warning));
+        if (build == null) items.Add(new("info", Lang.T("Installateur", "Installer"), Lang.T("Aperçu sans d3d11.dll : construire l'exe avec build_installer.ps1.", "Preview without d3d11.dll: build the exe with build_installer.ps1."), CheckState.Error));
         blocking = items.Any(i => i.State == CheckState.Error);
         return items;
     }
@@ -136,31 +137,31 @@ public sealed class Installer
     public List<string> Install(InstallOptions o, BuildInfo build, NvidiaScan scan, WorkPaths paths)
     {
         var done = new List<string>();
-        var bin = GameLocator.ResolveBin(o.GameBin) ?? throw new InvalidOperationException("Dossier du jeu invalide.");
-        if (GameLocator.Running()) throw new InvalidOperationException("Fermer Far Cry 4 avant l'installation.");
-        if (!scan.SrOk) throw new InvalidOperationException("nvngx_dlss.dll exact introuvable.");
-        if (!Guid.TryParse(o.ProjectGuid, out var guid) || guid == Guid.Empty) throw new InvalidOperationException("ID de projet NGX invalide.");
-        if (ProxySlot(bin) == ProxyState.Foreign) throw new InvalidOperationException("Un autre d3d11.dll est présent dans le jeu.");
+        var bin = GameLocator.ResolveBin(o.GameBin) ?? throw new InvalidOperationException(Lang.T("Dossier du jeu invalide.", "Invalid game folder."));
+        if (GameLocator.Running()) throw new InvalidOperationException(Lang.T("Fermer Far Cry 4 avant l'installation.", "Close Far Cry 4 before installing."));
+        if (!scan.SrOk) throw new InvalidOperationException(Lang.T("nvngx_dlss.dll exact introuvable.", "Exact nvngx_dlss.dll not found."));
+        if (!Guid.TryParse(o.ProjectGuid, out var guid) || guid == Guid.Empty) throw new InvalidOperationException(Lang.T("ID de projet NGX invalide.", "Invalid NGX project ID."));
+        if (ProxySlot(bin) == ProxyState.Foreign) throw new InvalidOperationException(Lang.T("Un autre d3d11.dll est présent dans le jeu.", "Another d3d11.dll is in the game folder."));
 
-        Step("Préparation du dossier du mod", 0.05);
-        if (ProxySlot(bin) == ProxyState.Ours && !RemoveProxy(bin)) throw new InvalidOperationException("Ancien proxy modifié : vérifier le dossier du jeu.");
+        Step(Lang.T("Préparation du dossier du mod", "Preparing the mod folder"), 0.05);
+        if (ProxySlot(bin) == ProxyState.Ours && !RemoveProxy(bin)) throw new InvalidOperationException(Lang.T("Ancien proxy modifié : vérifier le dossier du jeu.", "Previous proxy was modified: check the game folder."));
         foreach (var d in new[] { paths.Runtime, paths.RuntimeNr, paths.RuntimeFrameGen }) DeleteDir(d);
         Directory.CreateDirectory(paths.App);
         Directory.CreateDirectory(paths.NgxData);
 
-        Step("Copie de DLSS (nvngx_dlss.dll)", 0.15);
+        Step(Lang.T("Copie de DLSS (nvngx_dlss.dll)", "Copying DLSS (nvngx_dlss.dll)"), 0.15);
         CopyExact(scan.Sr!, paths.Runtime, "nvngx_dlss.dll", build.SrBytes, build.SrSha256);
         done.Add("DLSS / DLAA");
         if (o.Reflex2 && scan.WarpOk)
         {
-            Step("Copie de Reflex 2 (nvngx_latewarp.dll)", 0.25);
+            Step(Lang.T("Copie de Reflex 2 (nvngx_latewarp.dll)", "Copying Reflex 2 (nvngx_latewarp.dll)"), 0.25);
             CopyExact(scan.Warp!, paths.Runtime, "nvngx_latewarp.dll", NvidiaScan.WarpBytes, NvidiaScan.WarpSha256);
             done.Add("Reflex 2 / Frame Warp");
         }
         bool hybrid = HybridOn(o, build);
         if (hybrid)
         {
-            Step("Copie de la version NR / Hybride", 0.35);
+            Step(Lang.T("Copie de la version NR / Hybride", "Copying the NR / Hybrid runtime"), 0.35);
             CopyExact(scan.Sr!, paths.RuntimeNr, "nvngx_dlss.dll", build.SrBytes, build.SrSha256);
             if (o.NeuralRendering && scan.NrOk)
             {
@@ -170,18 +171,18 @@ public sealed class Installer
         }
         if (o.FrameGeneration && scan.FrameGenOk)
         {
-            Step("Copie de Frame Generation (Streamline)", 0.5);
+            Step(Lang.T("Copie de Frame Generation (Streamline)", "Copying Frame Generation (Streamline)"), 0.5);
             foreach (var (name, source) in scan.FrameGenFiles)
             {
                 var target = Path.Combine(paths.RuntimeFrameGen, name);
                 Directory.CreateDirectory(paths.RuntimeFrameGen);
                 File.Copy(source, target, false);
-                if (!Authenticode.SignedByNvidia(target)) throw new InvalidOperationException("Signature NVIDIA perdue à la copie : " + name);
+                if (!Authenticode.SignedByNvidia(target)) throw new InvalidOperationException(Lang.T("Signature NVIDIA perdue à la copie : ", "NVIDIA signature lost while copying: ") + name);
             }
             done.Add("Frame Generation");
         }
 
-        Step("Réglages du menu Enhanced", 0.6);
+        Step(Lang.T("Réglages du menu Enhanced", "Enhanced menu settings"), 0.6);
         var route = Route(o);
         if (route == 2 && !hybrid) route = o.MethodEnhanced ? 0 : 1;
         var ini = new Dictionary<string, int> { ["dlss_route"] = route, ["hd_textures"] = 0, ["lighting"] = 0, ["water_color"] = 0 };
@@ -198,7 +199,7 @@ public sealed class Installer
             Directory.CreateDirectory(paths.Logs);
             if (File.Exists(log)) File.Move(log, log + ".old", true);
         }
-        Step("Import des mods choisis (Golden Path, Improved Graphics)", 0.7);
+        Step(Lang.T("Import des mods choisis (Golden Path, Improved Graphics)", "Importing the chosen mods (Golden Path, Improved Graphics)"), 0.7);
         if (o.HdTextures && SourceDir(o.ImprovedGraphics) is { } ig && Mods(paths, bin, log, "-Import", "-SearchRoot", ig)) ini["hd_textures"] = 1;
         if (o.GoldenLighting && SourceDir(o.GoldenPath) is { } gp && Mods(paths, bin, log, "-Import", "-SearchRoot", gp)) { ini["lighting"] = 1; ini["water_color"] = 1; }
         // Frame Generation and Reflex 2 run with the Enhanced method only, never
@@ -209,12 +210,12 @@ public sealed class Installer
         ini["latewarp_enhanced"] = warp && route == 0 && !fg ? 1 : 0;
         if (fg && route == 0) { ini["dx12"] = 1; ini["hdr"] = 0; }
         MenuIni.Set(paths.MenuIni, ini);
-        Step("Application des mods au jeu (patch_hd)", 0.8);
-        if (!Mods(paths, bin, log, "-Apply")) throw new InvalidOperationException("Application des mods échouée (voir le journal).");
+        Step(Lang.T("Application des mods au jeu (patch_hd)", "Applying the mods to the game (patch_hd)"), 0.8);
+        if (!Mods(paths, bin, log, "-Apply")) throw new InvalidOperationException(Lang.T("Application des mods échouée (voir le journal).", "Applying the mods failed (see the log)."));
         if (ini["hd_textures"] == 1) done.Add("Textures et arbres HD");
         if (ini["lighting"] == 1) done.Add("Éclairage E3 2014 + eau émeraude");
 
-        Step("Installation du proxy dans le jeu", 0.9);
+        Step(Lang.T("Installation du proxy dans le jeu", "Installing the proxy in the game"), 0.9);
         var env = new StringBuilder();
         void Env(string k, string? v) { if (v != null) env.Append(k).Append('=').Append(v).Append("\r\n"); }
         Env("FC4_DIRECT_DLAA", "1");
@@ -229,7 +230,7 @@ public sealed class Installer
         Env("FC4_DIRECT_FRAMEGEN_DIR", done.Contains("Frame Generation") ? paths.RuntimeFrameGen : null);
         var envHash = InstallProxy(bin, build, env.ToString());
 
-        Step("Enregistrement de la désinstallation", 0.97);
+        Step(Lang.T("Enregistrement de la désinstallation", "Registering the uninstaller"), 0.97);
         var self = Environment.ProcessPath;
         if (self != null && !string.Equals(Path.GetFullPath(self), Path.GetFullPath(paths.Uninstaller), StringComparison.OrdinalIgnoreCase))
             File.Copy(self, paths.Uninstaller, true);
@@ -240,7 +241,7 @@ public sealed class Installer
         };
         File.WriteAllText(paths.Manifest, JsonSerializer.Serialize(manifest, Json.Options));
         Register(paths, build);
-        Step("Installation terminée", 1);
+        Step(Lang.T("Installation terminée", "Installation complete"), 1);
         return done;
     }
 
@@ -259,7 +260,7 @@ public sealed class Installer
         var target = Path.Combine(dir, name);
         var temp = target + ".fc4e-copy";
         File.Copy(source, temp, true);
-        if (!Hashes.Matches(temp, bytes, sha)) { File.Delete(temp); throw new InvalidOperationException("Copie altérée : " + name); }
+        if (!Hashes.Matches(temp, bytes, sha)) { File.Delete(temp); throw new InvalidOperationException(Lang.T("Copie altérée : ", "Corrupted copy: ") + name); }
         File.Move(temp, target, true);
     }
 
@@ -273,7 +274,7 @@ public sealed class Installer
         {
             var dll = Path.Combine(stage, "proxy");
             Payload.Extract("payload/d3d11.dll", dll);
-            if (!Hashes.Matches(dll, 0, build.D3d11Sha256)) throw new InvalidOperationException("d3d11.dll de l'installateur altéré.");
+            if (!Hashes.Matches(dll, 0, build.D3d11Sha256)) throw new InvalidOperationException(Lang.T("d3d11.dll de l'installateur altéré.", "The installer's d3d11.dll is corrupted."));
             var env = Path.Combine(stage, "env");
             File.WriteAllText(env, envText, new UTF8Encoding(false));
             var envHash = Hashes.Sha256(env);
@@ -357,18 +358,18 @@ public sealed class Installer
     public List<string> Uninstall(WorkPaths paths, bool purge, string? gameBin = null)
     {
         var notes = new List<string>();
-        if (GameLocator.Running()) throw new InvalidOperationException("Fermer Far Cry 4 avant la désinstallation.");
+        if (GameLocator.Running()) throw new InvalidOperationException(Lang.T("Fermer Far Cry 4 avant la désinstallation.", "Close Far Cry 4 before uninstalling."));
         var manifest = paths.ReadManifest();
         var bin = GameLocator.ResolveBin(gameBin ?? manifest?.GameBin);
         if (bin != null)
         {
-            report("Remise du patch_hd d'origine", 0.2);
-            if (!Mods(paths, bin, null, "-Restore")) notes.Add("patch_hd : restauration à vérifier (fc4e_mods.ps1 -Restore).");
-            report("Retrait du proxy du jeu", 0.5);
-            if (!RemoveProxy(bin)) notes.Add("d3d11.dll modifié depuis l'installation : laissé en place dans " + bin);
+            report(Lang.T("Remise du patch_hd d'origine", "Restoring the original patch_hd"), 0.2);
+            if (!Mods(paths, bin, null, "-Restore")) notes.Add(Lang.T("patch_hd : restauration à vérifier (fc4e_mods.ps1 -Restore).", "patch_hd: restore to check (fc4e_mods.ps1 -Restore)."));
+            report(Lang.T("Retrait du proxy du jeu", "Removing the proxy from the game"), 0.5);
+            if (!RemoveProxy(bin)) notes.Add(Lang.T("d3d11.dll modifié depuis l'installation : laissé en place dans ", "d3d11.dll changed since install: left in ") + bin);
         }
-        else notes.Add("Dossier du jeu introuvable : proxy non retiré.");
-        report("Suppression des fichiers du mod", 0.7);
+        else notes.Add(Lang.T("Dossier du jeu introuvable : proxy non retiré.", "Game folder not found: proxy not removed."));
+        report(Lang.T("Suppression des fichiers du mod", "Removing the mod files"), 0.7);
         foreach (var d in new[] { paths.Runtime, paths.RuntimeNr, paths.RuntimeFrameGen, paths.NgxData }) DeleteDir(d);
         if (File.Exists(paths.Manifest)) File.Delete(paths.Manifest);
         if (purge)
@@ -385,7 +386,7 @@ public sealed class Installer
             File.Delete(paths.Uninstaller);
             if (Directory.Exists(paths.App) && !Directory.EnumerateFileSystemEntries(paths.App).Any()) Directory.Delete(paths.App);
         }
-        report("Désinstallation terminée", 1);
+        report(Lang.T("Désinstallation terminée", "Uninstall complete"), 1);
         return notes;
     }
 

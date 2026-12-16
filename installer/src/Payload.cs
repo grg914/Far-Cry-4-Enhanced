@@ -27,7 +27,7 @@ static class Payload
 
     public static void Extract(string name, string destination)
     {
-        using var s = Open(name) ?? throw new FileNotFoundException("Ressource absente de l'installateur : " + name);
+        using var s = Open(name) ?? throw new FileNotFoundException(Lang.T("Ressource absente de l'installateur : ", "Missing installer resource: ") + name);
         using var f = new FileStream(destination, FileMode.CreateNew, FileAccess.Write);
         s.CopyTo(f);
     }

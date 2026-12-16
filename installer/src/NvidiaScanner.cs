@@ -49,7 +49,7 @@ public sealed class NvidiaScan
         string srHash = build?.SrSha256 ?? ReviewedSrSha256;
         long srBytes = build?.SrBytes ?? 58956912;
         scan.Rows.Add(Pinned(found, "nvngx_dlss.dll", "DLSS Super Resolution / DLAA", "DLSS", srBytes, srHash));
-        scan.Rows.Add(Pinned(found, "nvngx_dlssnr.dll", "DLSS Neural Rendering (méthode Hybride)", "NR", NrBytes, NrSha256));
+        scan.Rows.Add(Pinned(found, "nvngx_dlssnr.dll", Lang.T("DLSS Neural Rendering (méthode Hybride)", "DLSS Neural Rendering (Hybrid method)"), "NR", NrBytes, NrSha256));
         var warp = Pinned(found, "nvngx_latewarp.dll", "Reflex 2 / Frame Warp (Enhanced)", "Reflex 2", WarpBytes, WarpSha256);
         // Frame Warp is only reviewed with one exact SR file (direct_ngx_backend.cpp pinWarp).
         if (warp.Ok && !string.Equals(srHash, ReviewedSrSha256, StringComparison.OrdinalIgnoreCase))
@@ -59,9 +59,9 @@ public sealed class NvidiaScan
         // Streamline: one release, from the folder of the newest interposer.
         var interposer = Newest(found, "sl.interposer.dll");
         foreach (var (name, role) in new[] {
-            ("sl.interposer.dll", "Frame Gen - Streamline interposition"), ("sl.common.dll", "Frame Gen - Streamline commun"),
+            ("sl.interposer.dll", "Frame Gen - Streamline interposition"), ("sl.common.dll", Lang.T("Frame Gen - Streamline commun", "Frame Gen - Streamline common")),
             ("sl.dlss_g.dll", "Frame Gen - Streamline DLSS-G"), ("sl.reflex.dll", "Frame Gen - Streamline Reflex"),
-            ("sl.pcl.dll", "Frame Gen - Streamline latence (PCL)") })
+            ("sl.pcl.dll", Lang.T("Frame Gen - Streamline latence (PCL)", "Frame Gen - Streamline latency (PCL)")) })
         {
             FileInfo? f = null;
             if (interposer != null)

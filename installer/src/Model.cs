@@ -34,6 +34,7 @@ public sealed class InstallOptions
     public bool MethodMoteur { get; set; } = true;
     public bool MethodHybride { get; set; } = true;
     public bool DiagnosticLog { get; set; } = true;
+    public string Language { get; set; } = "";         // "fr" or "en" (installer window); empty = Windows language
 }
 
 /// <summary>Written to app\install.json: what to remove at uninstall, and the choices to offer again.</summary>
