@@ -203,7 +203,7 @@ static class Skin
         g.FillPath(fill, path);
         using var pen = new Pen(c, 1.5f);
         g.DrawPath(pen, path);
-        Label(g, state == CheckState.Warning ? "À voir" : "Bloquant", box, r.Height * 0.42f, c, FontStyle.Bold, StringAlignment.Center, true);
+        Label(g, state == CheckState.Warning ? Lang.T("À voir", "Check") : Lang.T("Bloquant", "Blocking"), box, r.Height * 0.42f, c, FontStyle.Bold, StringAlignment.Center, true);
     }
 
     public static void Tag(Graphics g, RectangleF r, string text, bool on)
@@ -256,7 +256,7 @@ static class Skin
         g.FillEllipse(red, x + 3, y + 2, 3.5f, 3.5f);
         g.FillEllipse(red, x + 5.5f, y + 2, 3.5f, 3.5f);
         g.FillPolygon(red, new[] { new PointF(x + 3, y + 4.2f), new PointF(x + 9, y + 4.2f), new PointF(x + 6, y + 7.5f) });
-        Label(g, "Soutenir sur Ko-fi", new RectangleF(r.X + 30, r.Y, r.Width - 34, r.Height), 12.5f, Color.White, FontStyle.Bold, StringAlignment.Near, true);
+        Label(g, Lang.T("Soutenir sur Ko-fi", "Support on Ko-fi"), new RectangleF(r.X + 30, r.Y, r.Width - 34, r.Height), 12.5f, Color.White, FontStyle.Bold, StringAlignment.Near, true);
     }
 
     public static void WindowButton(Graphics g, RectangleF r, bool close, bool hover)
@@ -295,5 +295,73 @@ static class Skin
         Draw(g, icon, x, y, 46);
         Label(g, title, new RectangleF(x + 60, y - 4, 800, 34), 26, Text, FontStyle.Bold);
         Label(g, subtitle, new RectangleF(x + 60, y + 28, 860, 22), 14, Muted, FontStyle.Italic);
+    }
+
+    // ------------------------------------------------------------------ language-dependent pieces
+    // French: the owner's images as they are. English: text-free copies made by
+    // tools/english_assets.py, with the text drawn here.
+    static readonly Color ButtonText = Color.FromArgb(244, 238, 226);
+    static readonly Color Chevron = Color.FromArgb(246, 196, 72);
+
+    public static void Header(Graphics g, float width)
+    {
+        if (!Lang.En) { Draw(g, "header.jpg", 0, 0, width); return; }
+        Draw(g, "header_blank.jpg", 0, 0, width);
+        Label(g, "Mod Installer", new RectangleF(width / 2 - 140, 112, 280, 38), 23, Color.White, FontStyle.Bold | FontStyle.Italic, StringAlignment.Center, true);
+    }
+
+    /// <summary>"FR" / "EN" switch next to Ko-fi.</summary>
+    public static void LangButton(Graphics g, RectangleF r, string text, bool active, bool hover)
+    {
+        using var path = Round(r, r.Height / 2);
+        using var fill = new SolidBrush(active ? Color.FromArgb(240, Gold) : hover ? Color.FromArgb(200, 70, 56, 40) : Color.FromArgb(160, 12, 10, 8));
+        g.FillPath(fill, path);
+        using var pen = new Pen(active ? Color.FromArgb(250, 230, 170) : Gold, 1.2f);
+        g.DrawPath(pen, path);
+        Label(g, text, r, 12.5f, active ? Color.FromArgb(30, 20, 10) : Text, FontStyle.Bold, StringAlignment.Center, true);
+    }
+
+    /// <summary>"Retour" / "Suivant" (Back / Next).</summary>
+    public static void NavButton(Graphics g, bool next, RectangleF r, bool hover, bool enabled = true)
+    {
+        if (!Lang.En) { ImageButton(g, next ? "btn_next" : "btn_back", r, hover, enabled); return; }
+        ImageButton(g, "btn_dark_blank", r, hover, enabled);
+        float cy = r.Y + r.Height * 0.46f, s = r.Height * 0.15f;
+        float cx = r.X + r.Width * (next ? 0.78f : 0.26f);
+        using var pen = new Pen(enabled ? Chevron : Color.FromArgb(90, Chevron), r.Height * 0.06f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        float d = next ? s * 0.55f : -s * 0.55f;
+        g.DrawLines(pen, new[] { new PointF(cx - d, cy - s), new PointF(cx + d, cy), new PointF(cx - d, cy + s) });
+        var text = next ? new RectangleF(r.X + r.Width * 0.18f, r.Y, r.Width * 0.50f, r.Height * 0.92f)
+                        : new RectangleF(r.X + r.Width * 0.36f, r.Y, r.Width * 0.46f, r.Height * 0.92f);
+        Label(g, next ? "Next" : "Back", text, r.Height * 0.32f, enabled ? ButtonText : Color.FromArgb(90, ButtonText), FontStyle.Bold, StringAlignment.Center, true);
+    }
+
+    public static void InstallButton(Graphics g, RectangleF r, bool hover, bool enabled)
+    {
+        if (!Lang.En) { ImageButton(g, "btn_install", r, hover, enabled); return; }
+        ImageButton(g, "btn_install_blank", r, hover, enabled);
+        var c = enabled ? Color.White : Color.FromArgb(100, Color.White);
+        using var pen = new Pen(Color.FromArgb(enabled ? 170 : 60, 255, 240, 220), 1.4f);
+        float x = r.X + r.Width * 0.40f;
+        g.DrawLine(pen, x, r.Y + r.Height * 0.36f, x, r.Y + r.Height * 0.62f);
+        Label(g, "Install", new RectangleF(r.X + r.Width * 0.42f, r.Y, r.Width * 0.38f, r.Height * 0.96f), r.Height * 0.46f, c, FontStyle.Bold, StringAlignment.Center, true);
+    }
+
+    public static void BrowseButton(Graphics g, RectangleF r, bool hover)
+    {
+        if (!Lang.En) { ImageButton(g, "btn_browse", r, hover); return; }
+        ImageButton(g, "btn_browse_blank", r, hover);
+        Label(g, "Browse", new RectangleF(r.X + r.Width * 0.36f, r.Y, r.Width * 0.58f, r.Height * 0.96f), r.Height * 0.38f, ButtonText, FontStyle.Bold, StringAlignment.Center, true);
+    }
+
+    /// <summary>The NVIDIA panel of page 03: logo, "DLL libraries" and its line of text.</summary>
+    public static void NvidiaSide(Graphics g, float x, float y, float w)
+    {
+        if (!Lang.En) { Draw(g, "side_nvidia.jpg", x, y, w); return; }
+        using (var black = new SolidBrush(Color.Black)) g.FillRectangle(black, x, y, w, 164);
+        Draw(g, "side_nvidia_logo.jpg", x, y, w);
+        Label(g, "DLL libraries", new RectangleF(x + 8, y + 54, w - 8, 28), 19, Color.FromArgb(240, 222, 184), FontStyle.Bold);
+        Draw(g, "divider_gold", x + (w - 140) / 2, y + 80, 140);
+        Label(g, "Select and check the NVIDIA libraries needed by the Far Cry 4 Enhanced mod.", new RectangleF(x + 8, y + 104, w - 10, 58), 12.5f, Text);
     }
 }

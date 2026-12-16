@@ -83,6 +83,6 @@ Remove-Item (Join-Path $bin 'd3d11.dll')
 Write-Host '--- captures'
 Run @('--screenshots', "`"$Screens`"")
 $shots = @(Get-ChildItem -LiteralPath $Screens -Filter '*.png')
-if ($shots.Count -ne 7) { Fail "captures : $($shots.Count) au lieu de 7" }
+if ($shots.Count -ne 14) { Fail "captures : $($shots.Count) au lieu de 14 (7 FR + 7 EN)" }
 Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host 'TEST INSTALLATEUR OK'

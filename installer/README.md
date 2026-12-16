@@ -4,6 +4,10 @@ Un seul `.exe` autonome (WinForms .NET 10, runtime inclus, environ 50 Mo) qui in
 L'interface reprend les maquettes du propriétaire (packs « Pack graphique 4K » et « Fenêtres 4K ») :
 01 Emplacements, 02 Composants, 03 DLL NVIDIA, 04 Vérification, 05 Installation, puis « Installation terminée ».
 Bouton « Soutenir sur Ko-fi » en haut à droite (https://ko-fi.com/grg914).
+Langue : boutons FR / EN dans l'en-tête, à gauche de Ko-fi. Au premier lancement, la langue de Windows
+(français si Windows est en français, sinon anglais), ensuite le dernier choix (gardé dans `install.json`,
+repris par la désinstallation). `--lang fr|en` force la langue ; en mode silencieux, champ `Language` du fichier `--config`.
+Le menu Enhanced en jeu suit déjà la langue du jeu (Pass 292), il n'a pas besoin de ce choix.
 
 ## Construire l'exe (PC du propriétaire)
 
@@ -56,10 +60,13 @@ FarCry4Enhanced-Setup.exe --screenshots <dossier>   (rend les 7 pages en PNG 192
 ```
 
 `audit/test_installer.ps1` (CI Windows, job `installer`) publie l'exe avec un faux payload, installe dans un faux jeu,
-met à jour, vérifie le refus d'un `d3d11.dll` étranger, désinstalle et rend les captures (artefact `fc4e-installer-screens`).
+met à jour, vérifie le refus d'un `d3d11.dll` étranger, désinstalle et rend les captures en français et en anglais (`en-*.png`, artefact `fc4e-installer-screens`).
 
 ## Images
 
 `assets/` est découpé des deux packs du propriétaire par `tools/cut_assets.py` (Pillow). Ce qui manquait dans les packs
 (onglets d'étape vierges, cadres, champs, barre de progression, boutons texte, boutons de fenêtre, bouton Ko-fi)
 est dessiné par `src/Skin.cs`.
+En anglais, les images qui portent du texte français (Retour, Suivant, Installer, Parcourir, sous-titre de l'en-tête,
+panneau NVIDIA) sont remplacées par des copies sans texte faites par `tools/english_assets.py`
+(`python3 -I installer/tools/english_assets.py installer/assets`), et le texte anglais est dessiné par-dessus.
