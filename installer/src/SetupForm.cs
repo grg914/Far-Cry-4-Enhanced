@@ -18,9 +18,10 @@ public sealed class SetupForm : Form
         : new[] { "Emplacements", "Composants", "DLL NVIDIA", "Vérification", "Installation" };
     static readonly string[] TabIcons = { "icon_folder", "icon_gear", "icon_dll", "icon_shield", "icon_download" };
 
-    readonly bool uninstallMode;
+    bool uninstallMode;
+    readonly bool launchedForUninstall;
     readonly WorkPaths paths = new();
-    readonly InstallManifest? previous;
+    InstallManifest? previous;
     readonly BuildInfo? build;
     readonly InstallOptions o;
     NvidiaScan scan;
@@ -43,7 +44,7 @@ public sealed class SetupForm : Form
 
     public SetupForm(bool uninstall)
     {
-        uninstallMode = uninstall;
+        uninstallMode = launchedForUninstall = uninstall;
         previous = paths.ReadManifest();
         build = Payload.Build;
         var p = previous?.Options;
@@ -272,6 +273,19 @@ public sealed class SetupForm : Form
         Invalidate();
     }
 
+    void SwitchMode(bool uninstall)
+    {
+        if (running) return;
+        uninstallMode = uninstall;
+        previous = paths.ReadManifest();
+        finished = failed = purge = false;
+        progress = 0; status = ""; current = ""; log.Clear();
+        if (!uninstall) { step = 0; reached = 0; }
+        SetWindowText();
+        PlaceBoxes();
+        Invalidate();
+    }
+
     public const string KoFiUrl = "https://ko-fi.com/grg914";
 
     static void OpenKoFi()
@@ -347,6 +361,12 @@ public sealed class SetupForm : Form
         var en = new RectangleF(968, 8, 42, 26);
         Skin.LangButton(g, fr, "FR", !Lang.En, Hit(fr, () => SetLanguage(false), !running));
         Skin.LangButton(g, en, "EN", Lang.En, Hit(en, () => SetLanguage(true), !running));
+        // Direct uninstall from the setup window when the mod is installed (and back).
+        if (!launchedForUninstall && !running && (uninstallMode ? !finished : File.Exists(paths.Manifest)))
+        {
+            var swap = new RectangleF(1018, 40, 166, 26);
+            Skin.LangButton(g, swap, uninstallMode ? Lang.T("Installation", "Setup") : Lang.T("Désinstaller", "Uninstall"), false, Hit(swap, () => SwitchMode(!uninstallMode)));
+        }
 
         if (uninstallMode) { PaintUninstall(g); return; }
 
