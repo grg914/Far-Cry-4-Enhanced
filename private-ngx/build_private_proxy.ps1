@@ -104,7 +104,7 @@ $repo = Ordinary-Directory (Join-Path $PSScriptRoot '..')
 $commit = Read-Git $repo @('rev-parse','HEAD')
 if (Read-Git $repo @('status','--porcelain','--untracked-files=no')) { throw 'Tracked repository modifications: use a clean checkout.' }
 # Fail before SDK compilation or receipt generation on a private-trial regression.
-Invoke-Checked python @('-m','unittest','discover','-s',(Join-Path $repo 'audit'),'-p','test_private_ngx_trial.py') | Out-Host
+Invoke-Checked python @('-m','unittest','discover','-s',(Join-Path $repo 'audit'),'-p','test_direct_dlaa_build.py') | Out-Host
 # Single work folder %LOCALAPPDATA%\FarCry4Enhanced (see fc4_paths.ps1).
 . (Join-Path $PSScriptRoot 'fc4_paths.ps1')
 . (Join-Path $PSScriptRoot 'neural_runtime_pairs.ps1')
