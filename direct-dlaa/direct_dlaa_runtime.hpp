@@ -164,6 +164,7 @@ void requestFeatureRecreate() noexcept;      // re-create the NGX feature (new p
 // 3D picture is on screen; read by the menu scanner). Mode Desactive: never.
 // Pass 295: false while the menu frame cap is on (main menu, pause).
 bool inPlay(unsigned withinMs) noexcept;
+bool cameraEverSeen() noexcept; // Pass 299: the game camera was found at least once (menu scanner log)
 // Pass 255: mip levels added to the game's _VTextureMipBias (ground/road virtual texture), 0 = game's.
 void setTerrainMipBias(float levels) noexcept;
 // Pass 259: our sharpening and vibrance on the DLSS/DLAA output (0..1, 0 = off).

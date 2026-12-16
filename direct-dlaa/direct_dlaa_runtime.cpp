@@ -181,11 +181,7 @@ std::atomic<bool> gFrameWarp{false};
 struct FrameWarpLive {
     fc4fw::FrameWarpPass pass;
     fc4fw::Predictor predictor;
-    struct Upload { ID3D11Resource* buffer{}; fc4fw::Camera cam{}; };
-    Upload uploads[4]{}; unsigned uploadNext{};
-    fc4fw::Camera frameCam{};
-    uint64_t camFrame{~0ull}, camCheckFrame{~0ull}, hudlessFrame{~0ull};
-    unsigned camChecks{};
+    uint64_t hudlessFrame{~0ull};
     bool composePending{}, inputsTried{}, dead{};
     const char* inputs{"none"};
     ComPtr<ID3D11ShaderResourceView> depthSrv; ID3D11Texture2D* depthFor{};
@@ -208,6 +204,21 @@ wchar_t gFrameGenDir[MAX_PATH]{};          // Streamline folder; empty: not load
 inline bool cameraObserving() noexcept {
     return gFw && ((!gFw->dead && gFrameWarp.load(std::memory_order_relaxed)) || gFrameGenObserve.load(std::memory_order_relaxed));
 }
+// Pass 299: the game camera of the frame (upload bound at VS b0 with the main
+// depth), for Frame Warp, frame generation and the menu scanner. The main menu
+// draws a 3D scene through DLSS at ~125 fps (no frame cap) but never with this
+// camera (trials 16:15 and 16:45: no_camera on every main-menu frame, a camera
+// on every play frame), so "a camera in the last 1.5 s" tells play from the
+// main menu. Render thread only, except the two atomics.
+struct CameraWatch {
+    struct Upload { ID3D11Resource* buffer{}; fc4fw::Camera cam{}; };
+    Upload uploads[4]{}; unsigned uploadNext{};
+    fc4fw::Camera frameCam{};
+    uint64_t camFrame{~0ull}, camCheckFrame{~0ull};
+    unsigned camChecks{};
+} gCam;
+std::atomic<ULONGLONG> gCameraTick{0};  // GetTickCount64 of the last frame with the game camera
+std::atomic<bool> gCameraEver{false};
 struct FrameGenFrame {
     bool valid{}; uint64_t frame{};
     fc4native::FrameGenSource src{};
@@ -638,6 +649,12 @@ struct Render {
     RuntimeStats st{};
 };
 Render* gR{};
+// Pass 299: Every frame when Frame Warp / frame generation read the camera or DLSS
+// upscales (constant buffers get CPU shadows anyway); one frame in 8 with
+// DLAA, enough for the scanner's 1.5 s window.
+inline bool cameraWatching() noexcept {
+    return gCfg.quality || cameraObserving() || (gR && (gR->frameNo & 7) == 0);
+}
 // ---- Pass 237: GPU time by kind of work in the sampled frame (`gpu_split`).
 enum Seg : unsigned char { segNone, segScene, segFull, segOther, segCompute, segAo, segDlss, segPost,
     segFillSmall, segFillFull, segFillPost, segDepth, segStencil, segWriteback, segCount };
@@ -3515,7 +3532,7 @@ void swapFullViews() noexcept;
 // render scale) is bound in place of the original, restored after the draw.
 struct CbShadow { std::vector<uint32_t> data; uint32_t gen{}; ComPtr<ID3D11Buffer> twin; uint32_t twinGen{}; UINT width{}; };
 std::unordered_map<ID3D11Buffer*, CbShadow> gCb; // identity only, render thread
-void frameWarpNoteUpload(ID3D11Resource* r, const void* data, UINT width) noexcept;
+void cameraNoteUpload(ID3D11Resource* r, const void* data, UINT width) noexcept;
 struct CbShadowSlot;
 struct CbPending { void* data{}; UINT width{}; void* real{}; CbShadowSlot* slot{}; }; // real: the driver's mapping when data is a shadow (Pass 238)
 // Pass 238: a constant buffer mapped with WRITE_DISCARD is handed to the game
@@ -3650,7 +3667,7 @@ HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT 
     CpuHook cpu(cpuConst);
     HRESULT hr;
     { CpuOrig o; hr = oMap(c, r, sub, type, flags, m); }
-    if (SUCCEEDED(hr) && m && m->pData && (gCfg.quality || cameraObserving()) && (type == D3D11_MAP_WRITE_DISCARD || type == D3D11_MAP_WRITE_NO_OVERWRITE || type == D3D11_MAP_WRITE) && onRender(c)) {
+    if (SUCCEEDED(hr) && m && m->pData && (gCfg.quality || cameraWatching()) && (type == D3D11_MAP_WRITE_DISCARD || type == D3D11_MAP_WRITE_NO_OVERWRITE || type == D3D11_MAP_WRITE) && onRender(c)) {
         UINT w = 0;
         // Pass 289: without DLSS upscaling, only the camera uploads get a CPU shadow (Frame Warp reads them).
         if (constantBuffer(r, &w) && (gCfg.quality || (type == D3D11_MAP_WRITE_DISCARD && !sub && fc4fw::cameraUploadBytes(w)))) {
@@ -3686,13 +3703,13 @@ void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s
     vtBeforeUnmap(r, sub);
     // Not onRender(): a shadow handed out at Map must reach the driver even
     // if the runtime died or is inside its own work in between.
-    if ((gCfg.quality || gFw) && gR && owner() && c == gR->ctx.Get() && !gCbMapped.empty()) {
+    if (gR && owner() && c == gR->ctx.Get() && !gCbMapped.empty()) {
         if (const CbPending* found = gCbMapped.find(r)) {
             const CbPending it = *found;
             gCbMapped.erase(r);
             if (it.real) {
                 std::memcpy(it.real, it.data, it.width); // the game's data reaches the driver first
-                if (onRender(c) && cameraObserving()) frameWarpNoteUpload(r, it.data, it.width);
+                if (onRender(c)) cameraNoteUpload(r, it.data, it.width);
                 if(gCfg.latewarpCapture&&onRender(c))
                     gR->warpCamera.noteShadowBeforeUnmap(c,r,sub,it.data,it.width,
                         gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);
@@ -3721,10 +3738,10 @@ void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resourc
     if(gCfg.latewarpCapture&&onRender(c)){gR->warpCapture.noteWrite(r);gR->warpHistoricalJoin.noteWrite(r);if(!sub&&!box&&data)gR->warpCamera.noteFullUpdate(c,r,FC4_CALLER(),data,gR->warpCameraAttempts<24&&!gR->warpBoundaryRefused?gR->frameNo:0);else gR->warpCamera.noteOpaqueWrite(c,r);}
     if (!box && data && gCfg.quality && onRender(c)) {
         UINT w = 0;
-        if (auto* b = constantBuffer(r, &w)) { noteConstants(b, data, w); if (!sub && cameraObserving()) frameWarpNoteUpload(r, data, w); }
-    } else if (!box && !sub && data && cameraObserving() && onRender(c)) {
+        if (auto* b = constantBuffer(r, &w)) { noteConstants(b, data, w); if (!sub) cameraNoteUpload(r, data, w); }
+    } else if (!box && !sub && data && onRender(c) && cameraWatching()) {
         UINT w = 0;
-        if (constantBuffer(r, &w)) frameWarpNoteUpload(r, data, w);
+        if (constantBuffer(r, &w)) cameraNoteUpload(r, data, w);
     }
 }
 // Pass 239: VS/PS constant buffers bound on the render context, by slot
@@ -3837,10 +3854,10 @@ void standInWriteCheck() noexcept {
 }
 void hdrBeforeCompose() noexcept;
 void hdrAfterCompose() noexcept;
-void frameWarpBindCamera() noexcept;
+void cameraBind() noexcept;
 void beforeDraw() noexcept {
     ++gR->frameDraws;
-    if (gR->mainBound && gFw && gFw->camFrame != gR->frameNo && cameraObserving()) frameWarpBindCamera(); // Pass 289
+    if (gR->mainBound && gCam.camFrame != gR->frameNo && cameraWatching()) cameraBind(); // Pass 289, 299
     if (gCfg.subres) subresDraw();
     if (!gR->stencilPending.empty()) stencilForDraw();
     if (gR->standInBound && !gR->fullDepthTouched) standInWriteCheck(); // Pass 291
@@ -5188,24 +5205,27 @@ DXGI_FORMAT noSrgb(DXGI_FORMAT f) noexcept {
 }
 // ---------------------------------------------------------------- Pass 289: live Frame Warp
 // A camera upload (928/960-byte constant buffer, CPU copy of the whole upload).
-void frameWarpNoteUpload(ID3D11Resource* r, const void* data, UINT width) noexcept {
-    if (!gFw || !data || !fc4fw::cameraUploadBytes(width)) return;
+void cameraNoteUpload(ID3D11Resource* r, const void* data, UINT width) noexcept {
+    if (!data || !fc4fw::cameraUploadBytes(width) || !cameraWatching()) return;
     fc4fw::Camera cam{};
     if (!fc4fw::decodeCamera(static_cast<const float*>(data), width / 4, cam)) return;
-    auto& fw = *gFw;
-    for (auto& u : fw.uploads) if (u.buffer == r) { u.cam = cam; return; }
-    fw.uploads[fw.uploadNext++ % 4] = {r, cam};
+    for (auto& u : gCam.uploads) if (u.buffer == r) { u.cam = cam; return; }
+    gCam.uploads[gCam.uploadNext++ % 4] = {r, cam};
 }
 // The frame's camera: the upload bound at VS b0 when the main depth is in use.
-void frameWarpBindCamera() noexcept {
-    auto& fw = *gFw;
-    if (fw.camCheckFrame != gR->frameNo) { fw.camCheckFrame = gR->frameNo; fw.camChecks = 0; }
-    if (++fw.camChecks > 64) return;
+void cameraBind() noexcept {
+    if (gCam.camCheckFrame != gR->frameNo) { gCam.camCheckFrame = gR->frameNo; gCam.camChecks = 0; }
+    if (++gCam.camChecks > 64) return;
     ID3D11Buffer* cb = nullptr;
     gR->ctx->VSGetConstantBuffers(0, 1, &cb);
     if (!cb) return;
-    for (const auto& u : fw.uploads)
-        if (u.buffer == cb) { fw.frameCam = u.cam; fw.camFrame = gR->frameNo; break; }
+    for (const auto& u : gCam.uploads)
+        if (u.buffer == cb) {
+            gCam.frameCam = u.cam; gCam.camFrame = gR->frameNo;
+            gCameraTick.store(GetTickCount64(), std::memory_order_relaxed);
+            gCameraEver.store(true, std::memory_order_relaxed);
+            break;
+        }
     cb->Release();
 }
 void frameWarpAfterCompose() noexcept {
@@ -5263,8 +5283,8 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
         char line[96]; std::snprintf(line, sizeof(line), "framewarp_inputs hooks=%s\r\n", fw.inputs); logRaw(line);
     }
     ++fw.frames;
-    const bool cam = fw.camFrame == gR->frameNo;
-    fw.predictor.present(fc4fw::inputTotals(), cam ? &fw.frameCam.view : nullptr);
+    const bool cam = gCam.camFrame == gR->frameNo;
+    fw.predictor.present(fc4fw::inputTotals(), cam ? &gCam.frameCam.view : nullptr);
     frameWarpTrace(fw);
     double dyaw = 0, dpitch = 0;
     const char* other = nullptr;
@@ -5316,8 +5336,8 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     fw.prepareFailures = 0;
     ComPtr<ID3D11DeviceContext1> c1;
     if (FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf())))) { fw.dead = true; return; }
-    const fc4fw::Mat4 target = fc4fw::rotateView(fw.frameCam.view, fw.predictor.up(), dyaw, dpitch);
-    fc4fw::Mat4 view = fw.frameCam.view, proj = fw.frameCam.proj, targetView = target, targetProj = fw.frameCam.proj;
+    const fc4fw::Mat4 target = fc4fw::rotateView(gCam.frameCam.view, fw.predictor.up(), dyaw, dpitch);
+    fc4fw::Mat4 view = gCam.frameCam.view, proj = gCam.frameCam.proj, targetView = target, targetProj = gCam.frameCam.proj;
     bool ok = false;
     {
         ComPtr<ID3DDeviceContextState> old;
@@ -5356,7 +5376,7 @@ void frameGenCollect() noexcept {
     if (gCfg.subres) why = "moteur_route";
     else if (!gR->published) why = "no_scene";
     else if (gFg.evalFrame != gR->frameNo) why = "no_dlss_frame";
-    else if (fw.camFrame != gR->frameNo) why = "no_camera";
+    else if (gCam.camFrame != gR->frameNo) why = "no_camera";
     else if (!gR->depth || !gR->motion) why = "no_depth";
     if (why) {
         gFg.prevFrame = ~0ull;
@@ -5365,7 +5385,7 @@ void frameGenCollect() noexcept {
     }
     const bool reset = gFg.reset || gFg.prevFrame + 1 != gR->frameNo;
     auto& k = gFg.src.constants;
-    if (!fc4fg::slCamera(fw.frameCam, reset ? fw.frameCam : gFg.prevCam, k.camera)) {
+    if (!fc4fg::slCamera(gCam.frameCam, reset ? gCam.frameCam : gFg.prevCam, k.camera)) {
         gFg.prevFrame = ~0ull;
         if (gFg.refusals < 6) { ++gFg.refusals; logRaw("framegen_input_refused why=camera\r\n"); }
         return;
@@ -5376,7 +5396,7 @@ void frameGenCollect() noexcept {
     // The grade on the final image would make every pixel differ from the
     // compose output: no image without interface then (the HUD is generated too).
     gFg.src.hudless = fw.hudlessFrame == gR->frameNo && !(gPostFinal.load(std::memory_order_relaxed) && gradeActive()) ? fw.pass.hudless() : nullptr;
-    gFg.prevCam = fw.frameCam; gFg.prevFrame = gR->frameNo;
+    gFg.prevCam = gCam.frameCam; gFg.prevFrame = gR->frameNo;
     gFg.frame = gR->frameNo; gFg.valid = true;
 }
 // After our Present: follow the presenter's state (log on change).
@@ -5990,11 +6010,28 @@ void setFrameGenLaunch(const wchar_t* dir) noexcept {
 }
 float cameraFovDegrees() noexcept { gFovTracking.store(true, std::memory_order_relaxed); return gCameraFovDeg.load(std::memory_order_relaxed); }
 void stopFovTracking() noexcept { gFovTracking.store(false, std::memory_order_relaxed); }
+// Pass 299: play also needs the game camera (see CameraWatch): the main menu
+// publishes DLSS frames without the menu frame cap. Should the camera never be
+// found (another game build), published frames alone count again after 3
+// minutes of them. Called by the menu scanner thread only.
 bool inPlay(unsigned withinMs) noexcept {
     if (gMenuShown.load(std::memory_order_relaxed)) return false;
-    const ULONGLONG last = gLastPublishTick.load(std::memory_order_relaxed);
-    return last && GetTickCount64() - last <= withinMs;
+    const ULONGLONG now = GetTickCount64(), last = gLastPublishTick.load(std::memory_order_relaxed);
+    if (!last || now - last > withinMs) return false;
+    static ULONGLONG publishedSince = 0, lastCall = 0;
+    static bool fallback = false;
+    if (!gCameraEver.load(std::memory_order_relaxed) && !fallback) {
+        if (lastCall && now - lastCall < 5000) publishedSince += now - lastCall;
+        lastCall = now;
+        if (publishedSince < 180000) return false;
+        fallback = true;
+        logRaw("menu_play_rule camera=never fallback=published_frames\r\n");
+    }
+    if (fallback) return true;
+    const ULONGLONG cam = gCameraTick.load(std::memory_order_relaxed);
+    return cam && now - cam <= withinMs;
 }
+bool cameraEverSeen() noexcept { return gCameraEver.load(std::memory_order_relaxed); }
 float displayAspect() noexcept {
     const UINT w = gDisplayW.load(std::memory_order_relaxed), h = gDisplayH.load(std::memory_order_relaxed);
     return w && h ? float(w) / float(h) : 0.f;
