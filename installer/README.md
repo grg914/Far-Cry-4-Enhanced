@@ -32,6 +32,10 @@ Bouton « Soutenir sur Ko-fi » en haut à droite (https://ko-fi.com/grg914).
 - Méthodes DLSS : Enhanced, Moteur, Hybride cochables ensemble ou séparément ; la première cochée est écrite dans
   `fc4-enhanced-menu.ini` (`dlss_route`) pour le premier lancement, le menu en jeu change ensuite.
   Hybride ou NR active `FC4_DIRECT_HYBRID=menu` (build Hybride).
+- Frame Generation (6 fichiers Streamline signés) et Reflex 2 (`nvngx_latewarp.dll`) ne marchent qu'avec la méthode
+  Enhanced et jamais ensemble (le menu verrouille ces lignes sinon). Si Enhanced est la méthode de départ :
+  Frame Generation x2 au premier lancement (`frame_gen=1`, `dx12=1`, `hdr=0`), sinon Reflex 2 (`latewarp_enhanced=1`).
+  Reflex Boost (NVAPI) ne demande aucune DLL.
 - Entrée « Far Cry 4 Enhanced » dans Applications Windows (HKCU), désinstallateur copié dans `app\`.
 
 ## Désinstallation

@@ -88,6 +88,8 @@ public sealed class Installer
             items.Add(new("gear", "Méthode DLSS", "Cocher au moins une méthode.", CheckState.Error));
         else if (o.MethodHybride && build is { Hybrid: false })
             items.Add(new("gear", "Méthode DLSS", "Hybride demande une build Hybride de l'installateur.", CheckState.Warning));
+        else if ((o.FrameGeneration || o.Reflex2) && !o.MethodEnhanced)
+            items.Add(new("gear", "Méthode DLSS", "Frame Generation et Reflex 2 ne marchent qu'avec la méthode Enhanced :\ncocher Enhanced pour les utiliser.", CheckState.Warning));
         if (build == null) items.Add(new("info", "Installateur", "Aperçu sans d3d11.dll : construire l'exe avec build_installer.ps1.", CheckState.Error));
         blocking = items.Any(i => i.State == CheckState.Error);
         return items;
@@ -199,6 +201,13 @@ public sealed class Installer
         Step("Import des mods choisis (Golden Path, Improved Graphics)", 0.7);
         if (o.HdTextures && SourceDir(o.ImprovedGraphics) is { } ig && Mods(paths, bin, log, "-Import", "-SearchRoot", ig)) ini["hd_textures"] = 1;
         if (o.GoldenLighting && SourceDir(o.GoldenPath) is { } gp && Mods(paths, bin, log, "-Import", "-SearchRoot", gp)) { ini["lighting"] = 1; ini["water_color"] = 1; }
+        // Frame Generation and Reflex 2 run with the Enhanced method only, never
+        // together, FG on DX12 output with HDR off (menu rows lock them otherwise).
+        // First launch: FG x2 when installed (recommended), else Reflex 2.
+        bool fg = done.Contains("Frame Generation"), warp = done.Contains("Reflex 2 / Frame Warp");
+        ini["frame_gen"] = fg && route == 0 ? 1 : 0;
+        ini["latewarp_enhanced"] = warp && route == 0 && !fg ? 1 : 0;
+        if (fg && route == 0) { ini["dx12"] = 1; ini["hdr"] = 0; }
         MenuIni.Set(paths.MenuIni, ini);
         Step("Application des mods au jeu (patch_hd)", 0.8);
         if (!Mods(paths, bin, log, "-Apply")) throw new InvalidOperationException("Application des mods échouée (voir le journal).");

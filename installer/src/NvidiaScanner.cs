@@ -49,8 +49,8 @@ public sealed class NvidiaScan
         string srHash = build?.SrSha256 ?? ReviewedSrSha256;
         long srBytes = build?.SrBytes ?? 58956912;
         scan.Rows.Add(Pinned(found, "nvngx_dlss.dll", "DLSS Super Resolution / DLAA", "DLSS", srBytes, srHash));
-        scan.Rows.Add(Pinned(found, "nvngx_dlssnr.dll", "DLSS Neural Rendering (NR)", "NR", NrBytes, NrSha256));
-        var warp = Pinned(found, "nvngx_latewarp.dll", "Reflex 2 / Frame Warp", "Reflex 2", WarpBytes, WarpSha256);
+        scan.Rows.Add(Pinned(found, "nvngx_dlssnr.dll", "DLSS Neural Rendering (méthode Hybride)", "NR", NrBytes, NrSha256));
+        var warp = Pinned(found, "nvngx_latewarp.dll", "Reflex 2 / Frame Warp (Enhanced)", "Reflex 2", WarpBytes, WarpSha256);
         // Frame Warp is only reviewed with one exact SR file (direct_ngx_backend.cpp pinWarp).
         if (warp.Ok && !string.Equals(srHash, ReviewedSrSha256, StringComparison.OrdinalIgnoreCase))
             warp = warp with { Status = DllStatus.WrongVersion };
@@ -59,9 +59,9 @@ public sealed class NvidiaScan
         // Streamline: one release, from the folder of the newest interposer.
         var interposer = Newest(found, "sl.interposer.dll");
         foreach (var (name, role) in new[] {
-            ("sl.interposer.dll", "Streamline - interposition"), ("sl.common.dll", "Streamline - bibliothèque commune"),
-            ("sl.dlss_g.dll", "Streamline - génération d'images"), ("sl.reflex.dll", "Streamline - Reflex"),
-            ("sl.pcl.dll", "Streamline - mesure de latence (PCL)") })
+            ("sl.interposer.dll", "Frame Gen - Streamline interposition"), ("sl.common.dll", "Frame Gen - Streamline commun"),
+            ("sl.dlss_g.dll", "Frame Gen - Streamline DLSS-G"), ("sl.reflex.dll", "Frame Gen - Streamline Reflex"),
+            ("sl.pcl.dll", "Frame Gen - Streamline latence (PCL)") })
         {
             FileInfo? f = null;
             if (interposer != null)
@@ -71,7 +71,7 @@ public sealed class NvidiaScan
             }
             scan.Rows.Add(Signed(f, name, role, "FG"));
         }
-        scan.Rows.Add(Signed(Newest(found, "nvngx_dlssg.dll"), "nvngx_dlssg.dll", "DLSS Frame Generation", "FG"));
+        scan.Rows.Add(Signed(Newest(found, "nvngx_dlssg.dll"), "nvngx_dlssg.dll", "Frame Generation x2/x3/x4 (Enhanced)", "FG"));
         return scan;
     }
 

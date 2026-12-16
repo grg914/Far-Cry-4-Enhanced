@@ -381,9 +381,9 @@ public sealed class SetupForm : Form
     {
         new("DLSS Super Resolution", "Mise à l'échelle IA : Qualité, Équilibré, Performance, Ultra Performance.", "DLSS", scan.SrOk, () => true, null),
         new("DLAA", "Anticrénelage IA en pleine résolution, qualité maximale.", "DLAA", scan.SrOk, () => true, null),
-        new("Frame Generation", "Génération d'images x2 / x3 / x4 (DirectX 12, Streamline).", "FG", scan.FrameGenOk, () => o.FrameGeneration, v => o.FrameGeneration = v),
+        new("Frame Generation", "x2 / x3 / x4 (x2 au départ). Méthode Enhanced, sortie DX12, sans HDR.", "FG", scan.FrameGenOk, () => o.FrameGeneration, v => o.FrameGeneration = v),
         new("DLSS Neural Rendering", "Rendu neuronal NVIDIA (avec la méthode Hybride).", "NR", scan.NrOk && build?.Hybrid != false, () => o.NeuralRendering, v => o.NeuralRendering = v),
-        new("Reflex 2 / Frame Warp", "Latence réduite : l'image suit la souris au dernier moment.", "REFLEX 2", scan.WarpOk, () => o.Reflex2, v => o.Reflex2 = v),
+        new("Reflex 2 / Frame Warp", "Image recalée sur la souris. Méthode Enhanced, sans Frame Gen.", "REFLEX 2", scan.WarpOk, () => o.Reflex2, v => o.Reflex2 = v),
         new("Textures et arbres HD", "Depuis votre zip Improved Graphics (textures et modèles seulement).", "HD", File.Exists(o.ImprovedGraphics) || Directory.Exists(o.ImprovedGraphics), () => o.HdTextures, v => o.HdTextures = v),
         new("Éclairage E3 2014 + eau émeraude", "Depuis votre fichier Golden Path.", "GOLDEN PATH", File.Exists(o.GoldenPath) || Directory.Exists(o.GoldenPath), () => o.GoldenLighting, v => o.GoldenLighting = v),
         new("Journal de diagnostic", "fc4-enhanced.log, pour les rapports d'essai.", "LOG", true, () => o.DiagnosticLog, v => o.DiagnosticLog = v),
@@ -427,8 +427,11 @@ public sealed class SetupForm : Form
             Skin.Label(g, m.Ok ? m.Desc : "Build sans Hybride", new RectangleF(r.X + 46, r.Y + 26, 175, 20), 11.5f, m.Ok ? Skin.Muted : Skin.Orange);
         }
         var first = o.MethodEnhanced ? "Enhanced" : o.MethodMoteur ? "Moteur" : o.MethodHybride ? "Hybride" : null;
-        Skin.Label(g, first == null ? "Cochez au moins une méthode." : $"Au premier lancement : {first}. Le menu Enhanced en jeu passe de l'une à l'autre.",
-            new RectangleF(520, 594, 700, 22), 12, first == null ? Skin.Red : Skin.Gold, FontStyle.Italic);
+        bool needsEnhanced = (o.FrameGeneration || o.Reflex2) && !o.MethodEnhanced;
+        Skin.Label(g, first == null ? "Cochez au moins une méthode."
+                : needsEnhanced ? "Frame Generation et Reflex 2 demandent la méthode Enhanced : cochez-la pour les utiliser."
+                : $"Au premier lancement : {first}. Le menu Enhanced en jeu passe de l'une à l'autre.",
+            new RectangleF(520, 594, 700, 22), 12, first == null ? Skin.Red : needsEnhanced ? Skin.Orange : Skin.Gold, FontStyle.Italic);
     }
 
     void PaintDlls(Graphics g)
