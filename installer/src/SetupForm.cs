@@ -339,7 +339,7 @@ public sealed class SetupForm : Form
     void PaintLocations(Graphics g)
     {
         Skin.Title(g, "icon_folder", "01 – Emplacements", "Sélectionnez les dossiers et fichiers nécessaires à l'installation du mod Far Cry 4 Enhanced.", 74, 252);
-        Skin.Draw(g, "divider_gold", 540, 306, 200);
+        Skin.Draw(g, "divider_gold", 565, 300, 150);
         var rows = new (string Key, string Badge, string Title, string Desc, bool Folder)[]
         {
             ("game", "badge_game.jpg", "Dossier Far Cry 4", "Dossier du jeu (ou son dossier bin).", true),

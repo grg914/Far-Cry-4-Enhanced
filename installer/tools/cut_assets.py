@@ -109,6 +109,14 @@ def main(src, windows, dst):
         fit(photo, width).save(os.path.join(dst, name + ".jpg"), quality=quality, optimize=True, progressive=True)
     for name, (mock, box, width, fmt) in MOCKUP.items():
         piece = fit(Image.open(os.path.join(windows, mock + ".png")).convert("RGB").crop(box), width)
+        if name == "done_check":  # cut from a flat mock-up: fade its square edges out
+            w, h = piece.size  # disc around the check (centre 50 %, 52 %), soft edge
+            mask = Image.new("L", (w, h))
+            cx, cy, r = w * 0.5, h * 0.525, h * 0.47
+            mask.putdata([max(0, min(255, int((r - ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5) * 12)))
+                          for y in range(h) for x in range(w)])
+            piece = piece.convert("RGBA")
+            piece.putalpha(mask)
         if fmt == "jpg":
             piece.save(os.path.join(dst, name + ".jpg"), quality=86, optimize=True, progressive=True)
         else:
