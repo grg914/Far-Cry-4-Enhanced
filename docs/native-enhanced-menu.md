@@ -1484,3 +1484,39 @@ English for every other language.
 
 To check in game: game in English → all Enhanced rows in English; game in
 French → unchanged.
+
+## Pass 293 — DLSS Frame Generation (2026-12-15)
+
+Owner request: real frame generation (DLSS-G), not the driver's Smooth
+Motion. Row 63 (`0x7E40`, `frame_gen`): Désactivé / x2 / x3 / x4. It is the
+last free row (64 rows).
+
+- Needs: Enhanced method with DLAA or a DLSS mode, the DX12 display row, no
+  HDR, no DLSS NR (locked rows say why, in both languages). Frame Warp
+  (row 38) is locked while frame generation is on. Changing the row from off
+  to on asks for a restart (Streamline must start before the D3D12 device);
+  x2/x3/x4 and off apply live once it started.
+- Launcher (`run_direct_dlaa.ps1`): finds `sl.interposer.dll`,
+  `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll` (same
+  folder, newest) and `nvngx_dlssg.dll` under `-FrameGenDir` or the owner's
+  DLL folder, accepts only valid NVIDIA signatures, copies them to
+  `runtime-framegen` and passes `FC4_DIRECT_FRAMEGEN_DIR`.
+- `native-runtime/frame_gen.cpp`: Streamline DLSS-G, Reflex and PCL on the
+  presenter's D3D12 device (manual hooking, DXGI factory proxy). Before each
+  Present: depth (reverse Z), motion vectors (UV, scale 1), the image without
+  HUD when its format matches, camera matrices and jitter from the frame DLSS
+  just used (`direct-dlaa/framegen_math.hpp`, tested by `framegen_math`).
+  Generation waits for 4 game frames in a row and pauses in menus; Present
+  uses sync 0 while generating. If the window refuses the flip chain, a
+  child window is used. Our NVAPI Reflex hands over to Streamline's
+  (`reflex_handover to=streamline`).
+- Safety: signature check of the interposer, a crash flag file
+  (`%LOCALAPPDATA%\FarCry4Enhanced\framegen-starting.flag`, generation
+  stays off at the next launch if the game died while starting it),
+  slShutdown before the process exits.
+- Logs: `proxy_framegen`, `framegen_loaded`, `framegen_ready max=`,
+  `framegen_off why=`, `framegen_input_refused why=`, `framegen state=`,
+  `framegen_on/off`, `framegen_summary` (~20 s: real, generated, shown per
+  real frame, status, VRAM), `streamline <message>`.
+- CI compiles it with the pinned public Streamline headers; the first run
+  is in game.

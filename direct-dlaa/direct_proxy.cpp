@@ -98,7 +98,7 @@ void loadSidecarEnvironment() noexcept {
     if (!read || !got) return;
     static const wchar_t* const allowed[] = {L"FC4_DIRECT_DLAA", L"FC4_DIRECT_DLAA_LOG", L"FC4_DIRECT_DLAA_STAGE", L"FC4_DIRECT_DLAA_PRESET", L"FC4_DIRECT_DLAA_FPS", L"FC4_ENHANCED_NGX_RUNTIME",
         L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16", L"FC4_DIRECT_DLSS_MIPBIAS",
-        L"FC4_DIRECT_HYBRID", L"FC4_DIRECT_HYBRID_CONSENT", L"FC4_ENHANCED_NGX_HYBRID_RUNTIME", L"FC4_DIRECT_LATEWARP_CAPTURE"};
+        L"FC4_DIRECT_HYBRID", L"FC4_DIRECT_HYBRID_CONSENT", L"FC4_ENHANCED_NGX_HYBRID_RUNTIME", L"FC4_DIRECT_LATEWARP_CAPTURE", L"FC4_DIRECT_FRAMEGEN_DIR"};
     char* start = text;
     if (got >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) start += 3;
     for (char* line = start; line && *line;) {
@@ -227,8 +227,18 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
             int(flag(L"FC4_DIRECT_LATEWARP_CAPTURE")),int(cfg.latewarpCapture),int(latewarp));
         // Pass 289: live Frame Warp on the Enhanced method (D3D11 NGX backend, SDR, no NR).
         // The runtime checks the rest (camera, hudless image, input lag) every frame.
+        // Pass 293: DLSS Frame Generation (row 63): Streamline from the launcher's
+        // folder of the owner's NVIDIA files, loaded by the DX12 presenter.
+        const bool frameGen = fc4menu::detail::frameGenActive(menu) && menu.mode != 5 && !cfg.diag && !cfg.keepMask && !copyStage() && !cfg.latewarpCapture;
+        {
+            wchar_t dir[MAX_PATH]{};
+            const DWORD dn = GetEnvironmentVariableW(L"FC4_DIRECT_FRAMEGEN_DIR", dir, MAX_PATH);
+            const bool haveDir = dn > 0 && dn < MAX_PATH;
+            if (frameGen && haveDir) { fc4direct::setFrameGenLaunch(dir); fc4direct::setFrameGen(menu.frameGen); }
+            proxyNote("proxy_framegen requested=%d active=%d folder=%d generated=%d", menu.frameGen, int(frameGen), int(haveDir), frameGen && haveDir ? menu.frameGen : 0);
+        }
         const bool warpLive = latewarp && nr.method == fc4nr::Method::enhanced && nr.requested == fc4nr::Request::off &&
-            !(menu.dx12 && menu.hdr) && menu.mode != 5 && !cfg.latewarpCapture;
+            !(menu.dx12 && menu.hdr) && menu.mode != 5 && !cfg.latewarpCapture && !frameGen;
         fc4direct::setFrameWarp(warpLive);
         proxyNote("proxy_latewarp method=%d requested=%d live=%d enhanced=%d motor=%d hdr=%d",
             int(nr.method), int(latewarp), int(warpLive), menu.latewarpEnhanced, menu.latewarpMotor, int(menu.dx12 && menu.hdr));

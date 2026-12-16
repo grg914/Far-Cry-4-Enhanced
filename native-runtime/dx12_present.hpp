@@ -16,6 +16,7 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <cstdint>
+#include "frame_gen.hpp"
 
 namespace fc4native {
 
@@ -24,6 +25,21 @@ struct DisplayOptions {
     float paperNits{};     // white of the SDR picture; 0 = Windows "SDR content brightness"
     float peakNits{};      // brightest highlight; 0 = the display's reported maximum
     bool assumeHdrDisplay{}; // tests only: run the HDR path on an SDR display
+    // Pass 293: DLSS Frame Generation (Streamline DLSS-G). frameGenDir set at
+    // the first frame loads Streamline before the D3D12 device; frameGen is
+    // the generated frames wanted now (0 off, 1 x2, 2 x3, 3 x4), SDR only.
+    const wchar_t* frameGenDir{};
+    int frameGen{};
+    int reflexLevel{};       // menu Reflex, used by Streamline's Reflex once frame generation is loaded
+};
+// Pass 293: this frame's inputs for frame generation, on the game's device.
+// The textures stay owned by the runtime; they are copied during present().
+struct FrameGenSource {
+    ID3D11Texture2D* depth{};   // R32_FLOAT, render size
+    ID3D11Texture2D* motion{};  // R16G16_FLOAT, render size
+    ID3D11Texture2D* hudless{}; // 8-bit, output size, the chain's channel order; optional
+    unsigned renderWidth{}, renderHeight{};
+    FrameGenConstants constants{};
 };
 
 // The full runtime's compose pass (tone mapping) inputs and output, copied
@@ -102,7 +118,13 @@ public:
     // caller presents the game's chain itself. Any other value is the result
     // of our Present. The decision to start is taken once.
     HRESULT present(IDXGISwapChain* game, ID3D11Device* device, ID3D11DeviceContext* context, UINT sync, UINT flags,
-                    const DisplayOptions& options, const HdrSources* sources) noexcept;
+                    const DisplayOptions& options, const HdrSources* sources, const FrameGenSource* frameGen = nullptr) noexcept;
+    // Pass 293: Streamline's swap chains (stand-in and real one): the Present
+    // hook must let them through untouched (Streamline presents generated
+    // frames from its own threads).
+    static bool ownsChain(const void* chain) noexcept;
+    bool frameGenReady() const noexcept;
+    FrameGenStats frameGenStats() const noexcept;
 #ifdef FC4_TEST_HWND_DENIED
     bool readHdrSample(float& red) noexcept;
 #endif

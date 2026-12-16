@@ -27,7 +27,8 @@ param(
     [switch]$ConfirmExperimentalHybrid,
     [switch]$CaptureLatewarpInputs, # read-only developer capture, no Frame Warp evaluation
     [string]$ModDir,
-    [string]$NeuralRuntimeDir
+    [string]$NeuralRuntimeDir,
+    [string]$FrameGenDir  # Pass 293: folder with the owner's Streamline DLLs (default: the DLSS stash on the Desktop)
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -192,6 +193,54 @@ if ($Stage -eq 'complet') {
     } elseif ($CaptureLatewarpInputs) { Write-Warning 'Exact SDK-compatible Latewarp pair unavailable; capture only with original SR runtime.' }
     else { Write-Host 'Reflex 2 (Frame Warp) : nvngx_latewarp.dll 310.7.0 introuvable, la ligne de menu restera sans effet.' }
 }
+# Pass 293: DLSS Frame Generation (menu row "generation d'images DLSS").
+# Streamline (sl.interposer.dll and its plugins) and nvngx_dlssg.dll come
+# from the owner's own NVIDIA files; each must carry a valid NVIDIA
+# signature. They are copied into this trial's folder, never into the game.
+$frameGenRuntime = $null
+if ($Stage -eq 'complet') {
+    $fgNames = @('sl.interposer.dll','sl.common.dll','sl.dlss_g.dll','sl.reflex.dll','sl.pcl.dll','nvngx_dlssg.dll')
+    $fgRoots = @()
+    if ($FrameGenDir) { $fgRoots += $FrameGenDir } else { $d = Get-FC4DefaultNeuralRuntimeDir; if ($d) { $fgRoots += $d } }
+    $fgFound = @{}
+    foreach ($root in $fgRoots) {
+        if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -Depth 4 -File -ErrorAction SilentlyContinue | Where-Object { $fgNames -contains $_.Name.ToLowerInvariant() })) {
+            $key = $f.Name.ToLowerInvariant()
+            $v = [version]'0.0'; try { $v = [version]($f.VersionInfo.FileVersionRaw) } catch {}
+            if (-not $fgFound.ContainsKey($key) -or $v -gt $fgFound[$key].V) { $fgFound[$key] = [pscustomobject]@{ F = $f; V = $v } }
+        }
+    }
+    # Streamline's DLLs must come from one release: all sl.* from the folder
+    # of the newest sl.interposer.dll; nvngx_dlssg.dll is the newest found.
+    if ($fgFound.ContainsKey('sl.interposer.dll')) {
+        $slDir = $fgFound['sl.interposer.dll'].F.DirectoryName
+        foreach ($n in @('sl.common.dll','sl.dlss_g.dll','sl.reflex.dll','sl.pcl.dll')) {
+            $p = Join-Path $slDir $n
+            if (Test-Path -LiteralPath $p -PathType Leaf) { $fi = Get-Item -LiteralPath $p; $v = [version]'0.0'; try { $v = [version]($fi.VersionInfo.FileVersionRaw) } catch {}; $fgFound[$n] = [pscustomobject]@{ F = $fi; V = $v } }
+            else { $fgFound.Remove($n) }
+        }
+    }
+    $fgMissing = @($fgNames | Where-Object { -not $fgFound.ContainsKey($_) })
+    if ($fgMissing.Count) {
+        Write-Host "Generation d'images DLSS : fichiers Streamline introuvables ($($fgMissing -join ', ')) dans $($fgRoots -join ', '). La ligne de menu restera sans effet."
+    } else {
+        $fgBad = @()
+        foreach ($n in $fgNames) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $fgFound[$n].F.FullName
+            if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch 'NVIDIA') { $fgBad += $n }
+        }
+        if ($fgBad.Count) { Write-Warning "Generation d'images DLSS : signature NVIDIA absente ou invalide ($($fgBad -join ', ')). Non utilise." }
+        else {
+            $frameGenRuntime = Join-Path $session 'runtime-framegen'
+            New-Item -ItemType Directory -Path $frameGenRuntime -Force | Out-Null
+            foreach ($n in $fgNames) {
+                Copy-Item -LiteralPath $fgFound[$n].F.FullName -Destination (Join-Path $frameGenRuntime $n) -Force
+                Write-Host ("Generation d'images DLSS : {0} {1} ({2})" -f $n, $fgFound[$n].V, $fgFound[$n].F.DirectoryName)
+            }
+        }
+    }
+}
 # ---------------------------------------------------------------- install, launch, rollback
 $exitCode = $null
 $saved = @{}
@@ -214,6 +263,7 @@ $vars = [ordered]@{
     FC4_DIRECT_DLAA_JITTER_SCOPE = $(if ($JitterDepth) { 'depth' } else { $null })
     FC4_DIRECT_DLSS_MIPBIAS = $(if ($SansMipBias) { '0' } else { $null })
     FC4_DIRECT_AF16 = $(if ($AF16) { '1' } else { $null })
+    FC4_DIRECT_FRAMEGEN_DIR = $frameGenRuntime
 }
 $installed = $false
 try {

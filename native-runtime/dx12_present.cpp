@@ -6,6 +6,7 @@
 #include <dcomp.h>
 #include <wrl/client.h>
 #include <windows.h>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <cwchar>
@@ -35,6 +36,43 @@ float hdrGain(float y, float knee, float maxRatio) noexcept {
 
 namespace {
 constexpr UINT kBuffers = 3;
+// Pass 293: Streamline's stand-in and real swap chains (process lifetime).
+std::atomic<const void*> gFgProxyChain{nullptr}, gFgNativeChain{nullptr};
+
+// Pass 293: a window inside the game's window. Windows allows one flip swap
+// chain per window; when the game's window refuses ours (E_ACCESSDENIED,
+// "optimizations for windowed games"), frame generation presents into this
+// child instead (DirectComposition cannot go through Streamline). Idea from
+// FarCry4-DLSS 0.2.2 (MIT, inner_window.cpp); own code.
+struct InnerWindow {
+    HWND outer{}, inner{};
+    HANDLE created{};
+    static DWORD WINAPI run(void* p) {
+        auto* w = static_cast<InnerWindow*>(p);
+        RECT r{}; GetClientRect(w->outer, &r);
+        // Disabled: mouse and keyboard go through to the game's window.
+        w->inner = CreateWindowExW(WS_EX_NOPARENTNOTIFY, L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_DISABLED,
+                                   0, 0, r.right, r.bottom, w->outer, nullptr, nullptr, nullptr);
+        SetEvent(w->created);
+        MSG m;
+        while (w->inner && GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
+        return 0;
+    }
+    HWND create(HWND game) noexcept {
+        outer = game;
+        created = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!created) return nullptr;
+        HANDLE t = CreateThread(nullptr, 0, run, this, 0, nullptr);
+        if (!t) return nullptr;
+        CloseHandle(t);
+        return WaitForSingleObject(created, 2000) == WAIT_OBJECT_0 ? inner : nullptr;
+    }
+    void follow() const noexcept {
+        RECT o{}, i{};
+        if (!inner || !GetClientRect(outer, &o) || !GetClientRect(inner, &i) || EqualRect(&o, &i) || IsRectEmpty(&o)) return;
+        SetWindowPos(inner, nullptr, 0, 0, o.right, o.bottom, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+};
 
 constexpr char kVertex[] = R"(
 float4 main(uint i : SV_VertexID) : SV_Position { float2 uv = float2((i << 1) & 2, i & 2); return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); }
@@ -172,6 +210,15 @@ struct Dx12Presenter::Impl {
     struct Picture { ComPtr<ID3D12Resource> tex; ComPtr<ID3D12CommandAllocator> alloc; ComPtr<ID3D12GraphicsCommandList> list; UINT64 usedBy{}; } pics[kBuffers];
     SharedTexture shared;
     SharedFence d11Done, d12Done;
+    // Pass 293: frame generation
+    FrameGen fg;
+    bool fgOn{};
+    ComPtr<IDXGIFactory2> fgFactory;      // our own factory, its stand-in creates the chain
+    ID3D12Device* fgDeviceProxy{};        // Streamline stand-ins (process lifetime)
+    IDXGIFactory2* fgFactoryProxy{};
+    InnerWindow* innerWindow{};
+    SharedTexture fgDepth, fgMotion, fgHud;
+    int fgFrames{};
     HANDLE event{};
     UINT64 frame{};
     UINT w{}, h{}; DXGI_FORMAT gameFormat{}, format{};
@@ -247,7 +294,8 @@ struct Dx12Presenter::Impl {
     }
     bool idle() noexcept { return !untrackedSubmission && waitFor(frame); }
 
-    bool makeShared(UINT tw, UINT th, DXGI_FORMAT f) noexcept {
+    bool makeShared(UINT tw, UINT th, DXGI_FORMAT f) noexcept { return makeSharedTexture(shared, tw, th, f); }
+    bool makeSharedTexture(SharedTexture& shared, UINT tw, UINT th, DXGI_FORMAT f) noexcept {
         if (shared.d11 && shared.w == tw && shared.h == th && shared.f == f) return true;
         shared.reset();
         D3D11_TEXTURE2D_DESC td{}; td.Width = tw; td.Height = th; td.MipLevels = td.ArraySize = td.SampleDesc.Count = 1;
@@ -281,6 +329,7 @@ struct Dx12Presenter::Impl {
     }
     // Same size as the game's back buffer; format FP16 for HDR, the game's otherwise.
     bool reshape(UINT nw, UINT nh, DXGI_FORMAT nf) noexcept {
+        fg.pause();
         if (!idle()) return false;
         for (auto& p : pics) { p.tex.Reset(); p.usedBy = frame; }
         if (FAILED(chain->ResizeBuffers(kBuffers, nw, nh, nf, tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0))) return false;
@@ -291,7 +340,7 @@ struct Dx12Presenter::Impl {
         return takeBuffers();
     }
 
-    bool start(IDXGISwapChain* game, ID3D11Device* device, ID3D11DeviceContext* context) noexcept {
+    bool start(IDXGISwapChain* game, ID3D11Device* device, ID3D11DeviceContext* context, const DisplayOptions& o) noexcept {
         DXGI_SWAP_CHAIN_DESC gd{};
         if (FAILED(game->GetDesc(&gd))) return fail("desc");
         BOOL full = FALSE; if(FAILED(game->GetFullscreenState(&full,nullptr)))return fail("fullscreen_unknown");
@@ -306,9 +355,23 @@ struct Dx12Presenter::Impl {
             FAILED(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf())))) return fail("no_factory5");
         HMODULE lib = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         auto create = lib ? reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(lib, "D3D12CreateDevice")) : nullptr;
-        if (!create || FAILED(create(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(d12.GetAddressOf())))) return fail("no_d3d12");
+        if (!create) return fail("no_d3d12");
+        // Pass 293: Streamline has to be loaded before the device exists.
+        fgOn = o.frameGenDir && o.frameGenDir[0] && fg.load(o.frameGenDir, adapter.Get());
+        if (FAILED(create(adapter.Get(), fgOn ? D3D_FEATURE_LEVEL_12_0 : D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(d12.GetAddressOf())))) return fail("no_d3d12");
+        if (fgOn) {
+            // Our own factory (not the game's): its Streamline stand-in creates the chain.
+            using CreateFactory = HRESULT(WINAPI*)(UINT, REFIID, void**);
+            HMODULE dxgi = GetModuleHandleW(L"dxgi.dll");
+            auto cf = dxgi ? reinterpret_cast<CreateFactory>(GetProcAddress(dxgi, "CreateDXGIFactory2")) : nullptr;
+            ID3D12Device* pd = d12.Get(); IDXGIFactory2* pf = nullptr;
+            if (cf && SUCCEEDED(cf(0, IID_PPV_ARGS(fgFactory.GetAddressOf()))) && (pf = fgFactory.Get()) && fg.wrap(&pd, &pf)) {
+                fgDeviceProxy = pd; fgFactoryProxy = pf;
+            } else fgOn = false;
+        }
         D3D12_COMMAND_QUEUE_DESC qd{}; qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-        if (FAILED(d12->CreateCommandQueue(&qd, IID_PPV_ARGS(queue.GetAddressOf())))) return fail("queue");
+        // With frame generation the queue comes from the stand-in device.
+        if (FAILED((fgOn ? fgDeviceProxy : d12.Get())->CreateCommandQueue(&qd, IID_PPV_ARGS(queue.GetAddressOf())))) return fail("queue");
         event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!event || !makeFence(d11Done) || !makeFence(d12Done)) return fail("shared_fence");
         for (auto& p : pics) {
@@ -331,7 +394,15 @@ struct Dx12Presenter::Impl {
         // Only the dedicated WARP test injects the historical HWND refusal.
         HRESULT hr = E_ACCESSDENIED;
 #else
-        HRESULT hr = factory->CreateSwapChainForHwnd(queue.Get(), window, &cd, nullptr, nullptr, c1.GetAddressOf());
+        IDXGIFactory2* maker = fgOn ? fgFactoryProxy : static_cast<IDXGIFactory2*>(factory.Get());
+        HRESULT hr = maker->CreateSwapChainForHwnd(queue.Get(), window, &cd, nullptr, nullptr, c1.GetAddressOf());
+        if (fgOn && dx12CompositionFallback(hr, bool(c1))) {
+            // The game's window refuses a second flip chain: a child window.
+            innerWindow = new (std::nothrow) InnerWindow();
+            HWND inner = innerWindow ? innerWindow->create(window) : nullptr;
+            if (inner) hr = maker->CreateSwapChainForHwnd(queue.Get(), inner, &cd, nullptr, nullptr, c1.GetAddressOf());
+            if (FAILED(hr) || !c1) { initialSwapHr = hr; return fail("framegen_window", FAILED(hr) ? hr : E_UNEXPECTED); }
+        }
 #endif
         initialSwapHr = hr;
         // The tearing flag is optional. The upstream engine-method presenter
@@ -341,15 +412,21 @@ struct Dx12Presenter::Impl {
             (hr == DXGI_ERROR_INVALID_CALL || hr == E_INVALIDARG || hr == DXGI_ERROR_UNSUPPORTED)) {
             cd.Flags = 0;
             tearing = false;
-            hr = factory->CreateSwapChainForHwnd(queue.Get(), window, &cd, nullptr, nullptr, c1.GetAddressOf());
+            hr = (fgOn ? fgFactoryProxy : static_cast<IDXGIFactory2*>(factory.Get()))->CreateSwapChainForHwnd(queue.Get(), window, &cd, nullptr, nullptr, c1.GetAddressOf());
         }
-        if(dx12CompositionFallback(hr,bool(c1))){
+        if(!fgOn&&dx12CompositionFallback(hr,bool(c1))){
             compositionHr=createComposition(cd,c1.GetAddressOf());hr=compositionHr;
             if(FAILED(hr)||!c1)return fail("composition_chain",FAILED(hr)?hr:E_UNEXPECTED);
         }
         if (FAILED(hr) || !c1) return fail("swap_chain", FAILED(hr) ? hr : E_UNEXPECTED);
         hr = c1.As(&chain);
         if (FAILED(hr)) return fail("swap_chain", hr);
+        if (fgOn) {
+            IDXGISwapChain* real = nullptr;
+            gFgProxyChain = c1.Get();
+            if (fg.start(c1.Get(), &real) && real) gFgNativeChain = real;
+            else fgOn = false; // the stand-in chain still presents, without generated frames
+        }
         if(!composition)factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
         if(!setColorSpace())return fail("color_space");
         if (!takeBuffers()) return fail("buffers");
@@ -426,7 +503,35 @@ struct Dx12Presenter::Impl {
         return true;
     }
 
-    HRESULT show(IDXGISwapChain* game, UINT sync, const DisplayOptions& o, const HdrSources* s) noexcept {
+    // Pass 293: this frame's frame generation inputs, copied into textures
+    // shared with Direct3D 12 (after the wait for the previous copy).
+    bool copyFrameGen(const FrameGenSource* src, FrameGenTags& t) noexcept {
+        if (!src || !src->depth || !src->motion || !src->renderWidth || !src->renderHeight) return false;
+        D3D11_TEXTURE2D_DESC dd{}, md{}; src->depth->GetDesc(&dd); src->motion->GetDesc(&md);
+        if (dd.Format != DXGI_FORMAT_R32_FLOAT || md.Format != DXGI_FORMAT_R16G16_FLOAT || dd.Width != src->renderWidth ||
+            dd.Height != src->renderHeight || md.Width != dd.Width || md.Height != dd.Height) return false;
+        if (!makeSharedTexture(fgDepth, dd.Width, dd.Height, DXGI_FORMAT_R32_FLOAT) ||
+            !makeSharedTexture(fgMotion, md.Width, md.Height, DXGI_FORMAT_R16G16_FLOAT)) return false;
+        c11->CopyResource(fgDepth.d11.Get(), src->depth);
+        c11->CopyResource(fgMotion.d11.Get(), src->motion);
+        t = {};
+        t.depth = fgDepth.d12.Get(); t.motion = fgMotion.d12.Get();
+        t.renderWidth = dd.Width; t.renderHeight = dd.Height; t.outputWidth = w; t.outputHeight = h;
+        t.colorFormat = format;
+        if (src->hudless) {
+            D3D11_TEXTURE2D_DESC hd{}; src->hudless->GetDesc(&hd);
+            const bool sameFamily = (format == DXGI_FORMAT_B8G8R8A8_UNORM && (hd.Format == DXGI_FORMAT_B8G8R8A8_TYPELESS || hd.Format == DXGI_FORMAT_B8G8R8A8_UNORM || hd.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)) ||
+                (format == DXGI_FORMAT_R8G8B8A8_UNORM && (hd.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS || hd.Format == DXGI_FORMAT_R8G8B8A8_UNORM || hd.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB));
+            if (sameFamily && hd.Width == w && hd.Height == h && hd.SampleDesc.Count == 1 && makeSharedTexture(fgHud, w, h, format)) {
+                c11->CopyResource(fgHud.d11.Get(), src->hudless);
+                t.hudless = fgHud.d12.Get(); t.hudlessFormat = format;
+            }
+        }
+        return true;
+    }
+
+    HRESULT show(IDXGISwapChain* game, UINT sync, const DisplayOptions& o, const HdrSources* s, const FrameGenSource* fgSource) noexcept {
+        if (innerWindow) innerWindow->follow();
         LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
         DXGI_SWAP_CHAIN_DESC gd{};
         if (FAILED(game->GetDesc(&gd)) || gd.OutputWindow != window) {detachComposition();return S_FALSE;}
@@ -455,6 +560,9 @@ struct Dx12Presenter::Impl {
         const float paper = requestedPaper < peak ? requestedPaper : peak;
         if (hdr) { if (!hdrPass(back.Get(), o, s, paper, peak)) { fail("hdr_pass"); return S_FALSE; } }
         else c11->CopyResource(shared.d11.Get(), back.Get());
+        // Pass 293: SDR only for now (the scene without interface is 8-bit).
+        FrameGenTags fgTags{};
+        const bool fgScene = fgOn && fg.ready() && !hdr && o.frameGen > 0 && copyFrameGen(fgSource, fgTags);
         const UINT64 n = frame+1;
         if (FAILED(step=c11->Signal(d11Done.d11.Get(),n))) {fail("producer_signal",step);return S_FALSE;}
         c11->Flush();
@@ -477,13 +585,20 @@ struct Dx12Presenter::Impl {
         pic.list->CopyResource(pic.tex.Get(), shared.d12.Get());
         b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST; b.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
         pic.list->ResourceBarrier(1, &b);
+        fgFrames = fgOn && fg.ready() ? fg.prepare(pic.list.Get(), hdr ? 0 : o.frameGen, o.reflexLevel,
+            fgScene ? &fgTags : nullptr, fgScene ? &fgSource->constants : nullptr) : 0;
         if (FAILED(step=pic.list->Close()) || FAILED(step=queue->Wait(d11Done.d12.Get(),n))) {
             fail("copy_submit",step);return S_FALSE;
         }
         ID3D12CommandList* lists[]{pic.list.Get()};
         queue->ExecuteCommandLists(1, lists);
         QueryPerformanceCounter(&beforeSwap);
-        const HRESULT hr = chain->Present(sync, sync == 0 && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+        // Pass 293: Streamline paces its generated frames itself; waiting
+        // for the display would disturb it.
+        const UINT presentSync = fgFrames ? 0u : sync;
+        if (fgOn) fg.beforePresent();
+        const HRESULT hr = chain->Present(presentSync, presentSync == 0 && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+        if (fgOn) fg.afterPresent();
         QueryPerformanceCounter(&afterSwap);
         if (FAILED(step=queue->Signal(d12Done.d12.Get(),n))) {
             // Executed work with no fence: never recycle the allocator or resources.
@@ -491,6 +606,7 @@ struct Dx12Presenter::Impl {
             return composition ? S_FALSE : hr; // avoid double Present on HWND
         }
         pic.usedBy = frame = n;
+        if (fgOn) fg.beginFrame(o.reflexLevel); // Reflex sleep, next frame's markers
         if(FAILED(hr)){fail("present",hr);return S_FALSE;}
         if(composition){
             if(hr!=S_OK){detachComposition();return S_FALSE;}
@@ -559,8 +675,13 @@ bool Dx12Presenter::readHdrSample(float& red) noexcept {
     return true;
 }
 #endif
+bool Dx12Presenter::ownsChain(const void* chain) noexcept {
+    return chain && (chain == gFgProxyChain.load(std::memory_order_relaxed) || chain == gFgNativeChain.load(std::memory_order_relaxed));
+}
+bool Dx12Presenter::frameGenReady() const noexcept { return impl_ && impl_->fgOn && impl_->fg.ready(); }
+FrameGenStats Dx12Presenter::frameGenStats() const noexcept { return impl_ ? impl_->fg.stats() : FrameGenStats{}; }
 HRESULT Dx12Presenter::present(IDXGISwapChain* game, ID3D11Device* device, ID3D11DeviceContext* context, UINT sync, UINT flags,
-                               const DisplayOptions& options, const HdrSources* sources) noexcept {
+                               const DisplayOptions& options, const HdrSources* sources, const FrameGenSource* frameGen) noexcept {
     if (!game || !device || !context || (flags & DXGI_PRESENT_TEST)) return S_FALSE;
     // Non-blocking or sequencing requests cannot be emulated by the
     // alternate chain. Do not enter a fence wait or swallow those flags.
@@ -568,11 +689,11 @@ HRESULT Dx12Presenter::present(IDXGISwapChain* game, ID3D11Device* device, ID3D1
     if (!impl_) { impl_ = new (std::nothrow) Impl(); if (!impl_) return S_FALSE; }
     Impl& m = *impl_;
     if (m.state == Impl::State::off) return S_FALSE;
-    if (m.state == Impl::State::undecided && !m.start(game, device, context)) return S_FALSE;
+    if (m.state == Impl::State::undecided && !m.start(game, device, context, options)) return S_FALSE;
     ComPtr<ID3D11Device> owner; context->GetDevice(owner.GetAddressOf());
     if (owner.Get()!=device || static_cast<ID3D11Device*>(m.d11.Get())!=device ||
         static_cast<ID3D11DeviceContext*>(m.c11.Get())!=context) {m.detachComposition();return S_FALSE;}
-    const HRESULT hr = m.show(game, sync, options, sources);
+    const HRESULT hr = m.show(game, sync, options, sources, frameGen);
     if(hr==S_FALSE)m.detachComposition();
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) m.why = "device_removed";
     return hr;

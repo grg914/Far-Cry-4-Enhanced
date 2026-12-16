@@ -183,6 +183,12 @@ void setDisplay(bool dx12, bool hdr, float paperNits) noexcept;
 void setDepthOfFieldOff(bool off) noexcept;
 // Pass 289: live Reflex 2 Frame Warp (menu row, Enhanced method). Applied at the next Present.
 void setFrameWarp(bool on) noexcept;
+// Pass 293: DLSS Frame Generation. setFrameGen: generated frames per real one
+// (0 off, 1 x2, 2 x3, 3 x4), live once loaded. setFrameGenLaunch: folder of
+// the owner's Streamline DLLs, loaded at the DX12 presenter's first frame
+// (empty or null: not this launch). Call before the first Present.
+void setFrameGen(int generated) noexcept;
+void setFrameGenLaunch(const wchar_t* dir) noexcept;
 // Pass 262: last camera angle the game sent to the GPU (degrees, 0 = unknown) and display width / height (0 = unknown).
 float cameraFovDegrees() noexcept;   // also starts the reading
 void stopFovTracking() noexcept;
