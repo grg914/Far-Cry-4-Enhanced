@@ -157,6 +157,17 @@ enlarges it into, HUD afterwards). Our code is written again inside
 copied. Its fur motion vector fix (`src/fur_motion.cpp`) is a candidate for a
 later pass.
 
+## FarCry4-DLSS (MIT) — fullscreen with the DX12 output, Pass 305 (2026-12-16)
+
+Source: github.com/s1910238061/FarCry4-DLSS at 857d1c6 (2026-12-14), MIT
+License, Copyright (c) 2026 the FarCry4-DLSS author (Flauxhol). Read at the
+owner's request: `src/fullscreen.cpp` (while the D3D12 chain shows the game,
+SetFullscreenState makes the window borderless and screen-sized,
+GetFullscreenState answers TRUE, ResizeTarget is ignored, a real fullscreen
+is left before a frame is shown). Written again in
+`direct-dlaa/direct_dlaa_runtime.cpp` (`hkSetFullscreenState`,
+`hkGetFullscreenState`, `hkResizeTarget`, `leaveExclusive`); no file copied.
+
 ## FarCry4-DLSS (MIT) — frame generation, Pass 293 (2026-12-15)
 
 Source: github.com/s1910238061/FarCry4-DLSS at 69d9c23 (2026-12-14), MIT

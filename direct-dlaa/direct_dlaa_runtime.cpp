@@ -57,6 +57,9 @@ using Microsoft::WRL::ComPtr;
 // ---------------------------------------------------------------- originals
 using PFN_Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using PFN_ResizeBuffers = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
+using PFN_SetFullscreenState = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, BOOL, IDXGIOutput*);
+using PFN_GetFullscreenState = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, BOOL*, IDXGIOutput**);
+using PFN_ResizeTarget = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, const DXGI_MODE_DESC*);
 using PFN_CreateSwapChain = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**);
 using PFN_CreatePixelShader = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const void*, SIZE_T, ID3D11ClassLinkage*, ID3D11PixelShader**);
 using PFN_CreateVertexShader = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const void*, SIZE_T, ID3D11ClassLinkage*, ID3D11VertexShader**);
@@ -88,6 +91,9 @@ using PFN_CreateShaderResourceView = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, 
 
 PFN_Present oPresent{};
 PFN_ResizeBuffers oResizeBuffers{};
+PFN_SetFullscreenState oSetFullscreenState{};
+PFN_GetFullscreenState oGetFullscreenState{};
+PFN_ResizeTarget oResizeTarget{};
 PFN_CreateSwapChain oCreateSwapChain{};
 PFN_CreatePixelShader oCreatePixelShader{};
 PFN_CreateVertexShader oCreateVertexShader{};
@@ -5101,12 +5107,74 @@ void hdrAfterCompose() noexcept {
     if(!gHdrCap.stamp.finish(gR->lastChain,gR->frameNo,copied))gHdrCap.invalidate();
 }
 void frameGenAfterPresent() noexcept;
+// ---- Pass 305: exclusive fullscreen with the DX12 output (frame generation).
+// In exclusive fullscreen Windows shows only the game's own chain, so our
+// Direct3D 12 chain could not start ("dx12_not_used why=exclusive_fullscreen").
+// Approach from FarCry4-DLSS (Flauxhol, MIT, src/fullscreen.cpp, 2026-12-14):
+// while the DX12 output is wanted the game's window fills the screen without
+// borders and the game is told it got its fullscreen; a real fullscreen
+// (game setting at launch, Alt+Enter) is left before our chain shows a frame.
+// Our own calls (tInside) always reach DXGI unchanged.
+struct Borderless { bool gameWants{}, saved{}; LONG_PTR style{}; RECT area{}; unsigned logs{}; } gBorderless;
+bool borderlessFor(IDXGISwapChain* chain) noexcept {
+    if (tInside || !chain || !gDx12.load(std::memory_order_relaxed) || gDead.load(std::memory_order_relaxed)) return false;
+    if (fc4native::Dx12Presenter::ownsChain(chain) || (gPresenter && gPresenter->gaveUp())) return false;
+    DXGI_SWAP_CHAIN_DESC d{};
+    return SUCCEEDED(chain->GetDesc(&d)) && d.OutputWindow && IsWindowVisible(d.OutputWindow) && GetAncestor(d.OutputWindow, GA_ROOT) == d.OutputWindow;
+}
+HWND windowOf(IDXGISwapChain* chain) noexcept { DXGI_SWAP_CHAIN_DESC d{}; return SUCCEEDED(chain->GetDesc(&d)) ? d.OutputWindow : nullptr; }
+void placeWindow(HWND w, LONG_PTR style, const RECT& r) noexcept {
+    // Async: the window's thread may be waiting for this one.
+    if (GetWindowLongPtrW(w, GWL_STYLE) != style) SetWindowLongPtrW(w, GWL_STYLE, style);
+    SetWindowPos(w, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS);
+}
+void borderlessLog(const char* what) noexcept {
+    if (gBorderless.logs >= 8) return;
+    ++gBorderless.logs; char line[96]; std::snprintf(line, sizeof(line), "dx12_fullscreen %s\r\n", what); logRaw(line);
+}
+HRESULT STDMETHODCALLTYPE hkSetFullscreenState(IDXGISwapChain* chain, BOOL full, IDXGIOutput* out) {
+    if (!borderlessFor(chain)) return oSetFullscreenState(chain, full, out);
+    const bool wanted = full != FALSE;
+    if (wanted == gBorderless.gameWants) return S_OK;
+    gBorderless.gameWants = wanted;
+    HWND w = windowOf(chain);
+    if (!w) return S_OK;
+    if (wanted) {
+        MONITORINFO mi{sizeof(mi)};
+        if (!GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi)) return S_OK;
+        gBorderless.style = GetWindowLongPtrW(w, GWL_STYLE); GetWindowRect(w, &gBorderless.area); gBorderless.saved = true;
+        placeWindow(w, gBorderless.style & ~LONG_PTR(WS_CAPTION | WS_THICKFRAME), mi.rcMonitor);
+        borderlessLog("borderless=1");
+    } else if (gBorderless.saved) { placeWindow(w, gBorderless.style, gBorderless.area); borderlessLog("borderless=0"); }
+    return S_OK;
+}
+HRESULT STDMETHODCALLTYPE hkGetFullscreenState(IDXGISwapChain* chain, BOOL* full, IDXGIOutput** out) {
+    if (!gBorderless.gameWants || !borderlessFor(chain)) return oGetFullscreenState(chain, full, out);
+    if (full) *full = TRUE;
+    return out ? chain->GetContainingOutput(out) : S_OK;
+}
+// In real fullscreen this changes the display mode; here it would only shrink the window.
+HRESULT STDMETHODCALLTYPE hkResizeTarget(IDXGISwapChain* chain, const DXGI_MODE_DESC* mode) {
+    if (gBorderless.gameWants && borderlessFor(chain)) return S_OK;
+    return oResizeTarget(chain, mode);
+}
+// Before our chain shows a frame (called outside Inside, on the render thread).
+void leaveExclusive(IDXGISwapChain* chain) noexcept {
+    if (!oGetFullscreenState || !oSetFullscreenState || !borderlessFor(chain)) return;
+    BOOL real = FALSE;
+    { Inside inside; if (FAILED(oGetFullscreenState(chain, &real, nullptr)) || !real) return; }
+    HRESULT hr;
+    { Inside inside; hr = oSetFullscreenState(chain, FALSE, nullptr); }
+    char what[48]; std::snprintf(what, sizeof(what), "left_exclusive hr=0x%08lx", static_cast<unsigned long>(hr)); borderlessLog(what);
+    if (SUCCEEDED(hr)) { gBorderless.gameWants = false; hkSetFullscreenState(chain, TRUE, nullptr); }
+}
 // Our Direct3D 12 chain instead of the game's Present. false: present the game's chain.
 bool presentOurs(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c, UINT sync, UINT flags, HRESULT& hr,
                  bool sourceFrameValid=false,std::uint64_t sourceFrame=0) noexcept {
     if (!gDx12.load(std::memory_order_relaxed)) {if(gPresenter)gPresenter->suspend();return false;}
     if ((flags & DXGI_PRESENT_TEST) || !chain || !d || !c) return false;
     if (!gPresenter) gPresenter = new (std::nothrow) fc4native::Dx12Presenter();
+    { const int depth = tInside; tInside = 0; leaveExclusive(chain); tInside = depth; } // Pass 305
     if (!gPresenter) return false;
     fc4native::DisplayOptions o{}; o.hdr = gHdrOn.load(std::memory_order_relaxed); o.paperNits = gHdrPaper.load(std::memory_order_relaxed);
     // Pass 293: Streamline loads at the presenter's first frame when the menu asked for frame generation at launch.
@@ -5451,6 +5519,13 @@ bool hookChainOnce(IDXGISwapChain* chain) noexcept {
         gDead.store(true);
         return false;
     }
+    // Pass 305: 10 SetFullscreenState, 11 GetFullscreenState, 14 ResizeTarget (optional).
+    const bool fs = MH_CreateHook(vt[10], reinterpret_cast<void*>(&hkSetFullscreenState), reinterpret_cast<void**>(&oSetFullscreenState)) == MH_OK &&
+        MH_CreateHook(vt[11], reinterpret_cast<void*>(&hkGetFullscreenState), reinterpret_cast<void**>(&oGetFullscreenState)) == MH_OK &&
+        MH_CreateHook(vt[14], reinterpret_cast<void*>(&hkResizeTarget), reinterpret_cast<void**>(&oResizeTarget)) == MH_OK &&
+        MH_EnableHook(vt[10]) == MH_OK && MH_EnableHook(vt[11]) == MH_OK && MH_EnableHook(vt[14]) == MH_OK;
+    if (!fs) { MH_DisableHook(vt[10]); MH_DisableHook(vt[11]); MH_DisableHook(vt[14]); oSetFullscreenState = nullptr; oGetFullscreenState = nullptr; oResizeTarget = nullptr; }
+    logRaw(fs ? "dx12_fullscreen hooks=ok\r\n" : "dx12_fullscreen hooks=failed\r\n");
     return true;
 }
 
