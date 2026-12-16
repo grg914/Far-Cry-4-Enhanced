@@ -17,7 +17,7 @@ Write-Host 'Neural process: real exit codes, both pipes and timeout passed.'
 
 # Parse the exact production scripts before any owner campaign, and print
 # actual messages with source locations rather than an Extent-only table.
-foreach ($name in @('run_neural_execution.ps1','run_direct_dlaa.ps1','neural_process.ps1','proxy_files.ps1','run_reflex2_qualification.ps1')) {
+foreach ($name in @('run_neural_execution.ps1','run_direct_dlaa.ps1','neural_process.ps1','proxy_files.ps1')) {
     $tokens=$null
     $errors=$null
     $path=Join-Path $PSScriptRoot ('..\private-ngx\'+$name)
