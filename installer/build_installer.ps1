@@ -68,7 +68,7 @@ $stage = Join-Path ([IO.Path]::GetTempPath()) ('fc4e-setup-' + [Guid]::NewGuid()
 New-Item -ItemType Directory -Path (Join-Path $stage 'payload') -Force | Out-Null
 try {
     Copy-Item -LiteralPath $dll -Destination (Join-Path $stage 'payload\d3d11.dll')
-    $info = [ordered]@{ commit = $commit; hybrid = $true; d3d11_sha256 = $dllHash; sr_sha256 = $srHash; sr_bytes = $sr.Length; built_utc = [DateTime]::UtcNow.ToString('o') }
+    $info = [ordered]@{ commit = $commit; hybrid = $true; d3d11_sha256 = $dllHash; sr_sha256 = $srHash; sr_bytes = $sr.Length; built_utc = [DateTime]::UtcNow.ToString('o'); repo = $repo }
     $info | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'payload\build.json') -Encoding UTF8
     $publish = Join-Path $stage 'publish'
     & $dotnet publish (Join-Path $PSScriptRoot 'FC4Enhanced.Setup.csproj') -c Release -r win-x64 --self-contained true `

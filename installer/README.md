@@ -6,6 +6,11 @@ L'interface reprend les maquettes du propriétaire (packs « Pack graphique 4K �
 Bouton « Soutenir sur Ko-fi » en haut à droite (https://ko-fi.com/grg914).
 Quand le mod est déjà installé, un bouton « Désinstaller » sous Ko-fi ouvre directement la page de désinstallation
 (et « Installation » pour revenir).
+Mise à jour : au démarrage, l'installateur compare son commit avec `main` sur GitHub (API publique, 8 s max,
+rien si hors ligne ; `--no-update-check` pour l'éviter). S'il y a du nouveau, un bouton vert « Mise à jour (N) »
+montre la liste des changements. « Mettre à jour » ouvre PowerShell dans le clone local (chemin gardé dans
+`build.json`, sinon `Bureau\far cry 4 test\Far-Cry-4-Enhanced`) : `git pull`, `build_installer.ps1
+-ConfirmPrivateLicense`, puis ouvre le nouvel installateur (les réglages restent dans `install.json`).
 Langue : boutons FR / EN dans l'en-tête, à gauche de Ko-fi. Au premier lancement, la langue de Windows
 (français si Windows est en français, sinon anglais), ensuite le dernier choix (gardé dans `install.json`,
 repris par la désinstallation). `--lang fr|en` force la langue ; en mode silencieux, champ `Language` du fichier `--config`.

@@ -38,6 +38,8 @@ public sealed class SetupForm : Form
     List<string> result = new();
 
     bool offscreen;
+    Updates.Info? update;
+    bool updateOpen, painting;
     PointF mouse = new(-1, -1);
     readonly List<(RectangleF Rect, Action Click)> hits = new();
     readonly Dictionary<string, TextBox> boxes = new();
@@ -101,7 +103,7 @@ public sealed class SetupForm : Form
     Dictionary<string, RectangleF> FieldRects()
     {
         var r = new Dictionary<string, RectangleF>();
-        if (uninstallMode || offscreen) return r;
+        if (uninstallMode || offscreen || updateOpen) return r;
         if (step == 0)
             for (int i = 0; i < 4; i++) r[new[] { "game", "golden", "graphics", "nvidia" }[i]] = new RectangleF(620, 334 + i * 62, 420, 34);
         if (step == 2) { r["nvidia3"] = new RectangleF(540, 522, 540, 30); r["guid"] = new RectangleF(540, 590, 380, 30); }
@@ -158,6 +160,14 @@ public sealed class SetupForm : Form
         CenterToScreen();
     }
 
+    protected override async void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (build == null || launchedForUninstall || Environment.GetCommandLineArgs().Contains("--no-update-check")) return;
+        update = await Updates.CheckAsync(build.Commit);
+        Invalidate();
+    }
+
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
@@ -212,7 +222,7 @@ public sealed class SetupForm : Form
 
     bool Hit(RectangleF r, Action click, bool enabled = true)
     {
-        if (!enabled || offscreen) return false;
+        if (!enabled || offscreen || updateOpen && !painting) return false;
         hits.Add((r, click));
         return r.Contains(mouse);
     }
@@ -378,6 +388,22 @@ public sealed class SetupForm : Form
             Skin.LangButton(g, swap, uninstallMode ? Lang.T("Installation", "Setup") : Lang.T("Désinstaller", "Uninstall"), false, Hit(swap, () => SwitchMode(!uninstallMode)));
         }
 
+        if (update != null && !uninstallMode && !running)
+        {
+            var up = new RectangleF(846, 40, 166, 26);
+            Skin.UpdateButton(g, up, Lang.T($"Mise à jour ({update.Ahead})", $"Update ({update.Ahead})"), Hit(up, () => ShowUpdate(true)));
+        }
+        if (updateOpen && update != null)
+        {
+            PaintPages(g);
+            PaintUpdate(g);
+            return;
+        }
+        PaintPages(g);
+    }
+
+    void PaintPages(Graphics g)
+    {
         if (uninstallMode) { PaintUninstall(g); return; }
 
         for (int i = 0; i < 5; i++)
@@ -412,6 +438,63 @@ public sealed class SetupForm : Form
             bool can = build != null && !blocking && !running;
             Skin.InstallButton(g, install, Hit(install, StartInstall, can), can);
         }
+    }
+
+    void ShowUpdate(bool open)
+    {
+        updateOpen = open && update != null;
+        PlaceBoxes();
+        Invalidate();
+    }
+
+    /// <summary>Update panel: what changed on main since this setup was built.</summary>
+    void PaintUpdate(Graphics g)
+    {
+        if (update == null) return;
+        using (var dim = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(dim, 0, 166, LW, LH - 166);
+        painting = true;
+        try
+        {
+            var box = new RectangleF(200, 188, 880, 508);
+            Skin.Panel(g, box);
+            string since = build?.ShortCommit ?? "";
+            Skin.Title(g, "icon_download", Lang.T("Mise à jour disponible", "Update available"),
+                Lang.T($"{update.Ahead} changement(s) sur main depuis cette version ({since}).", $"{update.Ahead} change(s) on main since this version ({since})."), 234, 208);
+            Skin.Draw(g, "divider_gold", 565, 262, 150);
+            const int max = 10;
+            float y = 284;
+            foreach (var c in update.Changes.Take(max))
+            {
+                var when = c.Date == DateTime.MinValue ? "" : c.Date.ToLocalTime().ToString("dd/MM HH:mm");
+                Skin.Label(g, when, new RectangleF(236, y, 96, 24), 13, Skin.Muted, FontStyle.Regular, StringAlignment.Near, true);
+                Skin.Label(g, c.Sha, new RectangleF(334, y, 70, 24), 13, Skin.Gold, FontStyle.Bold, StringAlignment.Near, true);
+                Skin.Label(g, c.Title, new RectangleF(406, y, 640, 24), 14, Skin.Text, FontStyle.Regular, StringAlignment.Near, true, true);
+                y += 28;
+            }
+            if (update.Changes.Count > max)
+                Skin.Label(g, Lang.T($"+ {update.Changes.Count - max} autre(s) : voir GitHub", $"+ {update.Changes.Count - max} more: see GitHub"), new RectangleF(406, y, 640, 24), 13, Skin.Muted, FontStyle.Italic, StringAlignment.Near, true);
+            var repo = Updates.LocalRepo(build);
+            Skin.Label(g, repo != null
+                    ? Lang.T("« Mettre à jour » récupère main, reconstruit l'installateur sur ce PC puis l'ouvre (vos réglages sont gardés).", "\"Update\" pulls main, rebuilds the setup on this PC and opens it (your settings are kept).")
+                    : Lang.T("Dépôt local introuvable : « Mettre à jour » ouvre la page des changements sur GitHub.", "Local repository not found: \"Update\" opens the changes on GitHub."),
+                new RectangleF(236, 590, 808, 22), 13, Skin.Muted, FontStyle.Italic, StringAlignment.Center, true);
+            var later = new RectangleF(300, 626, 190, 44);
+            var web = new RectangleF(510, 626, 190, 44);
+            var go = new RectangleF(720, 626, 260, 48);
+            Skin.LangButton(g, later, Lang.T("Plus tard", "Later"), false, Hit(later, () => ShowUpdate(false)));
+            Skin.LangButton(g, web, Lang.T("Voir sur GitHub", "See on GitHub"), false, Hit(web, () => OpenUrl(Updates.CommitsPage)));
+            Skin.RedButton(g, go, Lang.T("Mettre à jour", "Update"), Hit(go, () => RunUpdate(repo)));
+            var close = new RectangleF(1234, 8, 38, 26);
+            Hit(close, Close);
+        }
+        finally { painting = false; }
+    }
+
+    void RunUpdate(string? repo)
+    {
+        if (running) return;
+        if (repo == null || !Updates.StartRebuild(repo)) { OpenUrl(Updates.CommitsPage); return; }
+        Close();
     }
 
     void PaintLocations(Graphics g)
@@ -736,6 +819,15 @@ public sealed class SetupForm : Form
         form.running = false; form.finished = true; form.step = 5;
         form.result = new List<string> { "DLSS / DLAA", "Frame Generation", "Neural Rendering", "Reflex 2 / Frame Warp", "Textures et arbres HD" };
         Shot("06-Terminee");
+        form.step = 0; form.finished = false; form.result = new();
+        form.update = new Updates.Info(3, new[]
+        {
+            new Updates.Change("9a02483", new DateTime(2026, 12, 16, 21, 40, 0, DateTimeKind.Utc), Lang.T("Pass 309 : Reflex 2 expérimental, désactivé à l'installation (#116)", "Pass 309: Reflex 2 experimental, off at install (#116)")),
+            new Updates.Change("122097d", new DateTime(2026, 12, 16, 21, 5, 0, DateTimeKind.Utc), Lang.T("Pass 308 : Frame Warp seulement en visée (#115)", "Pass 308: Frame Warp only while aiming (#115)")),
+            new Updates.Change("7006d4c", new DateTime(2026, 12, 16, 18, 20, 0, DateTimeKind.Utc), Lang.T("Pass 303 : sensibilité par zoom (#110)", "Pass 303: sensitivity per zoom (#110)")),
+        });
+        form.updateOpen = true;
+        Shot("08-MiseAJour");
         using var un = new SetupForm(true) { offscreen = true, scale = 1.5f };
         Save(un, Path.Combine(folder, prefix + "07-Desinstallation.png"));
     }

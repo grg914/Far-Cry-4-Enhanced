@@ -13,6 +13,8 @@ public sealed class BuildInfo
     [JsonPropertyName("sr_sha256")] public string SrSha256 { get; set; } = "";
     [JsonPropertyName("sr_bytes")] public long SrBytes { get; set; }
     [JsonPropertyName("built_utc")] public string BuiltUtc { get; set; } = "";
+    // Owner's clone the setup was built from (for the update button); may be absent.
+    [JsonPropertyName("repo")] public string? Repo { get; set; }
 
     public string ShortCommit => Commit.Length >= 7 ? Commit[..7] : Commit;
 }
