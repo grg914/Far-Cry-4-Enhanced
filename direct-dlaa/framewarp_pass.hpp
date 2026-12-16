@@ -72,8 +72,14 @@ float depthAt(int2 p) {
 // Near > 0: a weapon mask is bound (depth changed by the weapon's draws).
 bool viewmodel(int2 p) {
     if (!(Near > 0)) return false;
-    const int3 m = int3(min(uint2((float2(p) + 0.5) * float2(MW, MH) / float2(W, H)), uint2(MW - 1, MH - 1)), 0);
-    return MaskA.Load(m) != MaskB.Load(m);
+    // Pass 311: 3x3 mask texels (one render-scale texel of margin: DLSS
+    // jitter and anti-aliased edges of the weapon stay in the layer).
+    const int2 m = int2(min(uint2((float2(p) + 0.5) * float2(MW, MH) / float2(W, H)), uint2(MW - 1, MH - 1)));
+    [unroll] for (int y = -1; y <= 1; ++y) [unroll] for (int x = -1; x <= 1; ++x) {
+        const int3 q = int3(clamp(m + int2(x, y), int2(0, 0), int2(MW - 1, MH - 1)), 0);
+        if (MaskA.Load(q) != MaskB.Load(q)) return true;
+    }
+    return false;
 }
 [numthreads(8, 8, 1)] void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, uint3 id : SV_DispatchThreadID) {
     const int2 base = int2(gid.xy) * 8 - G;

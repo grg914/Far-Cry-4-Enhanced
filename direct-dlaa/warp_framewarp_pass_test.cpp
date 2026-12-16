@@ -92,8 +92,12 @@ int main() {
     {
         const auto vm = [](int x, int y) {
             if (x < 0 || y < 0 || x >= int(W) || y >= int(H)) return false;
-            const UINT i = UINT(y / 2) * DW + UINT(x / 2);
-            return float(i) / float(DW * DH) >= 0.9f;
+            // Pass 311: one mask texel of margin (3x3).
+            for (int my = y / 2 - 1; my <= y / 2 + 1; ++my) for (int mx = x / 2 - 1; mx <= x / 2 + 1; ++mx) {
+                const int cy = my < 0 ? 0 : my >= int(DH) ? int(DH) - 1 : my, cx = mx < 0 ? 0 : mx >= int(DW) ? int(DW) - 1 : mx;
+                if (float(UINT(cy) * DW + UINT(cx)) / float(DW * DH) >= 0.9f) return true;
+            }
+            return false;
         };
         // The publish above wrote the back buffer: the game's final picture again.
         c->UpdateSubresource(back.Get(), 0, nullptr, rgba.data(), W * 4, 0);
@@ -121,7 +125,7 @@ int main() {
                 if (grownVm) ++inLayer;
                 else if (scene[i] != bgra[i + 2] || scene[i + 1] != bgra[i + 1] || scene[i + 2] != bgra[i]) ++vmBad; // world untouched
             }
-        // (40,35): every direction is weapon or edge except up: first farther pixel 6 up (y 29), colour from y 27.
+        // (40,35): every direction is weapon or edge except up: first pixel outside 6 up (y 29), colour from y 27.
         const UINT in = (35 * W + 40) * 4, from = (27 * W + 40) * 4;
         if (scene[in] != bgra[from + 2] || scene[in + 1] != bgra[from + 1] || scene[in + 2] != bgra[from]) ++vmBad;
         if (vmBad || !inLayer) { std::printf("framewarp weapon layer: %u wrong values (%u pixels in layer)\n", vmBad, inLayer); return 12; }

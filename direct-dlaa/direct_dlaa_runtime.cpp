@@ -199,6 +199,7 @@ struct FrameWarpLive {
     ComPtr<ID3D11Texture2D> vmTex[2]; ComPtr<ID3D11ShaderResourceView> vmSrv[2];
     uint64_t vmFrame[2]{~0ull, ~0ull}, vmRunFrame{~0ull}, vmMasks{}, vmDraws{};
     bool vmRun{}; unsigned vmLogs{};
+    unsigned vmRunStart{}, vmRunDraws{}, vmRunWrites{}, vmRunLogs{}; float vmRunFocal{}; // Pass 311: per-run log (2 frames)
     const char* lastOther{"none"};
     double sumYaw{}, sumPitch{};
     unsigned refusalLogs{};
@@ -4897,9 +4898,17 @@ void frameWarpViewmodelDraw() noexcept {
             if (u.buffer && u.buffer == cb) { focal = u.cam.proj[0]; vm = cb != gCam.camBuffer || std::abs(focal - sf) > 1e-3f * std::abs(sf); break; }
         cb->Release();
     }
-    if (vm) ++fw.vmDraws;
+    const bool detail = fw.warped >= 300 && fw.vmRunLogs < 24;
+    if (vm) { ++fw.vmDraws; if (detail) { ++fw.vmRunDraws; if (depthStateWrites()) ++fw.vmRunWrites; } }
     if (vm == fw.vmRun) return;
     fw.vmRun = vm;
+    if (detail && vm) { fw.vmRunStart = gR->frameDraws; fw.vmRunDraws = 1; fw.vmRunWrites = depthStateWrites() ? 1 : 0; fw.vmRunFocal = focal; }
+    if (detail && !vm) {
+        ++fw.vmRunLogs;
+        char line[160]; std::snprintf(line, sizeof(line), "framewarp_vm_run frame=%llu start_draw=%u draws=%u depth_writes=%u focal=%.3f end_draw=%u\r\n",
+            (unsigned long long)gR->frameNo, fw.vmRunStart, fw.vmRunDraws, fw.vmRunWrites, double(fw.vmRunFocal), gR->frameDraws);
+        logRaw(line);
+    }
     if (vm) {
         if (fw.vmFrame[0] != gR->frameNo) vmCopy(fw, 0);
         if (fw.vmLogs < 6) {
