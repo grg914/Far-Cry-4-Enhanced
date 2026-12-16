@@ -191,15 +191,7 @@ struct FrameWarpLive {
     const char* lastOther{"none"};
     double sumYaw{}, sumPitch{};
     unsigned refusalLogs{};
-    unsigned traceLeft{}, traceBursts{}, calibrationLogs{}; uint64_t traceNext{~0ull}; // Pass 298
-    // Pass 300 (trial 17:01: the predicted late turn equals the next frame's
-    // turn on every traced frame, yet the owner sees jerks with the warp
-    // only): F7 cycles the turn given to NGX to find what is wrong in game.
-    // 1 normal, 2 opposite sign, 3 half, 0 the pass with no turn. The
-    // counter shows the digit once F7 was pressed.
-    int variant{1}; bool variantShown{}, f7Down{};
 };
-std::atomic<int> gFrameWarpTag{-1}; // Pass 300: digit after the counter, -1 none
 FrameWarpLive* gFw = nullptr; // never freed (process lifetime, like the presenter)
 inline bool frameWarpObserving() noexcept { return gFw && !gFw->dead && gFrameWarp.load(std::memory_order_relaxed); }
 // Pass 293: DLSS Frame Generation (Streamline DLSS-G on the DX12 presenter).
@@ -734,37 +726,7 @@ void aoSegEnd(bool track) noexcept {
     if (!track) return;
     --gR->segLock; segSet(gAoSegPrev);
 }
-// DLSS upscaling diagnostic (FC4_DIRECT_DLSS_DIAG=1): F9 cycles variants shown
-// after the FPS counter. 0 normal, 1 no small twins, 2 no compute twins,
-// 3 skip blended depth-tested draws into render-scale targets before the
-// anchor, 4 skip blended draws without depth test there.
-int gDiag{0}; bool gDiagKeys{}; bool gDiagKeyDown{};
-// Pixel-shader bisection (FC4_DIRECT_DLSS_DIAG=1, replaces the F9 variants):
-// the pixel shaders drawing before the anchor are listed; F11 starts, then
-// half of the remaining candidates are skipped. F9: the defect is gone (it is
-// in the skipped half), F10: still there (it is in the other half). The digit
-// after the FPS counter is the number of steps left; at 0 the shader is logged.
-struct Bisect {
-    std::vector<const void*> list; std::unordered_map<const void*, size_t> index;
-    size_t lo{}, hi{}; bool active{}, reported{}; bool keys[3]{};
-};
-Bisect gBisect;
 std::mutex gPsIdMutex; std::unordered_map<const void*, uint32_t> gPsId; // first bytes of each pixel shader's SHA-256
-// Pass 227 (DLSS Quality ghost-shadow capture): bytecode of the pixel shaders
-// under study and of every vertex shader (bounded), dumped into the log once
-// at their first scene draw so they can be disassembled offline.
-constexpr uint32_t kCaptureIds[]{0xcef26076u, 0x678abf14u, 0xed344c53u, 0xb096b322u};
-bool captureId(uint32_t id) noexcept { for (uint32_t c : kCaptureIds) if (c == id) return true; return false; }
-struct ShaderCode { uint32_t id{}; std::vector<unsigned char> code; };
-std::unordered_map<const void*, ShaderCode> gShaderCode; size_t gShaderCodeBytes = 0; // guarded by gPsIdMutex
-void keepCode(const void* shader, uint32_t id, const void* code, size_t size) noexcept {
-    try {
-        std::lock_guard<std::mutex> lock(gPsIdMutex);
-        if (gShaderCodeBytes + size > (64u << 20)) return;
-        auto& e = gShaderCode[shader]; e.id = id; e.code.assign(static_cast<const unsigned char*>(code), static_cast<const unsigned char*>(code) + size);
-        gShaderCodeBytes += size;
-    } catch (...) {}
-}
 ReflexApplication gDriverLevel{};
 double gLatencyMs{}; // average PC latency from the Reflex markers (simulation start to end of GPU work), 0 when unknown
 void markSmallDirty(ID3D11Resource* r) noexcept;
@@ -901,7 +863,7 @@ void logLine(const char* reason) noexcept {
     if (n > 0) WriteFile(f, line, DWORD(n < int(sizeof(line)) ? n : int(sizeof(line)) - 1), &written, nullptr);
 }
 
-// One free-form line (scene-pass probe), same file as the ticks.
+// One free-form line, same file as the ticks.
 void logRaw(const char* text) noexcept {
     if (gLite.load(std::memory_order_relaxed) && gCfg.logPath[0] && !gLogFailed && gLog == INVALID_HANDLE_VALUE) { // Pass 262: no gR there
         gLog = CreateFileW(gCfg.logPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -911,15 +873,13 @@ void logRaw(const char* text) noexcept {
     DWORD written = 0; WriteFile(gLog, text, DWORD(std::strlen(text)), &written, nullptr);
 }
 
-// ---------------------------------------------------------------- scene-pass probe (DLSS Quality groundwork)
+// ---------------------------------------------------------------- pixel shader reads (DLSS upscaling)
 // How each pixel shader reads its inputs, from its DXBC token stream: sampled
 // through interpolated coordinates (normalized UVs, would follow a smaller
 // render rectangle only if the UVs are scaled) or loaded by integer pixel
 // position (follows a viewport-scaled render rectangle as is). Read-only.
 struct PsReads { char id[9]{}; uint16_t samples{}, loads{}; bool position{}; bool parsed{}; };
 std::mutex gPsMutex;
-std::atomic<bool> gProbeOpen{true}; // closed after kProbeFrames armed frames: no probe cost afterwards
-constexpr unsigned kProbeFrames = 1200;
 std::unordered_map<const void*, PsReads> gPsReads; // keyed by shader object, never dereferenced
 
 PsReads scanDxbc(const unsigned char* code, size_t size, const unsigned char (&digest)[32]) noexcept {
@@ -952,75 +912,10 @@ PsReads scanDxbc(const unsigned char* code, size_t size, const unsigned char (&d
     return r;
 }
 void notePixelShader(const void* ps, const void* code, size_t size, const unsigned char (&digest)[32]) noexcept {
-    if (!gProbeOpen.load(std::memory_order_relaxed) && !gCfg.quality) return; // DLSS upscaling reads the scan of every shader
+    if (!gCfg.quality) return; // DLSS upscaling reads the scan of every shader
     const PsReads r = scanDxbc(static_cast<const unsigned char*>(code), size, digest);
     try { std::lock_guard<std::mutex> lock(gPsMutex); if (gPsReads.size() < 16384) gPsReads[ps] = r; } catch (...) {}
 }
-// Called for draws that do not test depth while the scene is jittered: the
-// full-screen scene passes. One line per shader, at most 96.
-std::unordered_map<const void*, bool> gProbeSeen;
-// Texture probe (DLSS Quality step 1): which large render targets the scene
-// writes. Each texture of at least 1920x1080 with a render-target, depth or
-// UAV binding gets a creation ordinal; writes are classed by frame phase:
-// before the first main-depth bind (pre), scene (until the anchor) or post.
-struct TexUse { unsigned ordinal{}; UINT w{}, h{}; DXGI_FORMAT fmt{}; UINT bind{}; uint32_t writes[3]{}; uint32_t copyIn[3]{}, copyOut[3]{}; };
-std::mutex gTexMutex;
-std::unordered_map<const void*, TexUse> gTex; // keyed by resource, never dereferenced
-unsigned gTexOrdinal = 0;
-void noteTexture(const void* res, const D3D11_TEXTURE2D_DESC& d) noexcept {
-    if (d.Width < 1920 || d.Height < 1080 || !(d.BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS))) return;
-    try {
-        std::lock_guard<std::mutex> lock(gTexMutex);
-        TexUse t{}; t.ordinal = gTexOrdinal++; t.w = d.Width; t.h = d.Height; t.fmt = d.Format; t.bind = d.BindFlags;
-        if (gTex.size() < 4096) gTex[res] = t;
-    } catch (...) {}
-}
-void dumpTextures() noexcept {
-    try {
-        std::lock_guard<std::mutex> lock(gTexMutex);
-        for (const auto& kv : gTex) {
-            const auto& t = kv.second;
-            const uint32_t any = t.writes[0] + t.writes[1] + t.writes[2] + t.copyIn[0] + t.copyIn[1] + t.copyIn[2] + t.copyOut[0] + t.copyOut[1] + t.copyOut[2];
-            if (!any) continue;
-            char line[256];
-            std::snprintf(line, sizeof(line), "tex ordinal=%u main_depth=%d size=%ux%u fmt=%d bind=0x%x write_pre=%u write_scene=%u write_post=%u copy_to_pre=%u copy_to_scene=%u copy_to_post=%u copy_from_pre=%u copy_from_scene=%u copy_from_post=%u\r\n",
-                t.ordinal, gR && kv.first == gR->mainDepth.Get() ? 1 : 0, t.w, t.h, int(t.fmt), t.bind, t.writes[0], t.writes[1], t.writes[2], t.copyIn[0], t.copyIn[1], t.copyIn[2], t.copyOut[0], t.copyOut[1], t.copyOut[2]);
-            logRaw(line);
-        }
-        std::unordered_map<const void*, TexUse>().swap(gTex);
-    } catch (...) {}
-}
-void closeProbe() noexcept {
-    gProbeOpen = false;
-    dumpTextures();
-    // DLSS upscaling keeps the scans: beforeDraw reads them every frame (Pass 223,
-    // the clear here had emptied the table, so Pass 222 never reached cef26076/678abf14).
-    if (!gCfg.quality) try { std::lock_guard<std::mutex> lock(gPsMutex); std::unordered_map<const void*, PsReads>().swap(gPsReads); } catch (...) {}
-    std::unordered_map<const void*, bool>().swap(gProbeSeen);
-}
-unsigned gProbeLogged = 0, gProbeFrames = 0;
-void probeScenePass() noexcept {
-    auto& logged = gProbeLogged;
-    auto& seen = gProbeSeen;
-    const void* ps = gR->currentPS;
-    if (logged >= 96 || !ps) return;
-    try {
-        if (!seen.emplace(ps, true).second) return;
-        PsReads r{};
-        { std::lock_guard<std::mutex> lock(gPsMutex); auto it = gPsReads.find(ps); if (it != gPsReads.end()) r = it->second; }
-        ComPtr<ID3D11RenderTargetView> rtv; gR->ctx->OMGetRenderTargets(1, rtv.GetAddressOf(), nullptr);
-        UINT rw = 0, rh = 0; DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
-        if (rtv) {
-            ComPtr<ID3D11Resource> res; rtv->GetResource(res.GetAddressOf()); ComPtr<ID3D11Texture2D> tex;
-            if (res && SUCCEEDED(res.As(&tex))) { D3D11_TEXTURE2D_DESC d{}; realDesc(tex.Get(), &d); rw = d.Width; rh = d.Height; fmt = d.Format; }
-        }
-        char line[192];
-        std::snprintf(line, sizeof(line), "scene_pass ps=%s parsed=%d sample=%u load=%u position_input=%d main_depth=%d rtv=%ux%u fmt=%d\r\n",
-            r.id[0] ? r.id : "unknown", r.parsed ? 1 : 0, r.samples, r.loads, r.position ? 1 : 0, gR->mainBound ? 1 : 0, rw, rh, int(fmt));
-        logRaw(line); ++logged;
-    } catch (...) {}
-}
-
 // ---------------------------------------------------------------- shader identity
 bool hexToBytes(const char* hex, unsigned char (&out)[32]) noexcept {
     if (!hex || std::strlen(hex) != 64) return false;
@@ -1110,7 +1005,6 @@ HRESULT STDMETHODCALLTYPE hkCreateVertexShader(ID3D11Device* d, const void* code
     unsigned char digest[32]{};
     if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
     tagWarpCamera(*out,code,size,digest);
-    if(gCfg.quality)keepCode(*out, (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3], code, size);
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code, SIZE_T size,
@@ -1124,7 +1018,6 @@ HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code,
         (*out)->SetPrivateData(kWarpTailShaderTag,sizeof(digest),digest);
     notePixelShader(*out, code, size, digest);
     try { std::lock_guard<std::mutex> lock(gPsIdMutex); if (gPsId.size() < 65536) gPsId[*out] = (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3]; } catch (...) {}
-    if (gCfg.quality) { const uint32_t id = (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3]; if (captureId(id)) keepCode(*out, id, code, size); }
     for (int r = 0; r < roleCount; ++r) {
         if (std::memcmp(digest, gRoleHash[r], 32)) continue;
         bool known = false;
@@ -1303,35 +1196,6 @@ void updateMainBound(ID3D11DepthStencilView* dsv) noexcept {
     gR->mainBound = now;
     refreshViewports();
 }
-// ---- texture probe hooks (active only while the scene probe is open, armed)
-bool texProbing() noexcept { return gProbeOpen.load(std::memory_order_relaxed) && gR->controller.mode() == Mode::armed; }
-int framePhase() noexcept { return !gR->sceneStarted ? 0 : gR->postAnchor ? 2 : 1; }
-enum class TexEvent { write, copyIn, copyOut };
-void noteUse(ID3D11View* view, TexEvent e) noexcept {
-    if (!view) return;
-    ComPtr<ID3D11Resource> r; view->GetResource(r.GetAddressOf());
-    if (!r) return;
-    try {
-        std::lock_guard<std::mutex> lock(gTexMutex);
-        auto it = gTex.find(r.Get()); if (it == gTex.end()) return;
-        const int ph = framePhase();
-        (e == TexEvent::write ? it->second.writes : e == TexEvent::copyIn ? it->second.copyIn : it->second.copyOut)[ph]++;
-    } catch (...) {}
-}
-void noteResource(ID3D11Resource* res, TexEvent e) noexcept {
-    if (!res) return;
-    try {
-        std::lock_guard<std::mutex> lock(gTexMutex);
-        auto it = gTex.find(res); if (it == gTex.end()) return;
-        const int ph = framePhase();
-        (e == TexEvent::write ? it->second.writes : e == TexEvent::copyIn ? it->second.copyIn : it->second.copyOut)[ph]++;
-    } catch (...) {}
-}
-void noteTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) noexcept {
-    if (!texProbing()) return;
-    for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) noteUse(rtv[i], TexEvent::write);
-    noteUse(dsv, TexEvent::write);
-}
 // DLSS Quality: the game's full- and half-resolution render targets (and
 // depth / UAV textures) are created at 2/3 of their size. Every reader samples
 // them through normalized coordinates (Pass 206), and their writers get
@@ -1399,14 +1263,12 @@ HRESULT STDMETHODCALLTYPE hkCreateTexture2D(ID3D11Device* d, const D3D11_TEXTURE
                 sentinel->Release();
             } else gLiveShrunk.fetch_sub(1, std::memory_order_relaxed);
             if (gLiveShrunk.load(std::memory_order_relaxed) >= kMaxLiveShrunk && !gShrinkCapLogged.exchange(true)) logRaw("quality_shrink_cap live=512\r\n");
-            if (gProbeOpen.load(std::memory_order_relaxed)) noteTexture(*out, reduced);
             return hr;
         }
         // Fall back to the game's own size if the smaller texture is refused.
     }
     const HRESULT hr = oCreateTexture2D(d, desc, init, out);
     if (SUCCEEDED(hr) && desc && out && *out && !tInside && fullSizeRead(*desc)) { const uint32_t one = 1; (*out)->SetPrivateData(kFullSizeRead, sizeof(one), &one); }
-    if (SUCCEEDED(hr) && desc && out && *out && !tInside && gProbeOpen.load(std::memory_order_relaxed)) noteTexture(*out, *desc);
     return hr;
 }
 // Its shader views carry the mark too: one lookup per bound slot.
@@ -1666,7 +1528,6 @@ void STDMETHODCALLTYPE hkCopySubresourceRegion(ID3D11DeviceContext* c, ID3D11Res
     } else if (!(gCfg.quality && !z && (!box || (box->front == 0 && box->back == 1)) && onRender(c) && scaledCopy(c, dst, ds, x, y, src, ss, box, true)))
         oCopySubresourceRegion(c, dst, ds, x, y, z, src, ss, box);
     if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; sourceDepthWritten(dst); }
-    if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* dst, ID3D11Resource* src) {
     warpTailWrite(c,dst);
@@ -1677,7 +1538,6 @@ void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* ds
     } else if (!(gCfg.quality && onRender(c) && scaledCopy(c, dst, 0, 0, 0, src, 0, nullptr, false)))
         oCopyResource(c, dst, src);
     if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; sourceDepthWritten(dst); }
-    if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 // Pass 237: clears change textures without binding them. A cleared
 // render-scale texture invalidates the twins filled from it (scaledGen), a
@@ -1708,13 +1568,11 @@ void STDMETHODCALLTYPE hkClearDepthStencilView(ID3D11DeviceContext* c, ID3D11Dep
 void STDMETHODCALLTYPE hkResolveSubresource(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, ID3D11Resource* src, UINT ss, DXGI_FORMAT f) {
     warpTailWrite(c,dst);
     oResolveSubresource(c, dst, ds, src, ss, f);
-    if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 ID3D11ShaderResourceView* twinSrvForCompute(ID3D11DeviceContext* c, ID3D11ShaderResourceView* v) noexcept;
 // DLSS Quality: a compute pass reads render-scale textures through full-size
 // twins, refreshed for this dispatch, so its pixel coordinates and size
 // constants (all full size) match what it reads.
-bool bisectSkip(const void* shader, bool compute) noexcept;
 void logWarpWriterChain(std::uint64_t frame,const char* phase,const WarpWriterChain& chain) noexcept {
     char line[240];std::snprintf(line,sizeof(line),"latewarp_camera_stack frame=%llu phase=%s anchored=%d frames=%u candidate_only\r\n",
         static_cast<unsigned long long>(frame),phase,chain.anchored?1:0,chain.count);logRaw(line);
@@ -1752,15 +1610,10 @@ void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z
     if(x&&y&&z){warpTailOpaque(c);observeWarpConsumer(c,true,FC4_CALLER());}
     if (!(gCfg.quality && onRender(c))) { oDispatch(c, x, y, z); return; }
     CpuHook cpu(cpuDispatch);
-    if (gDiagKeys && !gR->fullPhase && gR->sceneStarted) {
-        ComPtr<ID3D11ComputeShader> cs; c->CSGetShader(cs.GetAddressOf(), nullptr, nullptr);
-        if (cs && bisectSkip(cs.Get(), true)) return;
-    }
     ID3D11ShaderResourceView* views[16]{}; ID3D11ShaderResourceView* swapped[16]{}; UINT mask = 0;
     c->CSGetShaderResources(0, 16, views);
     for (UINT i = 0; i < 16; ++i) {
         if (!views[i]) continue;
-        if (gDiag == 2 && !gR->fullPhase) continue;
         if (ID3D11ShaderResourceView* t = twinSrvForCompute(c, views[i])) { swapped[i] = t; mask |= 1u << i; }
     }
     if (mask) {
@@ -1780,7 +1633,6 @@ void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z
 }
 void STDMETHODCALLTYPE hkCSSetUnorderedAccessViews(ID3D11DeviceContext* c, UINT start, UINT n, ID3D11UnorderedAccessView* const* uav, const UINT* counts) {
     oCSSetUnorderedAccessViews(c, start, n, uav, counts);
-    if (onRender(c) && texProbing() && uav) for (UINT i = 0; i < n && i < D3D11_1_UAV_SLOT_COUNT; ++i) noteUse(uav[i], TexEvent::write);
 }
 
 // ---- DLSS Quality: a render-scale depth bound with a full-size target.
@@ -2241,13 +2093,13 @@ void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D
     if (gCfg.quality && onRender(c)) {
         ID3D11DepthStencilView* bound = depthFor(c, n, rtv, dsv);
         { CpuOrig o; oOMSetRenderTargets(c, n, rtv, bound); }
-        updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv);
+        updateTargetScale(n, rtv, dsv); updateMainBound(dsv);
         for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) markSmallDirtyView(rtv[i]);
         segTarget();
         return;
     }
     oOMSetRenderTargets(c, n, rtv, dsv);
-    if (onRender(c)) { updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv); segTarget(); }
+    if (onRender(c)) { updateTargetScale(n, rtv, dsv); updateMainBound(dsv); segTarget(); }
 }
 void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv,
     ID3D11DepthStencilView* dsv, UINT slot, UINT uavs, ID3D11UnorderedAccessView* const* uav, const UINT* counts) {
@@ -2263,13 +2115,11 @@ void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT 
     }
     { CpuOrig o; oOMSetRenderTargetsAndUAVs(c, n, targets, bound, slot, uavs, uav, counts); }
     if (onRender(c) && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
-        updateTargetScale(n, targets, bound); updateMainBound(dsv); noteTargets(n, rtv, dsv);
+        updateTargetScale(n, targets, bound); updateMainBound(dsv);
         if (gCfg.quality) {
             for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) markSmallDirtyView(rtv[i]);
             if (uav && uavs != D3D11_KEEP_UNORDERED_ACCESS_VIEWS) for (UINT i = 0; i < uavs && i < D3D11_1_UAV_SLOT_COUNT; ++i) markSmallDirtyView(uav[i]);
         }
-        if (texProbing() && uav && uavs != D3D11_KEEP_UNORDERED_ACCESS_VIEWS)
-            for (UINT i = 0; i < uavs && i < D3D11_1_UAV_SLOT_COUNT; ++i) noteUse(uav[i], TexEvent::write);
         segTarget();
     }
 }
@@ -3266,86 +3116,10 @@ void subresPrepare() noexcept {
     gR->subresPrepared = true; ++gR->subresPreparedFrames;
 }
 bool hdrCopy(int i, ID3D11Resource* src, DXGI_FORMAT view) noexcept;
-// Pass 275: edge probe of the Moteur route (blue band at the bottom and
-// right). Four times per run, the bottom 16 rows and right 16 columns of the
-// game's small picture, of the game's own enlarged picture and of ours are
-// copied to staging textures and read a few frames later without waiting:
-// mean colour of the 2 outermost rows/columns against 4 rows/columns further
-// in. Tells whether a band comes from the engine or from our DLSS output.
-struct EdgeProbe {
-    ComPtr<ID3D11Texture2D> strip[3][2]; // source (0 small, 1 game enlarged, 2 ours) x (0 bottom, 1 right)
-    DXGI_FORMAT format[3]{};
-    bool pending{}; unsigned shots{}, waits{}; uint64_t frame{};
-} gEdge;
-constexpr uint64_t kEdgeShotRuns[]{240, 1200, 3600, 9000};
-bool edgeCopy(ID3D11Texture2D* src, int k) noexcept {
-    if (!src) return false;
-    D3D11_TEXTURE2D_DESC d{}; realDesc(src, &d);
-    if (d.Width < 32 || d.Height < 32 || d.SampleDesc.Count != 1) return false;
-    for (int e = 0; e < 2; ++e) {
-        D3D11_TEXTURE2D_DESC t{}; t.Width = e ? 16 : d.Width; t.Height = e ? d.Height : 16; t.MipLevels = t.ArraySize = t.SampleDesc.Count = 1;
-        t.Format = d.Format; t.Usage = D3D11_USAGE_STAGING; t.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        gEdge.strip[k][e].Reset();
-        if (FAILED(gR->device->CreateTexture2D(&t, nullptr, gEdge.strip[k][e].GetAddressOf()))) return false;
-        const D3D11_BOX box = e ? D3D11_BOX{d.Width - 16, 0, 0, d.Width, d.Height, 1} : D3D11_BOX{0, d.Height - 16, 0, d.Width, d.Height, 1};
-        oCopySubresourceRegion(gR->ctx.Get(), gEdge.strip[k][e].Get(), 0, 0, 0, 0, src, 0, &box);
-    }
-    gEdge.format[k] = d.Format;
-    return true;
-}
-void edgeMean(const D3D11_MAPPED_SUBRESOURCE& m, UINT w, UINT h, bool right, bool outer, DXGI_FORMAT f, int rgb[3]) noexcept {
-    const bool bgra = f == DXGI_FORMAT_B8G8R8A8_TYPELESS || f == DXGI_FORMAT_B8G8R8A8_UNORM || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
-    // outer: the 2 rows/columns at the screen edge; inner: 4 rows/columns 10..13 from it.
-    const UINT from = outer ? 14 : 2, to = outer ? 16 : 6;
-    uint64_t sum[3]{}, n = 0;
-    for (UINT y = 0; y < h; ++y) for (UINT x = 0; x < w; ++x) {
-        const UINT along = right ? x : y;
-        if (along < from || along >= to) continue;
-        const auto* p = static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch + size_t(x) * 4;
-        sum[0] += bgra ? p[2] : p[0]; sum[1] += p[1]; sum[2] += bgra ? p[0] : p[2]; ++n;
-    }
-    for (int i = 0; i < 3; ++i) rgb[i] = n ? int(sum[i] / n) : -1;
-}
-void edgePoll() noexcept {
-    if (!gEdge.pending || !oMap || !oUnmap) return;
-    if (gR->frameNo < gEdge.frame + 3) return;
-    static const char* const names[3]{"small", "game_enlarged", "ours"};
-    bool ready = true;
-    for (int k = 0; k < 3 && ready; ++k) for (int e = 0; e < 2 && ready; ++e) {
-        if (!gEdge.strip[k][e]) continue;
-        D3D11_MAPPED_SUBRESOURCE m{};
-        const HRESULT hr = oMap(gR->ctx.Get(), gEdge.strip[k][e].Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
-        if (hr == DXGI_ERROR_WAS_STILL_DRAWING) { ready = false; break; }
-        if (SUCCEEDED(hr)) oUnmap(gR->ctx.Get(), gEdge.strip[k][e].Get(), 0);
-    }
-    if (!ready && ++gEdge.waits < 120) return;
-    for (int k = 0; k < 3; ++k) {
-        int v[2][2][3]{};
-        bool ok = true;
-        for (int e = 0; e < 2; ++e) {
-            if (!gEdge.strip[k][e]) { ok = false; break; }
-            D3D11_TEXTURE2D_DESC t{}; gEdge.strip[k][e]->GetDesc(&t);
-            D3D11_MAPPED_SUBRESOURCE m{};
-            if (FAILED(oMap(gR->ctx.Get(), gEdge.strip[k][e].Get(), 0, D3D11_MAP_READ, 0, &m))) { ok = false; break; }
-            edgeMean(m, t.Width, t.Height, e == 1, true, gEdge.format[k], v[e][0]);
-            edgeMean(m, t.Width, t.Height, e == 1, false, gEdge.format[k], v[e][1]);
-            oUnmap(gR->ctx.Get(), gEdge.strip[k][e].Get(), 0);
-        }
-        if (!ok) continue;
-        char line[256]; std::snprintf(line, sizeof(line),
-            "subres_edges shot=%u frame=%llu src=%s bottom_edge=%d,%d,%d bottom_inner=%d,%d,%d right_edge=%d,%d,%d right_inner=%d,%d,%d\r\n",
-            gEdge.shots, (unsigned long long)gEdge.frame, names[k], v[0][0][0], v[0][0][1], v[0][0][2], v[0][1][0], v[0][1][1], v[0][1][2],
-            v[1][0][0], v[1][0][1], v[1][0][2], v[1][1][0], v[1][1][1], v[1][1][2]);
-        logRaw(line);
-    }
-    for (auto& a : gEdge.strip) for (auto& t : a) t.Reset();
-    gEdge.pending = false; gEdge.waits = 0;
-}
 // The game has drawn its enlarged picture: DLSS replaces it. why: what triggered it.
 void subresRun(const char* why) noexcept {
     Inside inside;
     gR->subresRan = true;
-    edgePoll();
     ComPtr<ID3D11Texture2D> smallTex = gR->subresSmall, largeTex = gR->subresLarge;
     const UINT draws = gR->subresLargeDraws;
     gR->subresLarge.Reset();
@@ -3362,8 +3136,6 @@ void subresRun(const char* why) noexcept {
     ID3D11ShaderResourceView* largeView = (ld.BindFlags & D3D11_BIND_SHADER_RESOURCE) ? subresView(largeTex.Get(), lf, gR->subresLargeViewTex, gR->subresLargeView) : nullptr;
     if (!smallView) { subresSkip("small_view"); return; }
     auto* c = gR->ctx.Get();
-    const bool edgeShot = !gEdge.pending && gEdge.shots < 4 && std::strcmp(why, "present") != 0 && gR->subresRuns >= kEdgeShotRuns[gEdge.shots] &&
-        edgeCopy(smallTex.Get(), 0) && edgeCopy(largeTex.Get(), 1); // before our picture replaces the game's
     SegScope seg(segDlss);
     struct alignas(16) P { UINT w, h, keepAlpha, encode; };
     const UINT encode = gR->subresLargeSrgb && !gR->subresSmallSrgb ? 1u : !gR->subresLargeSrgb && gR->subresSmallSrgb ? 2u : 0u;
@@ -3426,7 +3198,6 @@ void subresRun(const char* why) noexcept {
         }
     }
     gR->published = true; ++gR->st.copies; ++gR->subresRuns;
-    if (edgeShot && edgeCopy(largeTex.Get(), 2)) { gEdge.pending = true; gEdge.frame = gR->frameNo; ++gEdge.shots; }
     // Present fallback may already contain HUD. Never take it as a pre-HUD candidate.
     if(std::strcmp(why,"present")!=0)captureWarpCandidate(largeTex.Get(),LatewarpCapture::Seam::engineEnlarge);
     if (gR->subresRunLogs < 8) {
@@ -3871,8 +3642,8 @@ void beforeDraw() noexcept {
     roleDraw();
     if (!gR->fullPhase && gR->targetScaled && gR->sceneStarted) swapScaledConstants();
     if (gR->fullPhase) swapPublishedScene();
-    else if (gR->fullSizeSlots && gR->targetScaled && gDiag != 1) swapSmallViews();
-    else if (gR->targetFull && gR->sceneStarted && gDiag != 3) swapFullViews();
+    else if (gR->fullSizeSlots && gR->targetScaled) swapSmallViews();
+    else if (gR->targetFull && gR->sceneStarted) swapFullViews();
     if(gR->currentRole==roleCompose){
         // Observe the source even if the alternate presenter refused to
         // start. Do NOT set gHdrCapture or change final post/presentation.
@@ -4384,207 +4155,6 @@ void afterDraw(bool issued) noexcept {
     }
     gR->swappedMask = 0;
 }
-// Scene-pass probe only: whether the bound depth-stencil state tests depth.
-// Every draw keeps the viewport chosen by submitViewports (Pass 203 removed the
-// unshifting of depth-disabled draws: it brought back the bottom bar).
-bool depthTestedOrWritten() noexcept {
-    ComPtr<ID3D11DepthStencilState> state; UINT ref = 0;
-    gR->ctx->OMGetDepthStencilState(state.GetAddressOf(), &ref);
-    if (!state) return true; // default state: depth test and write enabled
-    D3D11_DEPTH_STENCIL_DESC d{}; state->GetDesc(&d);
-    return d.DepthEnable != FALSE;
-}
-// Probe cost is paid only during the first armed frames, then never again.
-inline void probeBeforeDraw() noexcept {
-    if (gProbeOpen.load(std::memory_order_relaxed) && gR->vpJittered && gR->controller.mode() == Mode::armed && !depthTestedOrWritten()) probeScenePass();
-}
-void bisectReport() noexcept;
-bool bisectSkip(const void* ps, bool compute) noexcept;
-bool diagSkip() noexcept {
-    if (!gDiagKeys || gR->fullPhase || !gR->sceneStarted || gR->currentRole != roleNone || !gR->currentPS) return false;
-    return bisectSkip(gR->currentPS, false);
-}
-bool gBisectCompute{};
-bool bisectSkip(const void* ps, bool compute) noexcept {
-    auto& b = gBisect;
-    auto it = b.index.find(ps);
-    if (it == b.index.end()) {
-        if (b.active || b.list.size() >= 4096) return false;
-        if (!compute) {
-            // Pass 230: the lighting passes that show the ghosts (Pass 221
-            // result) stay drawn, so the bisection finds the pass producing them.
-            uint32_t id = 0;
-            { std::lock_guard<std::mutex> lock(gPsIdMutex); auto jt = gPsId.find(ps); if (jt != gPsId.end()) id = jt->second; }
-            if (id == 0xcef26076u || id == 0xed344c53u || id == 0xb096b322u) return false;
-        }
-        try { b.index.emplace(ps, b.list.size()); b.list.push_back(ps); } catch (...) {}
-        return false;
-    }
-    if (!b.active || b.hi <= b.lo) return false;
-    const size_t mid = b.hi - b.lo == 1 ? b.hi : (b.lo + b.hi) / 2;
-    const bool skip = it->second >= b.lo && it->second < mid;
-    if (skip && b.hi - b.lo == 1 && !b.reported) { gBisectCompute = compute; bisectReport(); }
-    return skip;
-}
-void bisectReport() noexcept {
-    gBisect.reported = true;
-    uint32_t id = 0;
-    if (!gBisectCompute) { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(gR->currentPS); if (it != gPsId.end()) id = it->second; }
-    char line[640]; int n = std::snprintf(line, sizeof(line), "bisect_result index=%zu of=%zu %s=%08x target_scaled=%d target_full=%d target=%ux%u srvs=",
-        gBisect.lo, gBisect.list.size(), gBisectCompute ? "cs" : "ps", id, gR->targetScaled ? 1 : 0, gR->targetFull ? 1 : 0, gR->targetW, gR->targetH);
-    ID3D11ShaderResourceView* views[16]{};
-    if (gBisectCompute) gR->ctx->CSGetShaderResources(0, 16, views); else gR->ctx->PSGetShaderResources(0, 16, views);
-    for (UINT i = 0; i < 16; ++i) {
-        if (!views[i]) continue;
-        ComPtr<ID3D11Resource> r; views[i]->GetResource(r.GetAddressOf());
-        ComPtr<ID3D11Texture2D> t; D3D11_TEXTURE2D_DESC d{}; UINT lw = 0, lh = 0; bool marked = false;
-        if (n > 0 && n < int(sizeof(line)) - 48 && sizesOf(r.Get(), t, d, lw, lh, marked))
-            n += std::snprintf(line + n, sizeof(line) - n, "t%u:%ux%u/f%d%s%s ", i, d.Width, d.Height, int(d.Format), marked ? "/shrunk" : "", hasMark(r.Get(), kFullSizeRead) ? "/full" : "");
-        views[i]->Release();
-    }
-    if (n > 0 && n < int(sizeof(line)) - 3) { line[n++] = '\r'; line[n++] = '\n'; line[n] = 0; }
-    logRaw(line);
-}
-void bisectKeys() noexcept {
-    auto& b = gBisect;
-    const int vk[3]{VK_F11, VK_F9, VK_F10};
-    for (int k = 0; k < 3; ++k) {
-        const bool down = (GetAsyncKeyState(vk[k]) & 0x8000) != 0;
-        const bool pressed = down && !b.keys[k]; b.keys[k] = down;
-        if (!pressed) continue;
-        if (k == 0) { b.active = true; b.reported = false; b.lo = 0; b.hi = b.list.size(); }
-        else if (b.active && b.hi - b.lo > 1) { const size_t mid = (b.lo + b.hi) / 2; if (k == 1) b.hi = mid; else b.lo = mid; }
-        char line[96]; std::snprintf(line, sizeof(line), "bisect_step key=%s lo=%zu hi=%zu of=%zu\r\n", k == 0 ? "F11" : k == 1 ? "F9" : "F10", b.lo, b.hi, b.list.size()); logRaw(line);
-    }
-}
-int bisectStepsLeft() noexcept {
-    if (!gBisect.active) return -1;
-    size_t n = gBisect.hi - gBisect.lo; int steps = 0;
-    while (n > 1) { n = (n + 1) / 2; ++steps; }
-    return steps > 9 ? 9 : steps;
-}
-// ---- Pass 227: capture of the lighting draws (ghost shadows, DLSS Quality).
-// For each shader of kCaptureIds, at its first scene draws (state as drawn,
-// after the runtime's swaps): call and counts, viewport, scissor, targets,
-// every bound view (real and game size, format), every constant buffer of
-// both stages (offsets from the D3D11.1 getters, contents), and the PS and VS
-// bytecode in hex. One time per shader; a few short lines for later draws.
-void logHex(const char* head, const unsigned char* p, size_t n) noexcept {
-    static const char* const kHex = "0123456789abcdef";
-    char line[2200];
-    for (size_t off = 0; off < n; off += 1024) {
-        const size_t m = n - off < 1024 ? n - off : 1024;
-        int k = std::snprintf(line, sizeof(line), "%s off=%zu hex=", head, off);
-        if (k < 0) return;
-        for (size_t i = 0; i < m; ++i) { line[k++] = kHex[p[off + i] >> 4]; line[k++] = kHex[p[off + i] & 15]; }
-        line[k++] = '\r'; line[k++] = '\n'; line[k] = 0;
-        logRaw(line);
-    }
-}
-void logShaderCode(const char* stage, const void* shader) noexcept {
-    std::vector<unsigned char> code; uint32_t id = 0;
-    try {
-        std::lock_guard<std::mutex> lock(gPsIdMutex);
-        auto it = gShaderCode.find(shader);
-        if (it == gShaderCode.end()) return;
-        code = it->second.code; id = it->second.id;
-    } catch (...) { return; }
-    char head[96]; std::snprintf(head, sizeof(head), "capture_code stage=%s id=%08x bytes=%zu", stage, id, code.size());
-    logHex(head, code.data(), code.size());
-}
-void logViews(ID3D11View* const* views, UINT n, const char* kind) noexcept {
-    for (UINT i = 0; i < n; ++i) {
-        if (!views[i]) continue;
-        ComPtr<ID3D11Resource> r; views[i]->GetResource(r.GetAddressOf());
-        D3D11_RESOURCE_DIMENSION dim{}; r->GetType(&dim);
-        char line[256];
-        if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
-            ComPtr<ID3D11Texture2D> t; r.As(&t); D3D11_TEXTURE2D_DESC d{}; realDesc(t.Get(), &d);
-            uint32_t logical = 0; UINT size = sizeof(logical);
-            if (FAILED(t->GetPrivateData(kRenderScaled, &size, &logical)) || size != sizeof(logical)) logical = (d.Width & 0xffff) | (d.Height << 16);
-            std::snprintf(line, sizeof(line), "capture_view %s slot=%u tex=%ux%u game=%ux%u fmt=%d mips=%u array=%u bind=0x%x res=%p\r\n", kind, i,
-                d.Width, d.Height, logical & 0xffff, logical >> 16, int(d.Format), d.MipLevels, d.ArraySize, d.BindFlags, static_cast<void*>(r.Get()));
-        } else if (dim == D3D11_RESOURCE_DIMENSION_BUFFER) {
-            D3D11_BUFFER_DESC d{}; static_cast<ID3D11Buffer*>(r.Get())->GetDesc(&d);
-            std::snprintf(line, sizeof(line), "capture_view %s slot=%u buffer=%u stride=%u misc=0x%x bind=0x%x\r\n", kind, i, d.ByteWidth, d.StructureByteStride, d.MiscFlags, d.BindFlags);
-        } else {
-            std::snprintf(line, sizeof(line), "capture_view %s slot=%u dim=%d\r\n", kind, i, int(dim));
-        }
-        logRaw(line);
-    }
-}
-void logConstants(int stage) noexcept {
-    ID3D11Buffer* cbs[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{};
-    UINT first[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{}, num[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{};
-    ComPtr<ID3D11DeviceContext1> c1; gR->ctx.As(&c1);
-    const UINT n = D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT;
-    if (c1) { if (stage) c1->VSGetConstantBuffers1(0, n, cbs, first, num); else c1->PSGetConstantBuffers1(0, n, cbs, first, num); }
-    else if (stage) gR->ctx->VSGetConstantBuffers(0, n, cbs); else gR->ctx->PSGetConstantBuffers(0, n, cbs);
-    for (UINT i = 0; i < n; ++i) {
-        if (!cbs[i]) continue;
-        D3D11_BUFFER_DESC d{}; cbs[i]->GetDesc(&d);
-        const bool patched = (gR->cbMask[stage] >> i) & 1u;
-        bool mirrored = false; { auto it = gCb.find(patched ? gR->cbOriginal[stage][i] : cbs[i]); mirrored = it != gCb.end(); }
-        char line[200]; std::snprintf(line, sizeof(line), "capture_cb stage=%s slot=%u bytes=%u usage=%d cpu=0x%x first=%u num=%u patched=%d mirrored=%d\r\n",
-            stage ? "vs" : "ps", i, d.ByteWidth, int(d.Usage), d.CPUAccessFlags, first[i], num[i], patched ? 1 : 0, mirrored ? 1 : 0);
-        logRaw(line);
-        D3D11_BUFFER_DESC sd{}; sd.ByteWidth = d.ByteWidth; sd.Usage = D3D11_USAGE_STAGING; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        ComPtr<ID3D11Buffer> staging;
-        if (d.ByteWidth <= 65536 && SUCCEEDED(gR->device->CreateBuffer(&sd, nullptr, staging.GetAddressOf()))) {
-            gR->ctx->CopyResource(staging.Get(), cbs[i]);
-            D3D11_MAPPED_SUBRESOURCE m{};
-            if (SUCCEEDED(gR->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) {
-                size_t from = size_t(first[i]) * 16, len = num[i] ? size_t(num[i]) * 16 : d.ByteWidth;
-                if (from > d.ByteWidth) from = d.ByteWidth;
-                if (from + len > d.ByteWidth) len = d.ByteWidth - from;
-                if (len > 8192) len = 8192;
-                char head[96]; std::snprintf(head, sizeof(head), "capture_cbdata stage=%s slot=%u", stage ? "vs" : "ps", i);
-                logHex(head, static_cast<const unsigned char*>(m.pData) + from, len);
-                gR->ctx->Unmap(staging.Get(), 0);
-            }
-        }
-        cbs[i]->Release();
-    }
-}
-void captureDraw(const char* call, UINT count, UINT instances, UINT start) noexcept {
-    // Pass 237: the Pass 227 capture is done; it ran a locked lookup on every
-    // scene draw. Kept for -Diag sessions only.
-    if (!gDiagKeys || !gCfg.quality || !gR->sceneStarted || gR->fullPhase || !gR->currentPS) return;
-    uint32_t id = 0;
-    { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(gR->currentPS); if (it != gPsId.end()) id = it->second; }
-    if (!captureId(id)) return;
-    static std::unordered_map<uint32_t, unsigned> seen;
-    unsigned& k = seen[id];
-    if (k >= 6) return;
-    ++k;
-    Inside inside;
-    D3D11_VIEWPORT vp[2]{}; UINT nvp = 2; gR->ctx->RSGetViewports(&nvp, vp);
-    D3D11_RECT sc[2]{}; UINT nsc = 2; gR->ctx->RSGetScissorRects(&nsc, sc);
-    ComPtr<ID3D11RasterizerState> rs; gR->ctx->RSGetState(rs.GetAddressOf());
-    D3D11_RASTERIZER_DESC rd{}; if (rs) rs->GetDesc(&rd); else rd.ScissorEnable = FALSE;
-    char line[400];
-    std::snprintf(line, sizeof(line), "capture_draw ps=%08x n=%u call=%s count=%u instances=%u start=%u frame=%llu vp=%.1f,%.1f,%.1fx%.1f scissor_on=%d sc=%ld,%ld,%ld,%ld game_sc=%ld,%ld,%ld,%ld scaled_target=%d target=%ux%u cb_patched=0x%x/0x%x\r\n",
-        id, k, call, count, instances, start, (unsigned long long)gR->frameNo, nvp ? vp[0].TopLeftX : 0.f, nvp ? vp[0].TopLeftY : 0.f, nvp ? vp[0].Width : 0.f, nvp ? vp[0].Height : 0.f,
-        rd.ScissorEnable ? 1 : 0, nsc ? long(sc[0].left) : 0L, nsc ? long(sc[0].top) : 0L, nsc ? long(sc[0].right) : 0L, nsc ? long(sc[0].bottom) : 0L,
-        gR->scissorCount ? long(gR->scissors[0].left) : 0L, gR->scissorCount ? long(gR->scissors[0].top) : 0L, gR->scissorCount ? long(gR->scissors[0].right) : 0L, gR->scissorCount ? long(gR->scissors[0].bottom) : 0L,
-        gR->targetScaled ? 1 : 0, gR->targetW, gR->targetH, gR->cbMask[0], gR->cbMask[1]);
-    logRaw(line);
-    if (k > 1) return;
-    ID3D11ShaderResourceView* srv[16]{}; gR->ctx->PSGetShaderResources(0, 16, srv);
-    logViews(reinterpret_cast<ID3D11View* const*>(srv), 16, "ps_srv");
-    for (auto* v : srv) if (v) v->Release();
-    ID3D11ShaderResourceView* vsrv[8]{}; gR->ctx->VSGetShaderResources(0, 8, vsrv);
-    logViews(reinterpret_cast<ID3D11View* const*>(vsrv), 8, "vs_srv");
-    for (auto* v : vsrv) if (v) v->Release();
-    ID3D11RenderTargetView* rtv[8]{}; ID3D11DepthStencilView* dsv = nullptr; gR->ctx->OMGetRenderTargets(8, rtv, &dsv);
-    logViews(reinterpret_cast<ID3D11View* const*>(rtv), 8, "rtv");
-    if (dsv) { ID3D11View* dv = dsv; logViews(&dv, 1, "dsv"); dsv->Release(); }
-    for (auto* v : rtv) if (v) v->Release();
-    logConstants(0); logConstants(1);
-    logShaderCode("ps", gR->currentPS);
-    ComPtr<ID3D11VertexShader> vs; gR->ctx->VSGetShader(vs.GetAddressOf(), nullptr, nullptr);
-    if (vs) logShaderCode("vs", vs.Get());
-}
 void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     if (tVt && tVtCtx == c) vtDraw(c);
     if (!onRender(c)) { oDraw(c, a, b); return; }
@@ -4598,10 +4168,9 @@ void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
         if (!known) gR->framePs[gR->framePsCount++] = gR->currentPS;
     }
     beforeDraw();
-    probeBeforeDraw();
-    captureDraw("draw", a, 1, b);
     bool issued=false;
-    if (!diagSkip()) { if(a){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false,FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDraw(c, a, b); }else gR->warpComposePending=false;
+    if(a){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false,FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false;
+    { CpuOrig o; oDraw(c, a, b); }
     afterDraw(issued);
 }
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
@@ -4611,10 +4180,9 @@ void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT
     gR->fsDraw = a <= 6;
     gR->hdrQuadDraw=false;
     beforeDraw();
-    probeBeforeDraw();
-    captureDraw("indexed", a, 1, b);
     bool issued=false;
-    if (!diagSkip()) { if(a){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false,FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexed(c, a, b, v); }else gR->warpComposePending=false;
+    if(a){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false,FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false;
+    { CpuOrig o; oDrawIndexed(c, a, b, v); }
     afterDraw(issued);
 }
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
@@ -4624,10 +4192,9 @@ void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, U
     gR->fsDraw = a <= 6 && b <= 1;
     gR->hdrQuadDraw=false;
     beforeDraw();
-    probeBeforeDraw();
-    captureDraw("instanced", a, b, d);
     bool issued=false;
-    if (!diagSkip()) { if(a&&b){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false,FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawInstanced(c, a, b, d, e); }else gR->warpComposePending=false;
+    if(a&&b){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false,FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false;
+    { CpuOrig o; oDrawInstanced(c, a, b, d, e); }
     afterDraw(issued);
 }
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
@@ -4637,10 +4204,9 @@ void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UI
     gR->fsDraw = a <= 6 && b <= 1;
     gR->hdrQuadDraw=false;
     beforeDraw();
-    probeBeforeDraw();
-    captureDraw("indexed_instanced", a, b, d);
     bool issued=false;
-    if (!diagSkip()) { if(a&&b){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false,FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false; CpuOrig o; oDrawIndexedInstanced(c, a, b, d, v, e); }else gR->warpComposePending=false;
+    if(a&&b){issued=true;observeWarpCamera(FC4_CALLER());observeWarpConsumer(c,false,FC4_CALLER());observeWarpTail();}else gR->warpComposePending=false;
+    { CpuOrig o; oDrawIndexedInstanced(c, a, b, d, v, e); }
     afterDraw(issued);
 }
 
@@ -4996,13 +4562,10 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (gap) gR->decision.reset=true;
     if (gR->controller.mode() == Mode::dead) { die(report.deviceLost ? "device_removed" : "backend_broken"); return; }
     if (gCfg.subres) subresApply(); // never reassert SubResolution after terminal failure
-    if (gProbeOpen.load(std::memory_order_relaxed) && gR->controller.mode() == Mode::armed &&
-        (++gProbeFrames >= kProbeFrames || gProbeLogged >= 96)) { closeProbe(); logLine("scene_probe_closed"); }
-    if (gDiagKeys) bisectKeys();
     // Pass 269: not with HDR, whose pass finds the interface where the final image differs from the composed scene.
     if (gPostFinal.load(std::memory_order_relaxed) && !gHdrCapture) finalPost(chain, gR->device.Get(), gR->ctx.Get());
     drawAimDot(chain, gR->device.Get(), gR->ctx.Get(), report.published);
-    drawMeter(chain,gR->device.Get(),gR->ctx.Get(),gDiagKeys ? bisectStepsLeft() : gFrameWarp.load(std::memory_order_relaxed) ? gFrameWarpTag.load(std::memory_order_relaxed) : -1);
+    drawMeter(chain,gR->device.Get(),gR->ctx.Get(),-1);
     if (gR->controller.mode() != before) logLine(modeName(gR->controller.mode()));
     else if (gCfg.logInterval && gR->controller.stats().presents % gCfg.logInterval == 0) logLine("tick");
     if (gCfg.logInterval && gR->controller.stats().presents % (gCfg.logInterval * 20) == 0) { // Pass 255 summary, every ~20 s
@@ -5251,29 +4814,6 @@ void frameWarpAfterCompose() noexcept {
 }
 // At Present, before the final grade / aim dot / counter: warp the frame to
 // the mouse turn the game consumed after this frame's input sample.
-// Pass 298 (trial 16:45: still jerky): what the predictor saw and decided,
-// frame by frame, while the mouse or the camera moves. Two bursts of 240
-// lines: once k is first measured, and again a minute later. Angles in mrad.
-void frameWarpTrace(FrameWarpLive& fw) noexcept {
-    const auto& tr = fw.predictor.trace();
-    const auto& st = fw.predictor.state();
-    if (tr.cal && fw.calibrationLogs < 30) {
-        ++fw.calibrationLogs;
-        char line[128]; std::snprintf(line, sizeof(line), "framewarp_calibration n=%u k=%.6g verdict=%c k_now=%.6g trusted=%d\r\n",
-            fw.calibrationLogs, tr.calK, tr.cal, st.kYaw, st.trusted ? 1 : 0);
-        logRaw(line);
-    }
-    if (fw.traceBursts < 2 && !fw.traceLeft && st.calibrations >= 1 && (fw.traceNext == ~0ull || fw.frames >= fw.traceNext)) {
-        fw.traceLeft = 240; ++fw.traceBursts; fw.traceNext = fw.frames + 3600;
-        char line[96]; std::snprintf(line, sizeof(line), "framewarp_trace_start burst=%u frame=%llu\r\n", fw.traceBursts, (unsigned long long)fw.frames); logRaw(line);
-    }
-    if (!fw.traceLeft || (tr.c0 == 0 && std::abs(tr.dyaw) < 1e-4 && tr.out == 0)) return;
-    --fw.traceLeft;
-    char line[160]; std::snprintf(line, sizeof(line), "fwt f=%llu c=%.0f,%.0f turn=%.2f yaw=%.1f pitch=%.1f pend=%.2f out=%.2f %c%c\r\n",
-        (unsigned long long)fw.frames, tr.c0, tr.c1, tr.dyaw * 1000, tr.yaw * 1000, tr.pitch * 1000, tr.pend * 1000, tr.out * 1000,
-        tr.flag, st.trusted ? 'T' : '-');
-    logRaw(line);
-}
 void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     if (!gFrameWarp.load(std::memory_order_relaxed) || !chain || !gBackend) return;
     if (!gFw) {
@@ -5290,19 +4830,8 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
         char line[96]; std::snprintf(line, sizeof(line), "framewarp_inputs hooks=%s\r\n", fw.inputs); logRaw(line);
     }
     ++fw.frames;
-    {
-        const bool down = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
-        if (down && !fw.f7Down) {
-            static const int kNext[4] = {1, 2, 3, 0};
-            fw.variant = kNext[fw.variant]; fw.variantShown = true;
-            char line[64]; std::snprintf(line, sizeof(line), "framewarp_variant v=%d frame=%llu\r\n", fw.variant, (unsigned long long)fw.frames); logRaw(line);
-        }
-        fw.f7Down = down;
-        gFrameWarpTag.store(fw.variantShown ? fw.variant : -1, std::memory_order_relaxed);
-    }
     const bool cam = gCam.camFrame == gR->frameNo;
     fw.predictor.present(fc4fw::inputTotals(), cam ? &gCam.frameCam.view : nullptr);
-    frameWarpTrace(fw);
     double dyaw = 0, dpitch = 0;
     const char* other = nullptr;
     if (gCfg.subres) other = "moteur_route";
@@ -5312,10 +4841,13 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     else if (fw.hudlessFrame != gR->frameNo) { ++fw.noHudless; return; }
     else if (!fw.predictor.late(dyaw, dpitch)) { ++fw.untrusted; return; }
     else if (std::abs(dyaw) < 2e-5 && std::abs(dpitch) < 2e-5) { ++fw.still; return; } // nothing to show: no GPU work
-    {
-        static const double kGain[4] = {0.0, 1.0, -1.0, 0.5};
-        dyaw *= kGain[fw.variant]; dpitch *= kGain[fw.variant];
-    }
+    // Pass 301 (Pass 300 F7 trial 17:32: full turn jerky, opposite turn
+    // jerky, half turn and no turn smooth): NGX moves the image by twice the
+    // rotation between the rendered and the target camera given here. The
+    // traced late turn equals the next frame's turn exactly, so half of it
+    // shows the next frame's view: one frame less of mouse latency, smooth.
+    constexpr double kNgxTurnScale = 0.5;
+    dyaw *= kNgxTurnScale; dpitch *= kNgxTurnScale;
     ComPtr<ID3D11Texture2D> back;
     D3D11_TEXTURE2D_DESC bd{};
     if (!other) {
@@ -5906,7 +5438,7 @@ HRESULT STDMETHODCALLTYPE hkCreateSwapChain(IDXGIFactory* f, IUnknown* dev, DXGI
 HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, const RuntimeConfig& cfg) noexcept {
     bool expected = false;
     if (!device || !backend || !gInstalled.compare_exchange_strong(expected, true)) return E_INVALIDARG;
-    gCfg = cfg; gBackend = backend; gDiagKeys = cfg.diag && cfg.quality;
+    gCfg = cfg; gBackend = backend;
     gReflexLevel = cfg.reflex; gCounterMode = cfg.fpsOverlay ? cfg.counter : 0;
     if (chain) noteDisplay(chain);
     const char* ids[roleCount]{cfg.shaders.motion, cfg.shaders.anchor, cfg.shaders.compose};

@@ -1652,3 +1652,23 @@ k = -0.000592 rad/count, trusted). The prediction is right, yet the owner
 sees jerks with the warp on only, so the turn given to NGX is checked in
 game: F7 cycles 1 normal / 2 opposite sign / 3 half / 0 the pass with no
 turn; the counter shows the digit after F7, log `framewarp_variant v=`.
+
+## Pass 301 — Reflex 2 smooth, diagnostic tools removed (2026-12-16)
+
+F7 trial 17:32 (owner): 1 (full turn) jerky, 3 (half) and 0 (no turn)
+smooth; vegetation distance and preset M do not change the far leaf
+shimmer. With the traced late turn equal to the next frame's turn, a full
+turn that jerks and a half turn that is smooth mean NGX moves the image by
+twice the rotation between the rendered and target cameras it is given.
+The turn sent is now half the predicted one (`kNgxTurnScale`): the shown
+frame matches the next frame's view, one frame less of mouse latency.
+
+Removed (they ran or held memory in normal sessions, or only served closed
+investigations): F7 variants and the digit after the counter, the `fwt`
+trace bursts and `framewarp_calibration` lines, the start-of-session scene
+probe and texture probe (shader scans for DLAA, a map of every large render
+target, `scene_pass` / `tex` lines), the Pass 227 capture (bytecode copies
+of every vertex shader with DLSS upscaling, up to 64 MB), the Moteur edge
+probe (staging readbacks), the pixel-shader bisection and F9 variants
+(`-Diag`, `FC4_DIRECT_DLSS_DIAG`). The Latewarp capture route stays (opt-in,
+off unless `FC4_DIRECT_LATEWARP_CAPTURE` is set; no cost when off).
