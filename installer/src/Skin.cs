@@ -321,6 +321,17 @@ static class Skin
         Label(g, text, r, 12.5f, active ? Color.FromArgb(30, 20, 10) : Text, FontStyle.Bold, StringAlignment.Center, true);
     }
 
+    /// <summary>Header pill shown when main has changes this setup does not carry.</summary>
+    public static void UpdateButton(Graphics g, RectangleF r, string text, bool hover)
+    {
+        using var path = Round(r, r.Height / 2);
+        using var fill = new SolidBrush(hover ? Color.FromArgb(240, 120, 190, 50) : Color.FromArgb(220, 70, 130, 30));
+        g.FillPath(fill, path);
+        using var pen = new Pen(Color.FromArgb(230, 200, 250, 160), 1.2f);
+        g.DrawPath(pen, path);
+        Label(g, text, r, 12.5f, Color.White, FontStyle.Bold, StringAlignment.Center, true);
+    }
+
     /// <summary>"Retour" / "Suivant" (Back / Next).</summary>
     public static void NavButton(Graphics g, bool next, RectangleF r, bool hover, bool enabled = true)
     {
