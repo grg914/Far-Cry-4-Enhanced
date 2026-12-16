@@ -11,7 +11,6 @@ param(
     [ValidateSet('DLAA','Qualite','Equilibre','Performance','UltraPerf')][string]$Mode = 'DLAA',  # DLSS: scene at 2/3, 0.58, 0.52 or 1/3, upscaled to the display
     [ValidateSet('Off','On','Boost')][string]$Reflex = 'Off',      # NVIDIA Reflex low latency (+ boost)
     [string]$KeepFull,                                # DLSS bisection (Pass 230): hex mask of shrink candidates kept at full size
-    [switch]$Diag,                                    # DLSS: shader bisection, F11 start, F9 defect gone, F10 still there (digit = steps left)
     [switch]$SansJitter,                              # A/B trial: DLAA with no viewport jitter
     [switch]$JitterScene,                             # default since Pass 205; kept for older command lines
     [switch]$JitterDepth,                             # old scope: jitter only while the main depth is bound
@@ -78,7 +77,7 @@ if ($Uninstall) {
 
 # ---------------------------------------------------------------- build selection
 $hybridRequested = $Hybrid -ne 'Off'
-if ($hybridRequested -and (-not $ConfirmExperimentalHybrid -or $Stage -ne 'complet' -or $Diag -or $KeepFull -or $SansJitter)) {
+if ($hybridRequested -and (-not $ConfirmExperimentalHybrid -or $Stage -ne 'complet' -or $KeepFull -or $SansJitter)) {
     throw 'Hybrid experimental trial requires explicit consent, complet, jitter and no diagnostics (any DLSS mode or DLAA, Pass 276).'
 }
 $repo = Ordinary-Directory (Join-Path $PSScriptRoot '..')
@@ -257,7 +256,6 @@ $vars = [ordered]@{
     FC4_DIRECT_DLAA_JITTER_SIGN_Y = $(if ($FlipJitterY) { '-1' } else { $null })
     FC4_DIRECT_DLAA_JITTER = $(if ($SansJitter) { '0' } else { $null })
     FC4_DIRECT_DLSS_MODE = $(if ($Mode -ne 'DLAA') { $Mode.ToLowerInvariant() } else { $null })
-    FC4_DIRECT_DLSS_DIAG = $(if ($Diag) { '1' } else { $null })
     FC4_DIRECT_DLSS_KEEP = $(if ($KeepFull) { $KeepFull } else { $null })
     FC4_DIRECT_REFLEX = $(switch ($Reflex) { 'On' { '1' } 'Boost' { '2' } default { $null } })
     FC4_DIRECT_DLAA_JITTER_SCOPE = $(if ($JitterDepth) { 'depth' } else { $null })

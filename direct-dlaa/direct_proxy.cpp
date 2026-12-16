@@ -97,7 +97,7 @@ void loadSidecarEnvironment() noexcept {
     CloseHandle(f);
     if (!read || !got) return;
     static const wchar_t* const allowed[] = {L"FC4_DIRECT_DLAA", L"FC4_DIRECT_DLAA_LOG", L"FC4_DIRECT_DLAA_STAGE", L"FC4_DIRECT_DLAA_PRESET", L"FC4_DIRECT_DLAA_FPS", L"FC4_ENHANCED_NGX_RUNTIME",
-        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16", L"FC4_DIRECT_DLSS_MIPBIAS",
+        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16", L"FC4_DIRECT_DLSS_MIPBIAS",
         L"FC4_DIRECT_HYBRID", L"FC4_DIRECT_HYBRID_CONSENT", L"FC4_ENHANCED_NGX_HYBRID_RUNTIME", L"FC4_DIRECT_LATEWARP_CAPTURE", L"FC4_DIRECT_FRAMEGEN_DIR"};
     char* start = text;
     if (got >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) start += 3;
@@ -178,7 +178,6 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     cfg.jitterSignY = sign(L"FC4_DIRECT_DLAA_JITTER_SIGN_Y");
     { wchar_t v[2]{}; cfg.jitter = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_JITTER", v, 2) == 1 && v[0] == L'0'); }
     { wchar_t v[2]{}; if (GetEnvironmentVariableW(L"FC4_DIRECT_REFLEX", v, 2) == 1 && v[0] >= L'1' && v[0] <= L'2') cfg.reflex = v[0] - L'0'; }
-    { wchar_t v[4]{}; cfg.diag = GetEnvironmentVariableW(L"FC4_DIRECT_DLSS_DIAG", v, 4) == 1 && v[0] == L'1'; }
     // DLSS upscaling: jitter phases = 8 x (1/scale)^2 (DLSS guide).
     {
         wchar_t v[16]{}; const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLSS_MODE", v, 16);
@@ -213,23 +212,23 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     if (fc4menu::loadSaved(menu)) {
         // No qualified NR backend is linked. The empty evidence is deliberate;
         // only a future verified live adapter can supply it, never the INI.
-        const auto nr = fc4nr::selectMenu(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
+        const auto nr = fc4nr::selectMenu(menu.mode, menu.route, copyStage() || cfg.keepMask != 0,
             {menu.nrEnhanced, menu.nrMotor, menu.nrHybrid});
         proxyNote("proxy_nr method=%d requested=%d effective=%d reason=%d enhanced=%d motor=%d",
             int(nr.method), int(nr.requested), int(nr.effective), int(nr.reason), menu.nrEnhanced, menu.nrMotor);
-        const bool latewarp = fc4nr::latewarpRequested(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
+        const bool latewarp = fc4nr::latewarpRequested(menu.mode, menu.route, copyStage() || cfg.keepMask != 0,
             {menu.latewarpEnhanced, menu.latewarpMotor, menu.latewarpHybrid});
         // The launcher's capture-only consent is NOT a request to warp.
         // Do not require saved Frame Warp On to collect read-only evidence.
         cfg.latewarpCapture=fc4nr::latewarpCaptureAllowed(menu.mode,menu.route,
-            copyStage()||cfg.diag||cfg.keepMask!=0,flag(L"FC4_DIRECT_LATEWARP_CAPTURE"));
+            copyStage()||cfg.keepMask!=0,flag(L"FC4_DIRECT_LATEWARP_CAPTURE"));
         proxyNote("proxy_latewarp_capture explicit=%d effective=%d menu_requested=%d",
             int(flag(L"FC4_DIRECT_LATEWARP_CAPTURE")),int(cfg.latewarpCapture),int(latewarp));
         // Pass 289: live Frame Warp on the Enhanced method (D3D11 NGX backend, SDR, no NR).
         // The runtime checks the rest (camera, hudless image, input lag) every frame.
         // Pass 293: DLSS Frame Generation (row 63): Streamline from the launcher's
         // folder of the owner's NVIDIA files, loaded by the DX12 presenter.
-        const bool frameGen = fc4menu::detail::frameGenActive(menu) && menu.mode != 5 && !cfg.diag && !cfg.keepMask && !copyStage() && !cfg.latewarpCapture;
+        const bool frameGen = fc4menu::detail::frameGenActive(menu) && menu.mode != 5 && !cfg.keepMask && !copyStage() && !cfg.latewarpCapture;
         {
             wchar_t dir[MAX_PATH]{};
             const DWORD dn = GetEnvironmentVariableW(L"FC4_DIRECT_FRAMEGEN_DIR", dir, MAX_PATH);
@@ -247,7 +246,7 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
 #ifdef FC4_DIRECT_HYBRID_EXPERIMENT
         fc4menu::setNrBuild(true); // Pass 282: NR rows usable in the NR build
 #endif
-        if (menu.mode == 5 && !cfg.diag && !cfg.keepMask) {
+        if (menu.mode == 5 && !cfg.keepMask) {
             // Native pixels without NGX. Classic Reflex and the meter only need Present.
             fc4direct::setReflexLevel(fc4nr::reflexLevel(menu.mode, menu.route, copyStage(), menu.reflex, {}));
             fc4direct::setCounterMode(menu.counter);
@@ -258,13 +257,13 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
             return;
         }
         const int mode = menu.mode > 4 ? 0 : menu.mode;
-        if (!cfg.diag && !cfg.keepMask) {
+        if (!cfg.keepMask) {
             cfg.quality = mode != 0; cfg.scale = mode ? scales[mode] : 2.f / 3.f;
             cfg.controller.phases = phases[mode];
             // Pass 271: the engine's SubResolution instead of render-scale textures.
             if (menu.route == 1 && mode != 0) { cfg.subres = true; cfg.quality = false; proxyNote("proxy_subres scale=%.3f phases=%u", double(cfg.scale), phases[mode]); }
         }
-        cfg.reflex = fc4nr::reflexLevel(menu.mode, menu.route, copyStage() || cfg.diag || cfg.keepMask != 0,
+        cfg.reflex = fc4nr::reflexLevel(menu.mode, menu.route, copyStage() || cfg.keepMask != 0,
             menu.reflex, {menu.latewarpEnhanced, menu.latewarpMotor, menu.latewarpHybrid});
         proxyNote("proxy_reflex_classic requested=%d effective=%d", menu.reflex, cfg.reflex);
         cfg.fpsOverlay = menu.counter != 0; cfg.counter = menu.counter ? menu.counter : 3;
@@ -294,7 +293,7 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     constexpr bool hybridCompiled=false;
 #endif
     const auto choice=admitHybrid(request,hybridCompiled,flag(L"FC4_DIRECT_HYBRID_CONSENT"),
-        menu.mode>=0&&menu.mode<=4,cfg.jitter,copyStage()||cfg.diag||cfg.keepMask!=0);
+        menu.mode>=0&&menu.mode<=4,cfg.jitter,copyStage()||cfg.keepMask!=0);
     setNrGuardPreferences(menu.nrStrength,menu.nrLimit,menu.nrHighlights);
     setNrModelPreferences(menu.nrModelIntensity,menu.nrModelStructure,menu.nrModelTone,menu.nrModelSkin);
     setNrPhotoPreferences(menu.nrWhitePoint,menu.nrDetailTransfer,menu.nrColorTransfer);
@@ -323,13 +322,13 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     {
         if(choice==HybridAdmission::refused||(menu.mode>=0&&menu.mode<=4&&menu.route==2))
             proxyNote("proxy_hybrid_refused compiled=%d dlss_mode=%d jitter=%d diagnostic=%d; native route retained",
-                int(hybridCompiled),menu.mode,int(cfg.jitter),int(copyStage()||cfg.diag||cfg.keepMask!=0));
+                int(hybridCompiled),menu.mode,int(cfg.jitter),int(copyStage()||cfg.keepMask!=0));
         backend=copyStage()?static_cast<Backend*>(&copy):createBackend(cfg.subres);
     }
     if (!backend) { proxyNote("proxy_backend_alloc_failed"); return; }
     const HRESULT installed = fc4direct::install(device.Get(), chain ? *chain : nullptr, backend, cfg);
     proxyNote("proxy_install hr=0x%08lx", (unsigned long)installed);
-    if (SUCCEEDED(installed)) proxyNote("proxy_menu hr=0x%08lx", (unsigned long)fc4menu::install(menu, copyStage() || cfg.diag || cfg.keepMask != 0));
+    if (SUCCEEDED(installed)) proxyNote("proxy_menu hr=0x%08lx", (unsigned long)fc4menu::install(menu, copyStage() || cfg.keepMask != 0));
     OutputDebugStringA(SUCCEEDED(installed) ? "fc4_direct_dlaa_installed" : "fc4_direct_dlaa_install_failed");
 }
 } // namespace
