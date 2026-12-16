@@ -33,6 +33,16 @@ class DirectDlaaBuildConfig(unittest.TestCase):
                 via = re.search(rf"target_link_libraries\({target} [^)]*(FC4DirectRuntime|fc4_ngx_frame)", text)
                 self.assertTrue(own or via, f"{target} does not request C++17")
 
+    def test_scripts_run_existing_audit_tests(self):
+        # The purge (PR 106) removed test_private_ngx_trial.py while
+        # build_private_proxy.ps1 still ran it: unittest found no test and
+        # exited 5 on the owner's PC. Every audit test a script names must exist.
+        for script in sorted((ROOT / "private-ngx").glob("*.ps1")) + sorted((ROOT / "installer").glob("*.ps1")):
+            text = script.read_text(encoding="utf-8-sig")
+            for name in re.findall(r"'(test_[A-Za-z0-9_]+\.(?:py|ps1))'", text):
+                with self.subTest(script=script.name, test=name):
+                    self.assertTrue((ROOT / "audit" / name).is_file(), f"{script.name} runs missing audit/{name}")
+
 
 if __name__ == "__main__":
     unittest.main()
