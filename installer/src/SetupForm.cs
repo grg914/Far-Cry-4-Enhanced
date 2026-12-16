@@ -467,7 +467,7 @@ public sealed class SetupForm : Form
         var features = new (string Icon, string Name, bool Ok)[]
         {
             ("icon_layers", "DLSS / DLAA", scan.SrOk), ("icon_gear", "Neural Rendering (NR)", scan.NrOk && o.NeuralRendering),
-            ("icon_mountain", "Reflex 2 / Frame Warp", scan.WarpOk && o.Reflex2), ("icon_download", "Frame Generation (FG)", scan.FrameGenOk && o.FrameGeneration),
+            ("icon_mountain", "Reflex 2 / Frame Warp", scan.WarpOk && Installer.Needed(o, "nvngx_latewarp.dll")), ("icon_download", "Frame Generation (FG)", scan.FrameGenOk && Installer.Needed(o, "nvngx_dlssg.dll")),
         };
         for (int i = 0; i < features.Length; i++)
         {
