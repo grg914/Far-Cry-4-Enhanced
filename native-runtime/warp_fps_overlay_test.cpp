@@ -48,6 +48,16 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
     if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=2)return 16;
     overlay.showFrameTime(true);
     if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=3)return 17;
+    // Pass 297: frame generation (shown images per real frame) changes the
+    // label once; the same tenths upload nothing; back to 1 restores it.
+    for(int i=0;i<40;++i){overlay.presented();Sleep(20);}
+    if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=4)return 24;
+    overlay.setShownPerReal(2.0);
+    if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=5)return 25;
+    overlay.setShownPerReal(2.01);
+    if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=5)return 26;
+    overlay.setShownPerReal(1.0);
+    if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=6)return 27;
     c->ClearState();
     // A new device can have a valid chain and context, but must never reuse
     // the first device's scratch state or cached shader/mask resources.
@@ -61,7 +71,7 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
     ComPtr<IDXGISwapChain> secondChain;
     if(FAILED(secondFactory->CreateSwapChain(second.Get(),&desc,secondChain.GetAddressOf())))return 20;
     secondContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
-    if(overlay.draw(second.Get(),secondContext.Get(),secondChain.Get())!=E_INVALIDARG||overlay.maskUploads()!=3)return 21;
+    if(overlay.draw(second.Get(),secondContext.Get(),secondChain.Get())!=E_INVALIDARG||overlay.maskUploads()!=6)return 21;
     D3D11_PRIMITIVE_TOPOLOGY after{};secondContext->IAGetPrimitiveTopology(&after);
     if(after!=D3D11_PRIMITIVE_TOPOLOGY_LINELIST)return 22;
     secondContext->ClearState();

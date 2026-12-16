@@ -202,6 +202,7 @@ inline bool frameWarpObserving() noexcept { return gFw && !gFw->dead && gFrameWa
 // It reads the same camera and image without interface as Frame Warp.
 std::atomic<int> gFrameGenWanted{0};       // generated frames per real one (menu, live)
 std::atomic<bool> gFrameGenObserve{false}; // presenter ready and generation wanted: capture camera + hudless
+std::atomic<float> gFrameGenShown{1.f}; // Pass 297: images shown per real frame (last ~half second), for the counter
 wchar_t gFrameGenDir[MAX_PATH]{};          // Streamline folder; empty: not loaded this launch
 inline bool cameraObserving() noexcept {
     return gFw && ((!gFw->dead && gFrameWarp.load(std::memory_order_relaxed)) || gFrameGenObserve.load(std::memory_order_relaxed));
@@ -4756,6 +4757,7 @@ void drawMeter(IDXGISwapChain* chain,ID3D11Device* d,ID3D11DeviceContext* c,int 
     overlay.presented();
     overlay.setTag(tag);
     overlay.setLatency(gLatencyMs);
+    overlay.setShownPerReal(gFrameGenShown.load(std::memory_order_relaxed)); // Pass 297
     const HRESULT hr=overlay.draw(d,c,chain);
     if(hr==S_OK){++meterDraws;return;}
     // Pass 282: the counter did not show in mode Désactivé (2026-12-15): say why, once.
@@ -5359,6 +5361,17 @@ void frameGenAfterPresent() noexcept {
     const int wanted = gFrameGenWanted.load(std::memory_order_relaxed);
     gFrameGenObserve = ready && wanted > 0;
     const auto st = gPresenter->frameGenStats();
+    // Pass 297 (owner, 2026-12-16): the counter shows the images on screen,
+    // not only the rendered ones: shown / real over the last 32 real frames.
+    {
+        static unsigned long long real0 = 0, shown0 = 0;
+        if (!ready || !st.generating) { gFrameGenShown.store(1.f, std::memory_order_relaxed); real0 = st.realFrames; shown0 = st.shownFrames; }
+        else if (st.realFrames < real0 || st.shownFrames < shown0) { real0 = st.realFrames; shown0 = st.shownFrames; }
+        else if (st.realFrames - real0 >= 32) {
+            gFrameGenShown.store(float(double(st.shownFrames - shown0) / double(st.realFrames - real0)), std::memory_order_relaxed);
+            real0 = st.realFrames; shown0 = st.shownFrames;
+        }
+    }
     if (st.state != gFg.lastState || wanted != gFg.lastWanted) {
         gFg.lastState = st.state; gFg.lastWanted = wanted;
         char line[160]; std::snprintf(line, sizeof(line), "framegen state=%s wanted=x%d max=x%d init=%d\r\n", st.state, wanted + 1, st.maxGenerated + 1, st.initResult);
@@ -5381,14 +5394,14 @@ void frameWarpSummary() noexcept {
     auto& fw = *gFw;
     const auto& st = fw.predictor.state();
     unsigned long long di = 0, raw = 0; fc4fw::inputCalls(di, raw);
-    char line[600]; std::snprintf(line, sizeof(line),
+    char line[720]; std::snprintf(line, sizeof(line),
         "framewarp_summary on=%d dead=%d frames=%llu warped=%llu still=%llu untrusted=%llu no_camera=%llu no_hudless=%llu no_frame=%llu other=%llu last_other=%s failures=%llu "
-        "source=%s lag=%d up=%d r2=%.3f k_yaw=%.3g k_pitch=%.3g mismatch=%.2f trusted=%d anchored=%d calibrations=%u rejected=%u dropped=%u avg_turn_mrad=%.2f/%.2f di_calls=%llu raw_calls=%llu inputs=%s ui_grow=%d\r\n",
+        "source=%s lag=%d up=%d r2=%.3f k_yaw=%.3g k_pitch=%.3g mismatch=%.2f trusted=%d anchored=%d calibrations=%u rejected=%u dropped=%u corrections=%llu avg_turn_mrad=%.2f/%.2f di_calls=%llu raw_calls=%llu inputs=%s ui_grow=%d\r\n",
         gFrameWarp.load() ? 1 : 0, fw.dead ? 1 : 0, (unsigned long long)fw.frames, (unsigned long long)fw.warped, (unsigned long long)fw.still,
         (unsigned long long)fw.untrusted, (unsigned long long)fw.noCamera, (unsigned long long)fw.noHudless, (unsigned long long)fw.noFrame,
         (unsigned long long)fw.other, fw.lastOther, (unsigned long long)fw.failures,
         st.source == 0 ? "directinput" : st.source == 1 ? "raw_input" : "none", st.lag, st.up, st.r2, st.kYaw, st.kPitch, st.mismatch, st.trusted ? 1 : 0,
-        st.anchored ? 1 : 0, st.calibrations, st.rejected, st.dropped,
+        st.anchored ? 1 : 0, st.calibrations, st.rejected, st.dropped, st.corrections,
         fw.warped ? 1000.0 * fw.sumYaw / double(fw.warped) : 0.0, fw.warped ? 1000.0 * fw.sumPitch / double(fw.warped) : 0.0, di, raw, fw.inputs,
         fc4fw::kUiGrow);
     logRaw(line);

@@ -115,6 +115,22 @@ struct InputTotals { long long x[2]{}, y[2]{}; };
 // (anchor) and, between two of them, an exact k (turn / counts, no timing
 // involved). While moving, the pending turn is offset + k * total now minus
 // the rendered camera angle: never counted twice, whatever the timing.
+//
+// Pass 297 (2026-12-16 trial 16:15, video: still jerky): about 4 moving frames
+// in 10 were not warped and the warp switched on and off within turns
+// (`untrusted=1359 warped=1770 dropped=24`). A k off by 1 % adds up over a
+// long turn (thousands of counts) until the bound check dropped the warp,
+// and the picture jumped back by the late turn at once. Now:
+// - drift: the pending turn must lie between none and all of the last two
+//   frames' counts; outside, the pending reference follows (to that edge;
+//   the still-to-still measure of k keeps the true anchor),
+//   so a small k error never builds up. Only when the camera follows less
+//   than half of the frame's counts twice in a row (menu, vehicle, aiming
+//   with another sensitivity) is the warp dropped (`corrections=`);
+// - once two measures of k agreed, a later measure that differs refines k
+//   without stopping the warp (only a measure the camera did not follow does);
+// - the shown late turn eases in over 4 frames when the warp starts and
+//   eases out (halving) when trust is lost, never a jump of a whole late turn.
 class Predictor {
 public:
     static constexpr int kSources = 2, kLags = 4;
@@ -124,6 +140,7 @@ public:
         bool trusted{};
         bool anchored{};
         unsigned calibrations{}, rejected{}, dropped{};
+        unsigned long long corrections{}; // Pass 297: re-anchored frames (drift)
     };
     // Once per Present, after the frame's camera is known (nullptr: none).
     void present(const InputTotals& t, const Mat4* view) noexcept {
@@ -134,7 +151,7 @@ public:
         }
         last_ = t; primed_ = true;
         pendYaw_ = pendPitch_ = 0; pendOk_ = false;
-        if (!view || !trackUp(*view)) { haveAngles_ = false; anchored_ = refValid_ = false; stillRun_ = 0; finish(); return; }
+        if (!view || !trackUp(*view)) { haveAngles_ = false; anchored_ = refValid_ = false; stillRun_ = 0; stop(); finish(); return; }
         const int up = up_;
         const Angles a = anglesOf(*view, up);
         double dyaw = 0, dpitch = 0;
@@ -159,8 +176,8 @@ public:
     // that its camera does not hold yet.
     bool late(double& dyaw, double& dpitch) const noexcept {
         dyaw = dpitch = 0;
-        if (!state_.trusted || !haveAngles_ || !pendOk_) return false;
-        dyaw = clampAngle(pendYaw_); dpitch = clampAngle(pendPitch_);
+        if (!outOk_ || !haveAngles_) return false;
+        dyaw = clampAngle(outYaw_); dpitch = clampAngle(outPitch_);
         return true;
     }
     const State& state() const noexcept { return state_; }
@@ -189,7 +206,8 @@ private:
                 // (The frame-by-frame fit is biased low when the timing races.)
                 const double ratio = k / state_.kYaw;
                 if (ratio > 0.3 && ratio < 3.0 && (!yawCal_ || std::abs(k - kYaw_) <= 0.5 * std::abs(kYaw_))) {
-                    agree_ = yawCal_ && std::abs(k - kYaw_) <= 0.15 * std::abs(kYaw_);
+                    // Pass 297: once agreed, a differing measure refines k only.
+                    agree_ = agree_ || (yawCal_ && std::abs(k - kYaw_) <= 0.15 * std::abs(kYaw_));
                     kYaw_ = yawCal_ ? 0.6 * kYaw_ + 0.4 * k : k; yawCal_ = true; ++state_.calibrations;
                 } else { ++state_.rejected; agree_ = false; }
             }
@@ -198,23 +216,38 @@ private:
                 if (ratio > 0.3 && ratio < 3.0) { kPitch_ = pitchCal_ ? 0.6 * kPitch_ + 0.4 * k : k; pitchCal_ = true; }
             }
         }
-        anchored_ = refValid_ = true; anchorSource_ = s;
-        aX_ = x; aY_ = y; aYaw_ = yawAbs_; aPitch_ = angles_.pitch;
+        anchored_ = refValid_ = true; anchorSource_ = s; misses_ = 0;
+        aX_ = x; aY_ = y; aYaw_ = yawAbs_; aPitch_ = angles_.pitch; fixYaw_ = fixPitch_ = 0;
         pendOk_ = true; // nothing pending
+    }
+    // Pass 297: the counts of the last two frames bound what can be pending
+    // (the camera holds every count read before them). Returns the amount
+    // outside [lo, hi] (0 inside).
+    static double outside(double v, double k, double c0, double c1) noexcept {
+        const double a = k * c0, b = k * (c0 + c1);
+        const double lo = (std::min)(0.0, (std::min)(a, b)), hi = (std::max)(0.0, (std::max)(a, b));
+        return v < lo ? v - lo : v > hi ? v - hi : 0.0;
     }
     void pending(int s, const InputTotals& t) noexcept {
         if (s != anchorSource_) { anchored_ = false; return; }
-        const double py = aYaw_ + kYaw() * (double(t.x[s]) - aX_) - yawAbs_;
-        double pp = aPitch_ + kPitch() * (double(t.y[s]) - aY_) - angles_.pitch;
-        // The game holds back at most the last few frames of counts; more
-        // means the camera does not follow the mouse (or k is off): stop
-        // until the next still moment.
-        double rx = 0, ry = 0;
-        for (int k = 0; k < 3; ++k) { rx += std::abs(cx_[s][k]); ry += std::abs(cy_[s][k]); }
-        if (std::abs(py) > std::abs(kYaw()) * rx + 2e-3) { anchored_ = false; ++state_.dropped; return; }
+        double py = aYaw_ + fixYaw_ + kYaw() * (double(t.x[s]) - aX_) - yawAbs_;
+        double pp = aPitch_ + fixPitch_ + kPitch() * (double(t.y[s]) - aY_) - angles_.pitch;
+        // Pass 297: outside what the last two frames' counts allow, the
+        // anchor follows (drift of a slightly wrong k). Following less than
+        // half of this frame's counts twice in a row: the camera does not
+        // follow the mouse; stop until the next still moment.
+        const double offYaw = outside(py, kYaw(), cx_[s][0], cx_[s][1]);
+        if (offYaw != 0) {
+            const bool ignored = std::abs(offYaw) > 0.5 * std::abs(kYaw() * cx_[s][0]) + 1e-3;
+            if (ignored && ++misses_ >= 2) { anchored_ = false; ++state_.dropped; stop(); return; }
+            if (!ignored) misses_ = 0;
+            fixYaw_ -= offYaw; py -= offYaw; ++state_.corrections;
+        } else misses_ = 0;
         // No pitch warp before an exact pitch factor (the frame-by-frame fit
-        // is biased), near the pitch stop, or when the pitch does not follow.
-        if (!pitchCal_ || std::abs(angles_.pitch) >= kPitchLimit || std::abs(pp) > std::abs(kPitch()) * ry + 2e-3) pp = 0;
+        // is biased) or near the pitch stop; the pitch anchor follows too.
+        const double offPitch = outside(pp, kPitch(), cy_[s][0], cy_[s][1]);
+        fixPitch_ -= offPitch; pp -= offPitch;
+        if (!pitchCal_ || std::abs(angles_.pitch) >= kPitchLimit) pp = 0;
         pendYaw_ = py; pendPitch_ = pp; pendOk_ = true;
     }
     void finish() noexcept {
@@ -224,7 +257,17 @@ private:
         // Two still-to-still measures of k that agree: the camera follows
         // the mouse (the frame-by-frame r2 is low when the timing races).
         state_.trusted = anchored_ && yawCal_ && agree_ && state_.kYaw != 0;
+        // Pass 297: what is shown eases in and out (no jump of a whole turn).
+        if (state_.trusted && pendOk_) {
+            if (ramp_ < kRamp) ++ramp_;
+            const double w = double(ramp_) / kRamp;
+            outYaw_ = pendYaw_ * w; outPitch_ = pendPitch_ * w; outOk_ = true;
+        } else if (outOk_ && haveAngles_ && (std::abs(outYaw_) > 5e-4 || std::abs(outPitch_) > 5e-4)) {
+            ramp_ = 0; outYaw_ *= 0.5; outPitch_ *= 0.5;
+        } else stop();
     }
+    void stop() noexcept { ramp_ = 0; outYaw_ = outPitch_ = 0; outOk_ = false; }
+    static constexpr int kRamp = 4;
     // World up: the axis the camera's right vector never leans on (no roll
     // in first person). Only measured turns around a clear up axis are used.
     bool trackUp(const Mat4& v) noexcept {
@@ -285,7 +328,9 @@ private:
     State state_{};
     double yawAbs_{}, aYaw_{}, aPitch_{}, aX_{}, aY_{}, kYaw_{}, kPitch_{}, pendYaw_{}, pendPitch_{};
     int up_{-1}, lastUp_{-1}, anchorSource_{-1};
-    unsigned stillRun_{};
-    bool primed_{}, haveAngles_{}, anchored_{}, refValid_{}, agree_{}, yawCal_{}, pitchCal_{}, pendOk_{};
+    unsigned stillRun_{}, misses_{};
+    int ramp_{};
+    double outYaw_{}, outPitch_{}, fixYaw_{}, fixPitch_{}; // Pass 297: shown turn, anchor follow (pending only, not k)
+    bool primed_{}, haveAngles_{}, anchored_{}, refValid_{}, agree_{}, yawCal_{}, pitchCal_{}, pendOk_{}, outOk_{};
 };
 }
