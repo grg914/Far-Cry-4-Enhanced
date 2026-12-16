@@ -220,8 +220,9 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
             {menu.latewarpEnhanced, menu.latewarpMotor, menu.latewarpHybrid});
         // The launcher's capture-only consent is NOT a request to warp.
         // Do not require saved Frame Warp On to collect read-only evidence.
-        cfg.latewarpCapture=fc4nr::latewarpCaptureAllowed(menu.mode,menu.route,
-            copyStage()||cfg.keepMask!=0,flag(L"FC4_DIRECT_LATEWARP_CAPTURE"));
+        // Pass 309: the capture-only diagnostic is off for play builds (no
+        // switch turns it on any more); its code stays unreachable.
+        cfg.latewarpCapture=false;
         proxyNote("proxy_latewarp_capture explicit=%d effective=%d menu_requested=%d",
             int(flag(L"FC4_DIRECT_LATEWARP_CAPTURE")),int(cfg.latewarpCapture),int(latewarp));
         // Pass 289: live Frame Warp on the Enhanced method (D3D11 NGX backend, SDR, no NR).

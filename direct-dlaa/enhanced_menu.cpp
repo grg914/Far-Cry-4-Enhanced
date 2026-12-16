@@ -725,7 +725,7 @@ void addRows() noexcept {
     addSelector(kFirstIndex + 56,L"DLSS NR - nombre de passes",
         L"Une ou deux inf\u00e9rences successives, instances NGX distinctes. Deux passes augmentent le co\u00fbt GPU. Photom\u00e9trique. Relance requise.",kNrPasses,2,gShown.nrPasses);
     addSelector(kFirstIndex + 38, L"Reflex 2 - Enhanced (Frame Warp)",
-        L"Frame Warp NVIDIA : juste avant l'affichage, l'image est tourn\u00e9e selon les derniers mouvements de souris, en vis\u00e9e (clic droit), le HUD reste fixe. M\u00e9thode Enhanced, DLAA et DLSS, sans HDR ni NR. Demande nvngx_latewarp.dll. Garder Reflex classique activ\u00e9. Appliqu\u00e9 tout de suite.", kLatewarpLive, 2, gShown.latewarpEnhanced);
+        L"Exp\u00e9rimental, coup\u00e9 par d\u00e9faut : l'arme peut sauter. Frame Warp NVIDIA : juste avant l'affichage, l'image est tourn\u00e9e selon les derniers mouvements de souris, en vis\u00e9e (clic droit), le HUD reste fixe. M\u00e9thode Enhanced, DLAA et DLSS, sans HDR ni NR. Demande nvngx_latewarp.dll. Garder Reflex classique activ\u00e9. Appliqu\u00e9 tout de suite.", kLatewarpLive, 2, gShown.latewarpEnhanced);
     addSelector(kFirstIndex + 39, L"Reflex 2 - Moteur (pr\u00e9f\u00e9rence)",
         L"Frame Warp pour la m\u00e9thode Moteur. Ne modifie pas le r\u00e9glage Reflex classique. Backend Latewarp en attente : pas de Frame Warp effectif.", kLatewarpRequest, 2, gShown.latewarpMotor);
     addSelector(kFirstIndex + 41, L"Reflex 2 - Hybride (pr\u00e9f\u00e9rence)",

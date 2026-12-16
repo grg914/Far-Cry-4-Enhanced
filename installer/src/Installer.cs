@@ -204,10 +204,12 @@ public sealed class Installer
         if (o.GoldenLighting && SourceDir(o.GoldenPath) is { } gp && Mods(paths, bin, log, "-Import", "-SearchRoot", gp)) { ini["lighting"] = 1; ini["water_color"] = 1; }
         // Frame Generation and Reflex 2 run with the Enhanced method only, never
         // together, FG on DX12 output with HDR off (menu rows lock them otherwise).
-        // First launch: FG x2 when installed (recommended), else Reflex 2.
-        bool fg = done.Contains("Frame Generation"), warp = done.Contains("Reflex 2 / Frame Warp");
+        // First launch: FG x2 when installed (recommended). Reflex 2 (Frame
+        // Warp) starts off (Pass 309: the first-person weapon jerks with it);
+        // its DLL is still copied so the menu row can turn it on.
+        bool fg = done.Contains("Frame Generation");
         ini["frame_gen"] = fg && route == 0 ? 1 : 0;
-        ini["latewarp_enhanced"] = warp && route == 0 && !fg ? 1 : 0;
+        ini["latewarp_enhanced"] = 0;
         if (fg && route == 0) { ini["dx12"] = 1; ini["hdr"] = 0; }
         MenuIni.Set(paths.MenuIni, ini);
         Step(Lang.T("Application des mods au jeu (patch_hd)", "Applying the mods to the game (patch_hd)"), 0.8);
