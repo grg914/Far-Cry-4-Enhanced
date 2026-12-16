@@ -192,7 +192,14 @@ struct FrameWarpLive {
     double sumYaw{}, sumPitch{};
     unsigned refusalLogs{};
     unsigned traceLeft{}, traceBursts{}, calibrationLogs{}; uint64_t traceNext{~0ull}; // Pass 298
+    // Pass 300 (trial 17:01: the predicted late turn equals the next frame's
+    // turn on every traced frame, yet the owner sees jerks with the warp
+    // only): F7 cycles the turn given to NGX to find what is wrong in game.
+    // 1 normal, 2 opposite sign, 3 half, 0 the pass with no turn. The
+    // counter shows the digit once F7 was pressed.
+    int variant{1}; bool variantShown{}, f7Down{};
 };
+std::atomic<int> gFrameWarpTag{-1}; // Pass 300: digit after the counter, -1 none
 FrameWarpLive* gFw = nullptr; // never freed (process lifetime, like the presenter)
 inline bool frameWarpObserving() noexcept { return gFw && !gFw->dead && gFrameWarp.load(std::memory_order_relaxed); }
 // Pass 293: DLSS Frame Generation (Streamline DLSS-G on the DX12 presenter).
@@ -4995,7 +5002,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     // Pass 269: not with HDR, whose pass finds the interface where the final image differs from the composed scene.
     if (gPostFinal.load(std::memory_order_relaxed) && !gHdrCapture) finalPost(chain, gR->device.Get(), gR->ctx.Get());
     drawAimDot(chain, gR->device.Get(), gR->ctx.Get(), report.published);
-    drawMeter(chain,gR->device.Get(),gR->ctx.Get(),gDiagKeys ? bisectStepsLeft() : -1);
+    drawMeter(chain,gR->device.Get(),gR->ctx.Get(),gDiagKeys ? bisectStepsLeft() : gFrameWarp.load(std::memory_order_relaxed) ? gFrameWarpTag.load(std::memory_order_relaxed) : -1);
     if (gR->controller.mode() != before) logLine(modeName(gR->controller.mode()));
     else if (gCfg.logInterval && gR->controller.stats().presents % gCfg.logInterval == 0) logLine("tick");
     if (gCfg.logInterval && gR->controller.stats().presents % (gCfg.logInterval * 20) == 0) { // Pass 255 summary, every ~20 s
@@ -5283,6 +5290,16 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
         char line[96]; std::snprintf(line, sizeof(line), "framewarp_inputs hooks=%s\r\n", fw.inputs); logRaw(line);
     }
     ++fw.frames;
+    {
+        const bool down = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
+        if (down && !fw.f7Down) {
+            static const int kNext[4] = {1, 2, 3, 0};
+            fw.variant = kNext[fw.variant]; fw.variantShown = true;
+            char line[64]; std::snprintf(line, sizeof(line), "framewarp_variant v=%d frame=%llu\r\n", fw.variant, (unsigned long long)fw.frames); logRaw(line);
+        }
+        fw.f7Down = down;
+        gFrameWarpTag.store(fw.variantShown ? fw.variant : -1, std::memory_order_relaxed);
+    }
     const bool cam = gCam.camFrame == gR->frameNo;
     fw.predictor.present(fc4fw::inputTotals(), cam ? &gCam.frameCam.view : nullptr);
     frameWarpTrace(fw);
@@ -5295,6 +5312,10 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     else if (fw.hudlessFrame != gR->frameNo) { ++fw.noHudless; return; }
     else if (!fw.predictor.late(dyaw, dpitch)) { ++fw.untrusted; return; }
     else if (std::abs(dyaw) < 2e-5 && std::abs(dpitch) < 2e-5) { ++fw.still; return; } // nothing to show: no GPU work
+    {
+        static const double kGain[4] = {0.0, 1.0, -1.0, 0.5};
+        dyaw *= kGain[fw.variant]; dpitch *= kGain[fw.variant];
+    }
     ComPtr<ID3D11Texture2D> back;
     D3D11_TEXTURE2D_DESC bd{};
     if (!other) {

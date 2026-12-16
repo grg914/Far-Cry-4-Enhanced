@@ -295,6 +295,14 @@ const wchar_t* lockReason(const Settings& s, int row, bool nrBuild) noexcept {
     return nullptr;
 }
 bool frameGenActive(const Settings& s) noexcept { return s.frameGen > 0 && !lockReason(s, 63, false); }
+// Pass 300: a row locked or unlocked by another row's change (HDR on: HDR
+// brightness unlocked). The game keeps the arrows of a row as built, so the
+// Enhanced page is built again (see hkUpdate).
+bool locksChanged(const Settings& a, const Settings& b, bool nrBuild) noexcept {
+    for (int row = 0; row < kRows; ++row)
+        if (lockReason(a, row, nrBuild) != lockReason(b, row, nrBuild)) return true;
+    return false;
+}
 unsigned aimDotSize(int aimDot, unsigned height) noexcept {
     if (aimDot < 1 || aimDot > 2 || height < 480) return 0;
     return aimDot == 1 ? 3u : 5u;
@@ -422,6 +430,7 @@ void publishScanSettings(const Settings& settings) noexcept {
 }
 std::atomic<bool> gSettingsDirty{false}; // UI writes; restart worker checks before relaunch
 bool gRestartPending{};       // UI thread, process the whole Apply batch before offering restart
+bool gRelockPending{};        // Pass 300: UI thread, a lock changed in the last Apply batch
 ULONGLONG gNextSaveRetry{};    // bounded retry on UI update
 int gLaunchMode = 0;          // DLSS mode this launch runs with
 int gLaunchAf = 0;            // anisotropic filtering this launch runs with
@@ -534,9 +543,10 @@ void addSelector(uint32_t index, const wchar_t* name, const wchar_t* desc, const
         setRowField("bIsLocked", L"1");
     }
     // Pass 282: the game draws a locked row like any other (owner, 2026-12-15):
-    // mark it in its name.
-    wchar_t title[256];
-    if (locked) { _snwprintf_s(title, _countof(title), _TRUNCATE, gEnglish ? L"[UNAVAILABLE] %ls" : L"[INDISPONIBLE] %ls", name); name = title; }
+    // mark it in its name. Pass 300 (owner): a locked row cannot be selected,
+    // so its description never shows: the reason goes in the name too.
+    wchar_t title[512];
+    if (locked) { _snwprintf_s(title, _countof(title), _TRUNCATE, gEnglish ? L"[UNAVAILABLE: %ls] %ls" : L"[INDISPONIBLE : %ls] %ls", tr(locked), name); name = title; }
     WStr n, d; assign(n, name); assign(d, desc);
     GArray list{};
     for (int i = 0; i < count; ++i) {
@@ -883,6 +893,7 @@ void applyOurs(int row, uint32_t value) noexcept {
         fc4direct::setNrModelPreferences(next.nrModelIntensity,next.nrModelStructure,next.nrModelTone,next.nrModelSkin);
     if(next.nrWhitePoint!=gShown.nrWhitePoint||next.nrDetailTransfer!=gShown.nrDetailTransfer||next.nrColorTransfer!=gShown.nrColorTransfer)
         fc4direct::setNrPhotoPreferences(next.nrWhitePoint,next.nrDetailTransfer,next.nrColorTransfer);
+    if (locksChanged(gShown, next, gNrBuild)) gRelockPending = true;
     gShown = next;
     publishScanSettings(next);
     const bool saved = save(next);
@@ -973,6 +984,7 @@ Apply3Fn oApply3{};
 // Both callbacks execute on the UI thread. A different page must not
 // consume the pending request during native nested event dispatch.
 void* gTileRequestPage{};
+void* gEnhancedPage{};      // Pass 300: the page showing the Enhanced rows (tile), UI thread only
 struct Registered { void* page; void* dispatcher; };
 Registered gRegistered[16]{};  // UI thread only
 
@@ -985,8 +997,9 @@ void __fastcall hkTile(void* page, void* a, void* b, void* c) {
     gTileRequestPage=nullptr;
 }
 uint64_t __fastcall hkUser(void* self, uint64_t flag) {
-    if (gTileRequestPage!=self) return oUser(self, flag);
+    if (gTileRequestPage!=self) { if (gEnhancedPage == self) gEnhancedPage = nullptr; return oUser(self, flag); }
     gTileRequestPage=nullptr;
+    gEnhancedPage = self;
     gSaveAction(self);
     // Mode 4 (Graphics), not 3: in mode 3 the Apply key did nothing (4678e8c
     // trial); mode 4 entries go to slot 0x100, where hkApply takes ours.
@@ -1028,6 +1041,16 @@ void __fastcall hkUpdate(void* self) {
     // afterwards in case it constructed/replaced the dispatcher.
     ensureTileRegistered(self);
     oUpdate(self);
+    // Pass 300: rows whose lock changed with the last applied values: the
+    // game's own handler (only reads the page: 0xf9a770) clears and builds
+    // the page again, as a click on the tile does.
+    if (gRelockPending && self == gEnhancedPage && !gBroken.load()) {
+        gRelockPending = false;
+        logLine("menu_relock rebuild");
+        gTileRequestPage = self;
+        gUserHandler(self, nullptr, nullptr, nullptr);
+        gTileRequestPage = nullptr;
+    }
     // The original update has finished dispatching Apply entries. Do not
     // terminate the process from the first changed row in a multi-row payload.
     if (gSettingsDirty.load() && GetTickCount64() >= gNextSaveRetry) {
@@ -1048,6 +1071,7 @@ void __fastcall hkUpdate(void* self) {
 }
 void __fastcall hkUnregisterPage(void* self) {
     if(gTileRequestPage==self)gTileRequestPage=nullptr;
+    if(gEnhancedPage==self){gEnhancedPage=nullptr;gRelockPending=false;}
     for (auto& r : gRegistered) {
         if (r.page != self) continue;
         void* dispatcher = *reinterpret_cast<void**>(static_cast<char*>(self) + 8);
