@@ -25,6 +25,14 @@ public sealed class Installer
     public Installer(Action<string, double> report) { this.report = report; }
 
     public static int Route(InstallOptions o) => o.MethodEnhanced ? 0 : o.MethodMoteur ? 1 : o.MethodHybride ? 2 : 0;
+    /// <summary>Is this NVIDIA file used by the components ticked on page 02?</summary>
+    public static bool Needed(InstallOptions o, string dll) => dll.ToLowerInvariant() switch
+    {
+        "nvngx_dlss.dll" => true,
+        "nvngx_dlssnr.dll" => o.NeuralRendering,
+        "nvngx_latewarp.dll" => o.Reflex2,
+        _ => o.FrameGeneration && NvidiaScan.FrameGenNames.Contains(dll, StringComparer.OrdinalIgnoreCase),
+    };
     public static bool HybridOn(InstallOptions o, BuildInfo b) => b.Hybrid && (o.MethodHybride || o.NeuralRendering);
 
     // ------------------------------------------------------------------ checks (step 04)
@@ -52,10 +60,7 @@ public sealed class Installer
         Mod("Improved Graphics", o.ImprovedGraphics, o.HdTextures);
         items.Add(new("layers", "Mods", string.Join("\n", mods), modState));
 
-        var needed = new List<string> { "nvngx_dlss.dll" };
-        if (o.NeuralRendering) needed.Add("nvngx_dlssnr.dll");
-        if (o.Reflex2) needed.Add("nvngx_latewarp.dll");
-        if (o.FrameGeneration) needed.AddRange(NvidiaScan.FrameGenNames);
+        var needed = scan.Rows.Select(r => r.Name).Where(n => Needed(o, n)).ToList();
         int ready = needed.Count(n => scan.Row(n)?.Ok == true);
         var dllState = !scan.SrOk ? CheckState.Error : ready < needed.Count ? CheckState.Warning : CheckState.Ok;
         var dllText = Lang.T($"{ready} / {needed.Count} fichiers prêts", $"{ready} / {needed.Count} files ready");
