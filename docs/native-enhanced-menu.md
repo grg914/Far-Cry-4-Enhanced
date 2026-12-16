@@ -1533,3 +1533,13 @@ DLSS modes showed a black picture. Fixes:
 - Streamline starts NGX with the DLSS backend's project id
   (`FC4_ENHANCED_NGX_PROJECT_GUID`) and engine version, as FarCry4-DLSS
   does (one NGX per process). Log `framegen_loaded ... project=dlss`.
+
+## Pass 295 — "Paramètres avancés" tile slow to work (2026-12-16)
+
+Trial 2 (owner, 15:35 local): the tile did nothing for minutes. The menu
+scanner switched to its slow play mode (`menu_scan_state slow play=1`)
+while still in the main menu, because the main menu draws a 3D scene
+through DLSS (a published frame). The page object was found only at round
+360, and only then was the tile's handler registered. `inPlay()` is now
+false while the menu frame cap (Pass 290) is on, so the scanner stays fast
+in the main menu and the pause menu.
