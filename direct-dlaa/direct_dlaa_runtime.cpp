@@ -193,13 +193,13 @@ struct FrameWarpLive {
     ComPtr<ID3D11ShaderResourceView> depthSrv; ID3D11Texture2D* depthFor{};
     unsigned prepareFailures{};
     // Log counters (framewarp_summary every ~10 s).
-    uint64_t frames{}, warped{}, still{}, noCamera{}, noHudless{}, untrusted{}, noFrame{}, other{}, failures{};
+    uint64_t frames{}, warped{}, still{}, noCamera{}, noHudless{}, untrusted{}, noFrame{}, other{}, failures{}, hip{};
     const char* lastOther{"none"};
     double sumYaw{}, sumPitch{};
     unsigned refusalLogs{};
     // Pass 306: depth profile (two columns of 16 texels of the depth given to
     // the warp), one line every ~20 s of warping, to place the weapon layer.
-    ComPtr<ID3D11Texture2D> probe; bool probePending{}; uint64_t probeAt{300}; float probeNear{}, probeA{}, probeB{}; unsigned probeLogs{}; int maxReach{}; // Pass 307: largest fill search (pixels) since the last summary
+    ComPtr<ID3D11Texture2D> probe; bool probePending{}; uint64_t probeAt{300}; float probeNear{}, probeA{}, probeB{}; unsigned probeLogs{};
 };
 FrameWarpLive* gFw = nullptr; // never freed (process lifetime, like the presenter)
 inline bool frameWarpObserving() noexcept { return gFw && !gFw->dead && gFrameWarp.load(std::memory_order_relaxed); }
@@ -602,15 +602,10 @@ struct Render {
     bool sourceBound{};
     unsigned depthStandInFills{}, depthTwinFills{}, depthReuses{}, gpuDepthStandIn{}, gpuDepthTwin{}, gpuDepthReuse{};
     unsigned depthTwinCompute{}, depthTwinPost{}, gpuDepthTwinCompute{}, gpuDepthTwinPost{}; // Pass 303: which twin fills (log only)
-    unsigned depthTwinKept{}, gpuDepthTwinKept{}; // Pass 307: fills skipped, depth unchanged
     // DLSS Quality, after the anchor: the rest of the frame (compose, post,
     // interface) runs on full-size twins of the render-scale textures.
-    struct Twin { ComPtr<ID3D11Resource> game; ComPtr<ID3D11Texture2D> tex; ComPtr<ID3D11DepthStencilView> fillDsv; uint64_t frame{~0ull}, preFrame{~0ull}, preGen{}, depthFrame{~0ull}, depthGen{}; bool written{}, depth{}; };
+    struct Twin { ComPtr<ID3D11Resource> game; ComPtr<ID3D11Texture2D> tex; ComPtr<ID3D11DepthStencilView> fillDsv; uint64_t frame{~0ull}, preFrame{~0ull}, preGen{}; bool written{}, depth{}; };
     uint64_t scaledGen{1}; // bumped whenever a render-scale texture may be written (bound as target, copied into)
-    // Pass 307: bumped whenever a render-scale depth may be written (bound as
-    // the game's depth, cleared, copied into, command list); a depth twin
-    // filled in this frame at the same value still holds that depth.
-    uint64_t depthGen{1}; bool scaledDepthBound{};
     std::unordered_map<ID3D11Resource*, Twin> twins;
     struct ViewTwin { ComPtr<ID3D11View> game; ComPtr<ID3D11Resource> res; ComPtr<ID3D11View> twin; };
     std::unordered_map<ID3D11View*, ViewTwin> viewTwins;
@@ -1547,7 +1542,7 @@ void STDMETHODCALLTYPE hkCopySubresourceRegion(ID3D11DeviceContext* c, ID3D11Res
         oCopySubresourceRegion(c, d2, ds, x, y, z, s2, ss, box);
     } else if (!(gCfg.quality && !z && (!box || (box->front == 0 && box->back == 1)) && onRender(c) && scaledCopy(c, dst, ds, x, y, src, ss, box, true)))
         oCopySubresourceRegion(c, dst, ds, x, y, z, src, ss, box);
-    if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; ++gR->depthGen; sourceDepthWritten(dst); }
+    if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; sourceDepthWritten(dst); }
 }
 void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* dst, ID3D11Resource* src) {
     warpTailWrite(c,dst);
@@ -1557,7 +1552,7 @@ void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* ds
         oCopyResource(c, d2, s2);
     } else if (!(gCfg.quality && onRender(c) && scaledCopy(c, dst, 0, 0, 0, src, 0, nullptr, false)))
         oCopyResource(c, dst, src);
-    if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; ++gR->depthGen; sourceDepthWritten(dst); }
+    if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; sourceDepthWritten(dst); }
 }
 // Pass 237: clears change textures without binding them. A cleared
 // render-scale texture invalidates the twins filled from it (scaledGen), a
@@ -1570,7 +1565,7 @@ void clearedView(ID3D11View* v) noexcept {
     if (!v || gR->fullPhase) return;
     ComPtr<ID3D11Resource> r; v->GetResource(r.GetAddressOf());
     if (!r) return;
-    if (hasMark(r.Get(), kRenderScaled)) { ++gR->scaledGen; ++gR->depthGen; }
+    if (hasMark(r.Get(), kRenderScaled)) ++gR->scaledGen;
     markSmallDirty(r.Get());
     sourceDepthWritten(r.Get());
 }
@@ -1977,19 +1972,12 @@ void fillTwin(ID3D11DeviceContext* c, Render::Twin& t, bool force = false) noexc
     ++(force ? gR->fillsCompute : gR->fillsPost);
     SegScope seg(gR->fullPhase ? segFillPost : segFillFull);
     if (t.depth) {
-        // Pass 307: filled earlier in this frame and the depth not written
-        // since (no binding as the game's depth, clear, copy or command list).
-        if (t.depthFrame == gR->frameNo && t.depthGen && t.depthGen == gR->depthGen) { ++gR->depthTwinKept; return; }
-        t.depthFrame = ~0ull; t.depthGen = 0;
         D3D11_TEXTURE2D_DESC d{}; realDesc(t.tex.Get(), &d); DepthFormats f{};
-        bool filled = false;
-        if (reuseStandIn(c, t, d)) { ++gR->depthReuses; filled = true; }
-        else if (depthFromTexture(d.Format, f) && upscaleDepth(c, t.game.Get(), f.srv, t.fillDsv.Get(), d.Width, d.Height)) {
-            ++gR->depthTwinFills; filled = true;
+        if (reuseStandIn(c, t, d)) { ++gR->depthReuses; return; }
+        if (depthFromTexture(d.Format, f) && upscaleDepth(c, t.game.Get(), f.srv, t.fillDsv.Get(), d.Width, d.Height)) {
+            ++gR->depthTwinFills;
             if (force) ++gR->depthTwinCompute; else if (gR->fullPhase) ++gR->depthTwinPost;
         }
-        // Still bound as the game's depth: draws may write it, never kept.
-        if (filled && !gR->scaledDepthBound) { t.depthFrame = gR->frameNo; t.depthGen = gR->depthGen; }
     } else {
         scaledCopy(c, t.tex.Get(), 0, 0, 0, t.game.Get(), 0, nullptr, false);
     }
@@ -2112,18 +2100,9 @@ void endFullPhase(ID3D11DeviceContext* c) noexcept {
 }
 void subresTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) noexcept; // Pass 271
 void subresDraw() noexcept;
-// Pass 307: the game binds a render-scale depth (its own view, before any
-// stand-in or twin): its draws may write it from now on (depthGen).
-void noteDepthBinding(ID3D11DepthStencilView* dsv) noexcept {
-    bool scaled = false;
-    if (dsv) { ComPtr<ID3D11Resource> r; dsv->GetResource(r.GetAddressOf()); scaled = r && hasMark(r.Get(), kRenderScaled); }
-    gR->scaledDepthBound = scaled;
-    if (scaled) ++gR->depthGen;
-}
 void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) {
     CpuHook cpu(cpuBind);
     if (gR && onRender(c)) gR->standInBound = gR->sourceBound = false; // depthFor sets them again (Pass 291, 302)
-    if (gCfg.quality && gR && onRender(c)) noteDepthBinding(dsv);
     if (gCfg.subres && onRender(c)) subresTargets(n, rtv, dsv);
     if (gCfg.quality && gR && gR->fullPhase && onRender(c) && n <= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) {
         ID3D11RenderTargetView* m[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{}; ID3D11DepthStencilView* md = nullptr;
@@ -2150,7 +2129,6 @@ void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT 
     if (gCfg.subres && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL && onRender(c)) subresTargets(n, rtv, dsv);
     if (gCfg.quality && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL && onRender(c)) {
         gR->standInBound = gR->sourceBound = false; // depthFor sets them again (Pass 291, 302)
-        noteDepthBinding(dsv);
         if (gR->fullPhase && n <= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) { mapTargets(c, n, rtv, dsv, m, &bound); targets = m; }
         else bound = depthFor(c, n, rtv, dsv);
     }
@@ -2405,7 +2383,6 @@ void STDMETHODCALLTYPE hkExecuteCommandList(ID3D11DeviceContext* c, ID3D11Comman
     if (!gR || c != gR->ctx.Get()) return;
     gCmdLists.fetch_add(1, std::memory_order_relaxed);
     gR->fullDepthTouched = true; // Pass 291: recorded work may write the source depth, no stand-in reuse
-    ++gR->depthGen; // Pass 307: nor a depth twin kept
     gR->fullDepthDirty = true; gR->sourceBound = false; // Pass 302: nor an up-to-date stand-in
     if (gR->fullDepth) dropStencil(gR->fullDepth.Get());
     if (!restore) forgetBoundState(c);
@@ -4324,7 +4301,7 @@ void gpuOnPresent() noexcept {
         gR->gpuFillsCompute = gR->fillsCompute; gR->gpuFillsPost = gR->fillsPost; gR->gpuFillsSmall = gR->fillsSmall;
         gR->gpuStencilCopies = gR->stencilCopies; gR->gpuStencilSkipped = gR->stencilSkipped;
         gR->gpuDepthStandIn = gR->depthStandInFills; gR->gpuDepthTwin = gR->depthTwinFills; gR->gpuDepthReuse = gR->depthReuses;
-        gR->gpuDepthTwinCompute = gR->depthTwinCompute; gR->gpuDepthTwinPost = gR->depthTwinPost; gR->gpuDepthTwinKept = gR->depthTwinKept;
+        gR->gpuDepthTwinCompute = gR->depthTwinCompute; gR->gpuDepthTwinPost = gR->depthTwinPost;
         // Pass 238: CPU side of the same frame, known at once.
         if (gR->frequency.QuadPart) {
             const double f = 1000.0 / double(gR->frequency.QuadPart);
@@ -4371,13 +4348,13 @@ void gpuOnPresent() noexcept {
                     const UINT64 end = i + 1 < gR->segN ? gR->segT[i + 1] : t[3];
                     if (end >= gR->segT[i] && gR->segCat[i] < segCount) { ms[gR->segCat[i]] += double(end - gR->segT[i]) * f; ++marks[gR->segCat[i]]; }
                 }
-                char split[720]; int k = std::snprintf(split, sizeof(split), "gpu_split frame=%.2f", (t[3] - t[0]) * f);
+                char split[640]; int k = std::snprintf(split, sizeof(split), "gpu_split frame=%.2f", (t[3] - t[0]) * f);
                 for (int i = 0; i < segCount && k > 0 && k < int(sizeof(split)) - 40; ++i)
                     k += std::snprintf(split + k, sizeof(split) - size_t(k), " %s=%.2f/%u", kSegNames[i], ms[i], marks[i]);
                 if (k > 0 && k < int(sizeof(split)) - 80)
-                    std::snprintf(split + k, sizeof(split) - size_t(k), " marks=%u overflow=%d stencil_copies=%u stencil_skipped=%u depth_standin=%u depth_twin=%u depth_twin_compute=%u depth_twin_post=%u depth_reuse=%u depth_twin_kept=%u\r\n",
+                    std::snprintf(split + k, sizeof(split) - size_t(k), " marks=%u overflow=%d stencil_copies=%u stencil_skipped=%u depth_standin=%u depth_twin=%u depth_twin_compute=%u depth_twin_post=%u depth_reuse=%u\r\n",
                         gR->segN, gR->segOverflow ? 1 : 0, gR->gpuStencilCopies, gR->gpuStencilSkipped, gR->gpuDepthStandIn, gR->gpuDepthTwin,
-                        gR->gpuDepthTwinCompute, gR->gpuDepthTwinPost, gR->gpuDepthReuse, gR->gpuDepthTwinKept);
+                        gR->gpuDepthTwinCompute, gR->gpuDepthTwinPost, gR->gpuDepthReuse);
                 logRaw(split);
             }
         }
@@ -4455,7 +4432,7 @@ void drawAimDot(IDXGISwapChain* chain, ID3D11Device* d, ID3D11DeviceContext* c, 
     if (td.SampleDesc.Count != 1 || td.ArraySize != 1 || td.Width < 64 || td.Height < 64 || !dotFormat(td.Format)) return;
     ComPtr<ID3D11RenderTargetView> rtv;
     if (FAILED(d->CreateRenderTargetView(back.Get(), nullptr, rtv.GetAddressOf()))) return;
-    // Pass 307: sizes are for 2160 lines; other heights keep the same look (3 px at 4K -> 2 px at 1080p).
+    // Pass 307: sizes are for 2160 lines; other heights keep the same look.
     const unsigned px = aimDotPixels(size, td.Height);
     const LONG cx = LONG(td.Width / 2), cy = LONG(td.Height / 2), h = LONG(px / 2);
     // Rounded from 5 pixels: a plus of two rectangles; the dark ring is one pixel wider.
@@ -4587,7 +4564,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();
     gR->fillsCompute = gR->fillsPost = gR->fillsSmall = 0; gR->stencilCopies = gR->stencilSkipped = 0;
-    gR->depthStandInFills = gR->depthTwinFills = gR->depthReuses = gR->depthTwinCompute = gR->depthTwinPost = gR->depthTwinKept = 0;
+    gR->depthStandInFills = gR->depthTwinFills = gR->depthReuses = gR->depthTwinCompute = gR->depthTwinPost = 0;
     // Twins are refilled at their first use in the next frame: their pending
     // stencil copies go. The stand-in keeps its own until its depth changes.
     {
@@ -4940,6 +4917,11 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     else if (!cam) { ++fw.noCamera; return; }
     else if (fw.hudlessFrame != gR->frameNo) { ++fw.noHudless; return; }
     else if (!fw.predictor.late(dyaw, dpitch)) { ++fw.untrusted; return; }
+    // Pass 308 (owner's choice after the Pass 304/307 trials: the weapon
+    // cannot be told from the ground by depth, so a warped frame moved it):
+    // Frame Warp only while aiming (right button held, as for the aim dot).
+    // Without aiming the frame is left as the game drew it.
+    else if (!(GetAsyncKeyState(VK_RBUTTON) & 0x8000)) { ++fw.hip; return; }
     else if (std::abs(dyaw) < 2e-5 && std::abs(dpitch) < 2e-5) { ++fw.still; return; } // nothing to show: no GPU work
     // Pass 301 (Pass 300 F7 trial 17:32: full turn jerky, opposite turn
     // jerky, half turn and no turn smooth): NGX moves the image by twice the
@@ -4947,7 +4929,6 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
     // traced late turn equals the next frame's turn exactly, so half of it
     // shows the next frame's view: one frame less of mouse latency, smooth.
     constexpr double kNgxTurnScale = 0.5;
-    const double turnYaw = dyaw, turnPitch = dpitch; // the picture moves by the whole turn (Pass 301)
     dyaw *= kNgxTurnScale; dpitch *= kNgxTurnScale;
     ComPtr<ID3D11Texture2D> back;
     D3D11_TEXTURE2D_DESC bd{};
@@ -4997,15 +4978,13 @@ void frameWarpPresent(IDXGISwapChain* chain) noexcept {
         ComPtr<ID3DDeviceContextState> old;
         c1->SwapDeviceContextState(fw.pass.scratch(), old.GetAddressOf());
         c1->ClearState();
-        // Pass 304 weapon layer, back in Pass 307 at 0.7 m (Pass 306 depth
-        // profile: ground >= 0.98 m, pistol 0.42-0.55 m), the scene under the
-        // weapon searched past the picture's shift in pixels for this turn.
+        // Pass 304 weapon layer, off since Pass 306 (trial 18:44: doubled
+        // pistol, unwarped band along the bottom). Pass 307 tried 0.7 m with a
+        // longer fill (trial 22:29: pistol cut in two, transparent bands when
+        // crouched): the weapon's own depth crosses any threshold the ground
+        // reaches, so depth alone cannot pick the weapon. Stays off.
         const float nearDepth = fc4fw::depthAtDistance(gCam.frameCam.proj, fc4fw::kViewmodelMeters);
-        const double shiftX = std::abs(turnYaw) * std::abs(double(gCam.frameCam.proj[0])) * 0.5 * bd.Width;
-        const double shiftY = std::abs(turnPitch) * std::abs(double(gCam.frameCam.proj[5])) * 0.5 * bd.Height;
-        const int reach = fc4fw::fillReach(std::sqrt(shiftX * shiftX + shiftY * shiftY));
-        if (reach > fw.maxReach) fw.maxReach = reach;
-        if (SUCCEEDED(fw.pass.split(c, back.Get(), bd, fw.depthSrv.Get(), dd.Width, dd.Height, nearDepth, reach))) {
+        if (SUCCEEDED(fw.pass.split(c, back.Get(), bd, fw.depthSrv.Get(), dd.Width, dd.Height, 0.f))) {
             frameWarpDepthProbe(c, fw, bd.Width, bd.Height, nearDepth);
             fc4warp::Inputs<ID3D11Texture2D> in{};
             in.scene = fw.pass.scene(); in.ui = fw.pass.ui(); in.depth = fw.pass.depth(); in.motion = fw.pass.motion(); in.output = fw.pass.output();
@@ -5104,15 +5083,14 @@ void frameWarpSummary() noexcept {
     unsigned long long di = 0, raw = 0; fc4fw::inputCalls(di, raw);
     char line[800]; std::snprintf(line, sizeof(line),
         "framewarp_summary on=%d dead=%d frames=%llu warped=%llu still=%llu untrusted=%llu no_camera=%llu no_hudless=%llu no_frame=%llu other=%llu last_other=%s failures=%llu "
-        "source=%s lag=%d up=%d r2=%.3f k_yaw=%.3g k_pitch=%.3g mismatch=%.2f trusted=%d anchored=%d calibrations=%u rejected=%u dropped=%u corrections=%llu zoom_changes=%u focal=%.3f sensitivity_changes=%u avg_turn_mrad=%.2f/%.2f di_calls=%llu raw_calls=%llu inputs=%s ui_grow=%d weapon_m=%.2f fill_reach=%d\r\n",
+        "source=%s lag=%d up=%d r2=%.3f k_yaw=%.3g k_pitch=%.3g mismatch=%.2f trusted=%d anchored=%d calibrations=%u rejected=%u dropped=%u corrections=%llu zoom_changes=%u focal=%.3f sensitivity_changes=%u avg_turn_mrad=%.2f/%.2f di_calls=%llu raw_calls=%llu inputs=%s ui_grow=%d hip=%llu\r\n",
         gFrameWarp.load() ? 1 : 0, fw.dead ? 1 : 0, (unsigned long long)fw.frames, (unsigned long long)fw.warped, (unsigned long long)fw.still,
         (unsigned long long)fw.untrusted, (unsigned long long)fw.noCamera, (unsigned long long)fw.noHudless, (unsigned long long)fw.noFrame,
         (unsigned long long)fw.other, fw.lastOther, (unsigned long long)fw.failures,
         st.source == 0 ? "directinput" : st.source == 1 ? "raw_input" : "none", st.lag, st.up, st.r2, st.kYaw, st.kPitch, st.mismatch, st.trusted ? 1 : 0,
         st.anchored ? 1 : 0, st.calibrations, st.rejected, st.dropped, st.corrections, st.zoomChanges, st.focal, st.sensitivityChanges,
         fw.warped ? 1000.0 * fw.sumYaw / double(fw.warped) : 0.0, fw.warped ? 1000.0 * fw.sumPitch / double(fw.warped) : 0.0, di, raw, fw.inputs,
-        fc4fw::kUiGrow, double(fc4fw::kViewmodelMeters), fw.maxReach);
-    fw.maxReach = 0;
+        fc4fw::kUiGrow, (unsigned long long)fw.hip);
     logRaw(line);
 }
 
