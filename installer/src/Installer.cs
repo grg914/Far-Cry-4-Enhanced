@@ -368,7 +368,9 @@ public sealed class Installer
         var notes = new List<string>();
         if (GameLocator.Running()) throw new InvalidOperationException(Lang.T("Fermer Far Cry 4 avant la désinstallation.", "Close Far Cry 4 before uninstalling."));
         var manifest = paths.ReadManifest();
-        var bin = GameLocator.ResolveBin(gameBin ?? manifest?.GameBin);
+        // No manifest (install stopped before the end): look for the game where the
+        // installer would; the proxy is only removed if its receipt matches.
+        var bin = GameLocator.ResolveBin(gameBin ?? manifest?.GameBin) ?? GameLocator.ResolveBin(GameLocator.Guess(manifest));
         if (bin != null)
         {
             report(Lang.T("Remise du patch_hd d'origine", "Restoring the original patch_hd"), 0.2);
