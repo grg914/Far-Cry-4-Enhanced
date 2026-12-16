@@ -640,6 +640,7 @@ bool Dx12Presenter::hdrActive() const noexcept {
     return running() && impl_->format==DXGI_FORMAT_R16G16B16A16_FLOAT;
 }
 bool Dx12Presenter::running() const noexcept { return impl_ && impl_->state == Impl::State::running; }
+bool Dx12Presenter::gaveUp() const noexcept { return impl_ && impl_->state == Impl::State::off; }
 const char* Dx12Presenter::reason() const noexcept { return impl_ ? impl_->why : ""; }
 HRESULT Dx12Presenter::failureResult() const noexcept { return impl_ ? impl_->failureHr : S_OK; }
 HRESULT Dx12Presenter::initialSwapChainResult() const noexcept { return impl_ ? impl_->initialSwapHr : S_OK; }

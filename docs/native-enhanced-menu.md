@@ -1736,3 +1736,19 @@ world untouched, fill colour from past the edge.
 
 Also answered: the counter's latency (render pipeline) does not change with
 Reflex 2; the warp shows the turn one frame earlier (~14 ms at 70 fps).
+
+## Pass 305 — DX12 output and frame generation in exclusive fullscreen (2026-12-16)
+
+Owner asked to take point 2 of the FarCry4-DLSS update of 2026-12-14
+(credited in `docs/external-source-registry.md`). In exclusive fullscreen
+Windows shows only the game's own chain, so our Direct3D 12 chain refused to
+start (`dx12_not_used why=exclusive_fullscreen`) and frame generation and
+the DX12 row did nothing. While the DX12 output is wanted (row on, presenter
+not given up), the game's chain now has SetFullscreenState (window made
+borderless and screen-sized, restored when the game leaves fullscreen),
+GetFullscreenState (TRUE for the game) and ResizeTarget (ignored) answered
+by us, and a real fullscreen (setting at launch, Alt+Enter) is left before
+our chain shows a frame. Our own calls (`tInside`) reach DXGI unchanged, so
+the presenter still sees the real state. Logs: `dx12_fullscreen hooks=ok`,
+`dx12_fullscreen left_exclusive hr=`, `borderless=1/0`. Off when the DX12
+row is off: the game's fullscreen requests go to DXGI as before.

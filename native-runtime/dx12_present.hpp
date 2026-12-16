@@ -129,6 +129,8 @@ public:
     bool readHdrSample(float& red) noexcept;
 #endif
     bool running() const noexcept;
+    // Pass 305: started and stopped for good (never used again this launch).
+    bool gaveUp() const noexcept;
     bool hdrActive() const noexcept;
     // Detach only our own composition visual when alternate output is off.
     void suspend() noexcept;
