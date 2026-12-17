@@ -806,7 +806,7 @@ DWORD WINAPI restartThread(void*) {
     wchar_t dir[MAX_PATH]{};
     wcscpy_s(dir, exe);
     if (wchar_t* slash = std::wcsrchr(dir, L'\\')) *slash = 0;
-    static wchar_t waiter[2048], waiter64[6000], starter[6400], starter64[17200], command[17400];
+    static wchar_t waiter[3200], waiter64[8600], starter[8800], starter64[23600], command[23800];
     // The helper notes its steps in the trial log (menu_restart_helper lines).
     wchar_t log[MAX_PATH]{};
     const DWORD logLen = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", log, MAX_PATH);
@@ -819,14 +819,22 @@ DWORD WINAPI restartThread(void*) {
     if (!workFolder(mods, MAX_PATH, &from) || std::wcslen(mods) + 24 >= MAX_PATH || std::wcschr(mods, L'\'')) mods[0] = 0;
     else wcscat_s(mods, L"\\mods\\fc4e_mods.ps1");
     swprintf_s(waiter, L"$l = '%s'; Add-Content -Path $l -Value 'menu_restart_helper waiting'; Wait-Process -Id %lu -ErrorAction SilentlyContinue; "
-        L"Start-Sleep -Seconds 3; $s = '%s'; if ($s -and (Test-Path -LiteralPath $s)) { & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass "
+        L"Start-Sleep -Seconds 8; $s = '%s'; if ($s -and (Test-Path -LiteralPath $s)) { & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass "
         L"-File $s -Apply -GameBin '%s' -Log $l; Add-Content -Path $l -Value ('menu_restart_helper mods exit=' + $LASTEXITCODE) } "
-        L"try { Start-Process -FilePath '%s' -WorkingDirectory '%s'; Add-Content -Path $l -Value 'menu_restart_helper launched' } "
-        L"catch { Add-Content -Path $l -Value ('menu_restart_helper failed ' + $_.Exception.Message) }", log, GetCurrentProcessId(), mods, dir, exe, dir);
-    base64Utf16(waiter, waiter64, 6000);
+        // Pass 312: Ubisoft Connect can drop a start that comes while it still
+        // sees the game running (installed trial: "launched" but no game), so
+        // the helper checks that the game stays up 10 s (the first exe hands over
+        // to Ubisoft Connect and ends) and tries again (3 tries).
+        L"$e = '%s'; $n = [IO.Path]::GetFileNameWithoutExtension($e); for ($i = 1; $i -le 3; $i++) { "
+        L"try { Start-Process -FilePath $e -WorkingDirectory '%s'; Add-Content -Path $l -Value ('menu_restart_helper launched try=' + $i) } "
+        L"catch { Add-Content -Path $l -Value ('menu_restart_helper failed ' + $_.Exception.Message) }; "
+        L"$u = 0; for ($t = 0; $t -lt 60; $t++) { Start-Sleep -Seconds 1; if (Get-Process -Name $n -ErrorAction SilentlyContinue) { $u++ } else { $u = 0 }; "
+        L"if ($u -ge 10) { Add-Content -Path $l -Value 'menu_restart_helper running'; return } } "
+        L"Add-Content -Path $l -Value ('menu_restart_helper not_running try=' + $i) }", log, GetCurrentProcessId(), mods, dir, exe, dir);
+    base64Utf16(waiter, waiter64, 8600);
     swprintf_s(starter, L"$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='powershell.exe -NoProfile "
         L"-NonInteractive -WindowStyle Hidden -EncodedCommand %s'}; exit [int]$r.ReturnValue", waiter64);
-    base64Utf16(starter, starter64, 17200);
+    base64Utf16(starter, starter64, 23600);
     swprintf_s(command, L"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand %s", starter64);
     STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION pi{};
