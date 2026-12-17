@@ -34,35 +34,53 @@ inline bool srgbFormat(DXGI_FORMAT f) noexcept { return f == DXGI_FORMAT_R8G8B8A
 // colour are HUD too), and the publish step lays the HUD over the warped
 // picture itself (the warp's output was not seen to hold the HUD).
 constexpr int kUiGrow = 2;
-// Pass 304 (2026-12-16 trial 18:2x: "slight jerks without aiming, as if the
-// weapon caught while the picture moves"): the first-person weapon is part
-// of the scene, so the warp moved it by the late turn and the next frame put
-// it back: it shook while the world turned smoothly. Pixels nearer than
-// kViewmodelMeters (depth at or above the threshold) now go to the unwarped
-// layer like the HUD, and the scene under them is filled with the nearest
-// farther pixel (up to REACH = 48 pixels along x or y), so the warp shifts
-// world colour, not a copy of the weapon, into the strip beside it.
-constexpr float kViewmodelMeters = 1.0f;
+// Pass 304 (trial 18:2x: "the weapon catches while the picture moves"):
+// the first-person weapon is screen-fixed, so the warp moved it by the late
+// turn and the next frame put it back. Its pixels go to the unwarped layer
+// like the HUD, and the scene under them is filled with the nearest pixel
+// outside it along x or y, so the warp shifts world colour, not a copy of the
+// weapon, into the strip beside it.
+// Pass 310 (branch reflex2-test): depth thresholds failed (Pass 304/307: the
+// ground and the weapon overlap in depth). The weapon's pixels are now those
+// whose depth changed while the game drew with its second camera (the weapon
+// has its own field of view): mask = depth before != depth after those draws.
+// The fill reaches past the warp's shift in pixels (Pass 307).
+constexpr int kFillProbes = 24;
+inline int fillReach(double shiftPixels) noexcept {
+    const double r = 2.2 * (shiftPixels > 0 ? shiftPixels : 0) + 12;
+    return r < 48 ? 48 : r > 1024 ? 1024 : int(r);
+}
+inline int fillStep(int reach) noexcept { const int s = (reach + kFillProbes - 1) / kFillProbes; return s < 3 ? 3 : s; }
 constexpr char kFrameWarpSplit[] = R"(
 Texture2D<float4> Final : register(t0);
 Texture2D<float4> Hudless : register(t1);
 Texture2D<float> Depth : register(t2);
-cbuffer P : register(b0) { uint W, H, DW, DH; float Lo, Tol, Near, Pad1; };
+cbuffer P : register(b0) { uint W, H, DW, DH; float Lo, Tol, Near, Pad1; int Reach, Step, MW, MH; };
+Texture2D<float> MaskA : register(t3);
+Texture2D<float> MaskB : register(t4);
 RWTexture2D<unorm float4> Scene : register(u0);
 RWTexture2D<unorm float4> Ui : register(u1);
 RWTexture2D<float> DepthOut : register(u2);
 #define G 2
 #define T (8 + 2 * G)
-#define REACH 48
-#define STEP 3
 groupshared float sA[T * T];
 groupshared float sV[T * T];
 float depthAt(int2 p) {
     uint2 dp = min(uint2((float2(p) + 0.5) * float2(DW, DH) / float2(W, H)), uint2(DW - 1, DH - 1));
     return Depth.Load(int3(dp, 0));
 }
-// Reverse-Z: nearer is larger. Near = 0: no viewmodel layer.
-bool viewmodel(int2 p) { return Near > 0 && depthAt(p) >= Near; }
+// Near > 0: a weapon mask is bound (depth changed by the weapon's draws).
+bool viewmodel(int2 p) {
+    if (!(Near > 0)) return false;
+    // Pass 311: 3x3 mask texels (one render-scale texel of margin: DLSS
+    // jitter and anti-aliased edges of the weapon stay in the layer).
+    const int2 m = int2(min(uint2((float2(p) + 0.5) * float2(MW, MH) / float2(W, H)), uint2(MW - 1, MH - 1)));
+    [unroll] for (int y = -1; y <= 1; ++y) [unroll] for (int x = -1; x <= 1; ++x) {
+        const int3 q = int3(clamp(m + int2(x, y), int2(0, 0), int2(MW - 1, MH - 1)), 0);
+        if (MaskA.Load(q) != MaskB.Load(q)) return true;
+    }
+    return false;
+}
 [numthreads(8, 8, 1)] void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, uint3 id : SV_DispatchThreadID) {
     const int2 base = int2(gid.xy) * 8 - G;
     for (uint i = tid.y * 8 + tid.x; i < T * T; i += 64) {
@@ -86,9 +104,9 @@ bool viewmodel(int2 p) { return Near > 0 && depthAt(p) >= Near; }
         // pixels further out, past the grown edge of the weapon layer.
         const int2 dirs[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
         const int2 hi = int2(W, H) - 1;
-        int best = REACH + 1;
+        int best = Reach + 1;
         for (int d = 0; d < 4; ++d)
-            for (int r = STEP; r < best; r += STEP) {
+            for (int r = Step; r < best; r += Step) {
                 const int2 q = int2(id.xy) + dirs[d] * r;
                 if (any(q < 0) || any(q > hi)) break;
                 if (!viewmodel(q)) { best = r; s = Hudless.Load(int3(clamp(q + dirs[d] * G, int2(0, 0), hi), 0)).rgb; break; }
@@ -131,7 +149,7 @@ public:
             FAILED(hr = d->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, vs_.GetAddressOf())) ||
             FAILED(hr = d->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, ps_.GetAddressOf())))
             return hr;
-        D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 32; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 48; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         if (FAILED(hr = d->CreateBuffer(&bd, nullptr, params_.GetAddressOf()))) return hr;
         D3D11_RASTERIZER_DESC rd{}; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
         if (FAILED(hr = d->CreateRasterizerState(&rd, raster_.GetAddressOf()))) return hr;
@@ -175,25 +193,32 @@ public:
         return S_OK;
     }
     // Inside the caller's scratch state: back buffer -> scene / UI / depth.
-    // nearDepth (Pass 304): depth at or above which a pixel is the weapon (0: none).
-    HRESULT split(ID3D11DeviceContext* c, ID3D11Texture2D* back, const D3D11_TEXTURE2D_DESC& bd, ID3D11ShaderResourceView* depthSrv, UINT depthW, UINT depthH, float nearDepth = 0) noexcept {
+    // Pass 310: maskA/maskB (depth before/after the weapon's draws, maskW x
+    // maskH; null: no weapon layer); reach: pixels searched for the scene
+    // under the weapon (fillReach).
+    HRESULT split(ID3D11DeviceContext* c, ID3D11Texture2D* back, const D3D11_TEXTURE2D_DESC& bd, ID3D11ShaderResourceView* depthSrv, UINT depthW, UINT depthH,
+                  ID3D11ShaderResourceView* maskA = nullptr, ID3D11ShaderResourceView* maskB = nullptr, UINT maskW = 0, UINT maskH = 0, int reach = 48) noexcept {
         if (!device_ || !c || !back || !depthSrv || !hudlessSrv_ || !output_ || !depthW || !depthH) return E_INVALIDARG;
         if (bd.Width != width_ || bd.Height != height_ || hudlessDesc_.Width != width_ || hudlessDesc_.Height != height_) return E_INVALIDARG;
         if (!ensureCopy(final_, finalSrv_, finalDesc_, bd)) return E_FAIL;
         c->CopyResource(final_.Get(), back);
         if (!motionCleared_) { const FLOAT zero[4]{}; c->ClearUnorderedAccessViewFloat(motionUav_.Get(), zero); motionCleared_ = true; }
-        struct alignas(16) P { UINT w, h, dw, dh; float lo, tol, p0, p1; } p{width_, height_, depthW, depthH, 1.5f / 255.f, 3.5f / 255.f, nearDepth, 0}; // a 1-step difference (rounding) is scene
+        const bool mask = maskA && maskB && maskW && maskH;
+        if (reach < 3) reach = 3;
+        struct alignas(16) P { UINT w, h, dw, dh; float lo, tol, p0, p1; int reach, step, mw, mh; } p{width_, height_, depthW, depthH, 1.5f / 255.f, 3.5f / 255.f, mask ? 1.f : 0.f, 0,
+            reach, fillStep(reach), int(mask ? maskW : 1), int(mask ? maskH : 1)}; // a 1-step difference (rounding) is scene
+        static_assert(sizeof(P) == 48, "params_ is 48 bytes");
         c->UpdateSubresource(params_.Get(), 0, nullptr, &p, 0, 0);
-        ID3D11ShaderResourceView* srv[3]{finalSrv_.Get(), hudlessSrv_.Get(), depthSrv};
+        ID3D11ShaderResourceView* srv[5]{finalSrv_.Get(), hudlessSrv_.Get(), depthSrv, mask ? maskA : nullptr, mask ? maskB : nullptr};
         ID3D11UnorderedAccessView* uav[3]{sceneUav_.Get(), uiUav_.Get(), depthUav_.Get()};
         ID3D11Buffer* cb = params_.Get();
         c->CSSetShader(split_.Get(), nullptr, 0);
-        c->CSSetShaderResources(0, 3, srv);
+        c->CSSetShaderResources(0, 5, srv);
         c->CSSetUnorderedAccessViews(0, 3, uav, nullptr);
         c->CSSetConstantBuffers(0, 1, &cb);
         c->Dispatch((width_ + 7) / 8, (height_ + 7) / 8, 1);
-        ID3D11ShaderResourceView* noSrv[3]{}; ID3D11UnorderedAccessView* noUav[3]{};
-        c->CSSetShaderResources(0, 3, noSrv); c->CSSetUnorderedAccessViews(0, 3, noUav, nullptr);
+        ID3D11ShaderResourceView* noSrv[5]{}; ID3D11UnorderedAccessView* noUav[3]{};
+        c->CSSetShaderResources(0, 5, noSrv); c->CSSetUnorderedAccessViews(0, 3, noUav, nullptr);
         return S_OK;
     }
     // Inside the caller's scratch state: warped output with the HUD laid
@@ -209,7 +234,8 @@ public:
         ComPtr<ID3D11RenderTargetView> rtv;
         HRESULT hr = device_->CreateRenderTargetView(back, &rd, rtv.GetAddressOf());
         if (FAILED(hr)) return hr;
-        struct alignas(16) P { UINT srgb, p0, p1, p2; float f[4]; } p{srgbFormat(bd.Format) ? 1u : 0u, 0, 0, 0, {}};
+        struct alignas(16) P { UINT srgb, p0, p1, p2; float f[8]; } p{srgbFormat(bd.Format) ? 1u : 0u, 0, 0, 0, {}};
+        static_assert(sizeof(P) == 48, "params_ is 48 bytes");
         c->UpdateSubresource(params_.Get(), 0, nullptr, &p, 0, 0);
         D3D11_VIEWPORT vp{0, 0, float(bd.Width), float(bd.Height), 0, 1};
         c->RSSetViewports(1, &vp); c->RSSetState(raster_.Get());
