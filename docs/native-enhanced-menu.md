@@ -1766,3 +1766,13 @@ warp logs `framewarp_depth near= a= b= mid=16 values right=16 values` (the
 centre column and a column at 72 % of the width, top to bottom, of the
 display-size depth given to NGX) after 300 warped frames, then every 1200,
 12 lines at most, to set the layer from measured values.
+
+
+## Beta stability — 2026-12-30
+
+Nexus feedback: DX12 black screen on one machine (owner reports DX12 works), RTSS 1 FPS resolved by disabling application detection, Steam no menu, asset-streaming stutters. Keep existing Reflex 2 default off and exact build guard intact.
+
+- DX12: child presentation window begins hidden, reveal only after copy submission; hide on native fallback, pause FG, detach composition. Non-S_OK statuses do not count as presented frames. Retire ordinary failed HWND chain only with tracked completed work; never release a Streamline stand-in on failure. Existing DX12 successful route remains available. WARP regression checks status classification; actual GPU/FG child route requires in-game qualification.
+- Steam: detect registered Steam libraries and appmanifest 298110; installer warns if either game hash is not qualified. No new supported hash or engine offset is asserted. Collect exact version and hashes for later qualification.
+- RTSS: warn in installer when process is present and log loaded hook DLL at proxy startup. No changes to RTSS settings or automatic unloading.
+- Streaming: existing timing log and native streaming options are retained; no speculative increase of per-frame budget. Compare matched vanilla/mod runs to distinguish CPU streaming from presentation stalls.

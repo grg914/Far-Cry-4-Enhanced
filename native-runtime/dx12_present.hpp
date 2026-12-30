@@ -90,6 +90,8 @@ inline bool dx12CompositionFallback(HRESULT hr,bool returnedChain) noexcept {
     return !returnedChain&&(hr==E_ACCESSDENIED||hr==DXGI_ERROR_ACCESS_DENIED||
         hr==DXGI_ERROR_INVALID_CALL||hr==DXGI_ERROR_UNSUPPORTED);
 }
+// DXGI status codes (e.g. OCCLUDED) are not successful visible frames.
+inline bool dx12FramePresented(HRESULT hr) noexcept { return hr == S_OK; }
 constexpr bool presenterFenceReached(std::uint64_t done,std::uint64_t target) noexcept {
     return done != UINT64_MAX && done >= target;
 }
@@ -132,7 +134,7 @@ public:
     // Pass 305: started and stopped for good (never used again this launch).
     bool gaveUp() const noexcept;
     bool hdrActive() const noexcept;
-    // Detach only our own composition visual when alternate output is off.
+    // Hide our child/detach our visual and pause FG when alternate output is off.
     void suspend() noexcept;
     // Why the presenter is not running ("" while it runs or before the first frame).
     const char* reason() const noexcept;
