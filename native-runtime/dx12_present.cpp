@@ -45,17 +45,21 @@ std::atomic<const void*> gFgProxyChain{nullptr}, gFgNativeChain{nullptr};
 // child instead (DirectComposition cannot go through Streamline). Idea from
 // FarCry4-DLSS 0.2.2 (MIT, inner_window.cpp); own code.
 struct InnerWindow {
-    HWND outer{}, inner{};
+    HWND outer{};
+    std::atomic<HWND> inner{nullptr};
     HANDLE created{};
+    bool visibleRequested{}; // render-thread only
     static DWORD WINAPI run(void* p) {
         auto* w = static_cast<InnerWindow*>(p);
         RECT r{}; GetClientRect(w->outer, &r);
         // Disabled: mouse and keyboard go through to the game's window.
-        w->inner = CreateWindowExW(WS_EX_NOPARENTNOTIFY, L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_DISABLED,
+        // A failed/timed-out setup must never leave a blank child covering the game.
+        HWND child = CreateWindowExW(WS_EX_NOPARENTNOTIFY, L"STATIC", L"", WS_CHILD | WS_DISABLED,
                                    0, 0, r.right, r.bottom, w->outer, nullptr, nullptr, nullptr);
+        w->inner.store(child, std::memory_order_release);
         SetEvent(w->created);
         MSG m;
-        while (w->inner && GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
+        while (child && GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
         return 0;
     }
     HWND create(HWND game) noexcept {
@@ -65,12 +69,21 @@ struct InnerWindow {
         HANDLE t = CreateThread(nullptr, 0, run, this, 0, nullptr);
         if (!t) return nullptr;
         CloseHandle(t);
-        return WaitForSingleObject(created, 2000) == WAIT_OBJECT_0 ? inner : nullptr;
+        return WaitForSingleObject(created, 2000) == WAIT_OBJECT_0 ? inner.load(std::memory_order_acquire) : nullptr;
+    }
+    bool setVisible(bool show) noexcept {
+        HWND child = inner.load(std::memory_order_acquire);
+        if (!child) return !show;
+        if (visibleRequested == show) return true;
+        if (!ShowWindowAsync(child, show ? SW_SHOWNOACTIVATE : SW_HIDE)) return false;
+        visibleRequested = show;
+        return true;
     }
     void follow() const noexcept {
+        HWND child = inner.load(std::memory_order_acquire);
         RECT o{}, i{};
-        if (!inner || !GetClientRect(outer, &o) || !GetClientRect(inner, &i) || EqualRect(&o, &i) || IsRectEmpty(&o)) return;
-        SetWindowPos(inner, nullptr, 0, 0, o.right, o.bottom, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        if (!child || !GetClientRect(outer, &o) || !GetClientRect(child, &i) || EqualRect(&o, &i) || IsRectEmpty(&o)) return;
+        SetWindowPos(child, nullptr, 0, 0, o.right, o.bottom, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
 };
 
@@ -241,8 +254,20 @@ struct Dx12Presenter::Impl {
             compTarget->SetRoot(nullptr);compDevice->Commit();compAttached=false;
         }
     }
+    void suspendOutput() noexcept {
+        if (innerWindow) innerWindow->setVisible(false);
+        detachComposition();
+        if (fgOn) fg.pause();
+    }
     bool fail(const char* reason, HRESULT hr = E_FAIL) noexcept {
-        detachComposition();why=reason;failureHr=hr;state=State::off;return false;
+        suspendOutput();why=reason;failureHr=hr;state=State::off;
+        // Retire an ordinary HWND chain on permanent failure if its work has
+        // completed. Never release a Streamline stand-in or untracked work.
+        if (chain && !composition && !fgDeviceProxy && idle()) {
+            for (auto& p : pics) p.tex.Reset();
+            chain.Reset();
+        }
+        return false;
     }
     bool compositionGrid(UINT width,UINT height)const noexcept {
         RECT r{};DWORD pid=0;
@@ -596,6 +621,9 @@ struct Dx12Presenter::Impl {
         // Pass 293: Streamline paces its generated frames itself; waiting
         // for the display would disturb it.
         const UINT presentSync = fgFrames ? 0u : sync;
+        // Reveal the child only after the picture was submitted; a failed
+        // Present immediately hides it again before the native fallback.
+        const bool childReady = !innerWindow || innerWindow->setVisible(true);
         if (fgOn) fg.beforePresent();
         const HRESULT hr = chain->Present(presentSync, presentSync == 0 && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
         if (fgOn) fg.afterPresent();
@@ -603,15 +631,14 @@ struct Dx12Presenter::Impl {
         if (FAILED(step=queue->Signal(d12Done.d12.Get(),n))) {
             // Executed work with no fence: never recycle the allocator or resources.
             untrackedSubmission=true;fail("copy_signal",step);
-            return composition ? S_FALSE : hr; // avoid double Present on HWND
+            return composition || innerWindow || hr != S_OK ? S_FALSE : hr; // avoid double Present on HWND
         }
         pic.usedBy = frame = n;
-        if (fgOn) fg.beginFrame(o.reflexLevel); // Reflex sleep, next frame's markers
         if(FAILED(hr)){fail("present",hr);return S_FALSE;}
-        if(composition){
-            if(hr!=S_OK){detachComposition();return S_FALSE;}
-            if(!attachComposition()){fail("composition_attach",compositionHr);return S_FALSE;}
-        }
+        if(!childReady){fail("child_visibility");return S_FALSE;}
+        if(!dx12FramePresented(hr)){suspendOutput();return S_FALSE;}
+        if(composition && !attachComposition()){fail("composition_attach",compositionHr);return S_FALSE;}
+        if (fgOn) fg.beginFrame(o.reflexLevel); // only after successful presentation
         ++st.frames;
         LARGE_INTEGER t1; QueryPerformanceCounter(&t1);
         if (qpf.QuadPart && hr==S_OK) {
@@ -630,12 +657,12 @@ struct Dx12Presenter::Impl {
 
 Dx12Presenter::~Dx12Presenter() {
     if (!impl_) return;
-    impl_->detachComposition();
+    impl_->suspendOutput();
     if (!impl_->idle()) return; // quarantine until process exit
     if (impl_->event) CloseHandle(impl_->event);
     delete impl_;
 }
-void Dx12Presenter::suspend() noexcept {if(impl_)impl_->detachComposition();}
+void Dx12Presenter::suspend() noexcept {if(impl_)impl_->suspendOutput();}
 bool Dx12Presenter::hdrActive() const noexcept {
     return running() && impl_->format==DXGI_FORMAT_R16G16B16A16_FLOAT;
 }
@@ -693,9 +720,9 @@ HRESULT Dx12Presenter::present(IDXGISwapChain* game, ID3D11Device* device, ID3D1
     if (m.state == Impl::State::undecided && !m.start(game, device, context, options)) return S_FALSE;
     ComPtr<ID3D11Device> owner; context->GetDevice(owner.GetAddressOf());
     if (owner.Get()!=device || static_cast<ID3D11Device*>(m.d11.Get())!=device ||
-        static_cast<ID3D11DeviceContext*>(m.c11.Get())!=context) {m.detachComposition();return S_FALSE;}
+        static_cast<ID3D11DeviceContext*>(m.c11.Get())!=context) {m.suspendOutput();return S_FALSE;}
     const HRESULT hr = m.show(game, sync, options, sources, frameGen);
-    if(hr==S_FALSE)m.detachComposition();
+    if(hr==S_FALSE)m.suspendOutput();
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) m.why = "device_removed";
     return hr;
 }

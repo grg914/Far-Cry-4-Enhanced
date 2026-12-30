@@ -169,9 +169,15 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     bool expected = false;
     if (!attempted.compare_exchange_strong(expected, true)) return;
 #ifndef FC4_DIRECT_TEST_PROXY
+    // Read-only detection: do not unload or reconfigure another application's hooks.
+    if (GetModuleHandleW(L"RTSSHooks64.dll") || GetModuleHandleW(L"RTSSHooks.dll"))
+        proxyNote("proxy_overlay_rtss_detected: if stuttering or 1fps, set RTSS Application Detection Level=None for FarCry4.exe and restart");
     const auto build = fc4native::checkGameBuild();
     proxyNote("proxy_%s", fc4native::buildCheckLabel(build));
-    if (build != fc4native::BuildCheck::verified) { OutputDebugStringA("fc4_direct_dlaa_build_rejected"); return; }
+    if (build != fc4native::BuildCheck::verified) {
+        proxyNote("proxy_native_passthrough: unqualified game build; Enhanced menu and DLSS disabled");
+        OutputDebugStringA("fc4_direct_dlaa_build_rejected"); return;
+    }
 #endif
     fc4direct::RuntimeConfig cfg{};
     cfg.jitterSignX = sign(L"FC4_DIRECT_DLAA_JITTER_SIGN_X");

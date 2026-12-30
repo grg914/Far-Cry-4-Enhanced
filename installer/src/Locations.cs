@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace FC4Enhanced.Setup;
@@ -67,12 +68,89 @@ static class GameLocator
                 }
             var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
             candidates.Add(Path.Combine(pf86, @"Ubisoft\Ubisoft Game Launcher\games\Far Cry 4"));
+            // Steam libraries may be on another drive; inspect the app's own manifest.
+            var steamRoots = new List<string> { Path.Combine(pf86, "Steam") };
+            foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+                foreach (var keyPath in new[] { @"SOFTWARE\Valve\Steam", @"SOFTWARE\WOW6432Node\Valve\Steam" })
+                {
+                    try
+                    {
+                        using var key = hive.OpenSubKey(keyPath);
+                        foreach (var name in new[] { "SteamPath", "InstallPath" })
+                            if (key?.GetValue(name) is string root && Path.IsPathFullyQualified(root)) steamRoots.Add(root);
+                    }
+                    catch { }
+                }
+            foreach (var root in steamRoots.Distinct(StringComparer.OrdinalIgnoreCase))
+                candidates.AddRange(SteamGameFolders(root));
             candidates.Add(@"C:\Games\Far Cry 4");
             candidates.Add(@"D:\Games\Far Cry 4");
         }
         foreach (var c in candidates)
             if (ResolveBin(c) is { } bin) return bin;
         return "";
+    }
+
+    // Bounded VDF reads. Steam's libraryfolders uses quoted "path" entries;
+    // the appmanifest identifies the actual directory instead of guessing.
+    static string ReadVdf(string path)
+    {
+        try
+        {
+            var f = new FileInfo(path);
+            return f.Exists && f.Length <= 2 * 1024 * 1024 ? File.ReadAllText(path) : "";
+        }
+        catch { return ""; }
+    }
+
+    internal static List<string> SteamGameFolders(string root)
+    {
+        var result = new List<string>();
+        var libraries = new List<string> { root };
+        foreach (Match match in Regex.Matches(ReadVdf(Path.Combine(root, "steamapps", "libraryfolders.vdf")),
+            "\"path\"\\s+\"([^\"\\r\\n]+)\"", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200)))
+        {
+            var value = match.Groups[1].Value.Replace(@"\\", @"\");
+            if (Path.IsPathFullyQualified(value)) libraries.Add(value);
+        }
+        foreach (var lib in libraries.Distinct(StringComparer.OrdinalIgnoreCase).Take(128))
+        {
+            try
+            {
+                var apps = Path.Combine(lib, "steamapps");
+                var match = Regex.Match(ReadVdf(Path.Combine(apps, "appmanifest_298110.acf")),
+                    "\"installdir\"\\s+\"([^\"\\r\\n]+)\"", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200));
+                if (!match.Success) continue;
+                var dir = match.Groups[1].Value;
+                if (dir == "." || dir == ".." || dir.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || Path.GetFileName(dir) != dir) continue;
+                result.Add(Path.Combine(apps, "common", dir));
+            }
+            catch { }
+        }
+        return result;
+    }
+
+    // Must match native-runtime/game_build_guard.hpp. Discovering a Steam path
+    // is NOT permission to run offsets intended for another executable.
+    public static bool QualifiedBuild(string bin)
+    {
+        try
+        {
+            return Hashes.Matches(Path.Combine(bin, "FarCry4.exe"), 0, "e98d3077382b42a22f80d477e454b4f757e474ca56304b2c2e3d88fe7309fa2d")
+                && Hashes.Matches(Path.Combine(bin, "FC64.dll"), 0, "0c5ddf37657cd82afbb46f418616d38fea5a8014fc61c40ee18cc8c9677d44c2");
+        }
+        catch { return false; }
+    }
+
+    public static bool RtssRunning()
+    {
+        try
+        {
+            var processes = Process.GetProcessesByName("RTSS");
+            try { return processes.Length != 0; }
+            finally { foreach (var process in processes) process.Dispose(); }
+        }
+        catch { return false; }
     }
 
     public static string GameVersion(string bin)

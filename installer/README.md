@@ -80,3 +80,18 @@ est dessiné par `src/Skin.cs`.
 En anglais, les images qui portent du texte français (Retour, Suivant, Installer, Parcourir, sous-titre de l'en-tête,
 panneau NVIDIA) sont remplacées par des copies sans texte faites par `tools/english_assets.py`
 (`python3 -I installer/tools/english_assets.py installer/assets`), et le texte anglais est dessiné par-dessus.
+
+## Dépannage bêta (stabilité)
+
+- Steam : l'installateur recherche les bibliothèques et le manifeste de Far Cry 4 (298110).
+  La présence du jeu ne prouve pas que cette version est qualifiée : les deux SHA-256 doivent correspondre
+  au garde natif. En cas d'avertissement de version, le proxy reste en passthrough et ne charge pas le menu.
+  Pour qualifier Steam, fournir les SHA-256 de FarCry4.exe et FC64.dll, la version du jeu et le journal,
+  sans transmettre les fichiers propriétaires. Ne pas modifier les exécutables ni contourner le garde.
+- RTSS : si la fréquence tombe à 1 FPS, régler Application Detection Level sur None pour FarCry4.exe,
+  puis relancer le jeu. L'installateur avertit si RTSS est lancé ; le proxy note sa DLL si déjà chargée.
+- Écran noir après activation DX12 : jeu fermé, ouvrir %LOCALAPPDATA%\\FarCry4Enhanced\\fc4-enhanced-menu.ini
+  et mettre dx12=0, hdr=0, frame_gen=0 (conserver les autres réglages). Ce retour DX11 ne désactive pas DLSS.
+- Saccades de streaming : comparer le jeu d'origine et Enhanced dans la même sauvegarde et le même trajet,
+  avec les mêmes réglages de textures et sans FG ; conserver les lignes pacing (p95/p99/max) du journal.
+  Ne pas augmenter systématiquement le budget de texture : cela peut aggraver le temps par image.

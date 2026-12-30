@@ -28,10 +28,11 @@ if ($LASTEXITCODE -ne 0) { Fail 'dotnet publish' }
 $exe = Join-Path $out 'FarCry4Enhanced-Setup.exe'
 Write-Host ("setup {0:N1} Mo" -f ((Get-Item $exe).Length / 1MB))
 
-function Run([string[]]$ArgList, [int]$Expect = 0) {
+function Run([string[]]$ArgList, [int]$Expect = 0, [string]$ExpectedReportPattern = '') {
     $report = Join-Path $root ('report-' + [Guid]::NewGuid().ToString('N') + '.txt')
     $p = Start-Process -FilePath $exe -ArgumentList ($ArgList + @('--report', "`"$report`"")) -Wait -PassThru
     if (Test-Path $report) { Get-Content $report | ForEach-Object { Write-Host "  | $_" } }
+    if ($ExpectedReportPattern -and (-not (Test-Path $report) -or -not (Select-String -LiteralPath $report -Pattern $ExpectedReportPattern -Quiet))) { Fail "rapport attendu absent : $ExpectedReportPattern" }
     if ($p.ExitCode -ne $Expect) { Fail "exit $($p.ExitCode) (attendu $Expect) pour $($ArgList -join ' ')" }
 }
 $work = Join-Path $env:LOCALAPPDATA 'FarCry4Enhanced'
@@ -42,7 +43,7 @@ $config = Join-Path $root 'options.json'
     ConvertTo-Json | Set-Content -LiteralPath $config -Encoding UTF8
 
 Write-Host '--- install'
-Run @('--install', '--quiet', '--config', "`"$config`"")
+Run @('--install', '--quiet', '--config', "`"$config`"") -ExpectedReportPattern 'check Warning .*version non qualifi|check Warning .*Unqualified game build'
 foreach ($f in 'd3d11.dll', 'fc4-direct-dlaa.env', 'd3d11.dll.fc4-direct-dlaa.sha256') { if (-not (Test-Path (Join-Path $bin $f))) { Fail "$f absent du jeu" } }
 if ((Sha (Join-Path $bin 'd3d11.dll')) -ne (Sha (Join-Path $payload 'd3d11.dll'))) { Fail 'd3d11.dll differe du payload' }
 $envLines = Get-Content (Join-Path $bin 'fc4-direct-dlaa.env')

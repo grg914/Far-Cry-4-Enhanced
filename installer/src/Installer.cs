@@ -45,8 +45,15 @@ public sealed class Installer
         else
         {
             var running = GameLocator.Running();
-            items.Add(new("gamepad", Lang.T("Jeu détecté", "Game found"), $"Far Cry 4 {GameLocator.GameVersion(bin)}\n{bin}" + (running ? Lang.T("\nFermer le jeu avant d'installer.", "\nClose the game before installing.") : ""), running ? CheckState.Error : CheckState.Ok));
+            var qualified = GameLocator.QualifiedBuild(bin);
+            var detail = $"Far Cry 4 {GameLocator.GameVersion(bin)}\n{bin}";
+            if (running) detail += Lang.T("\nFermer le jeu avant d'installer.", "\nClose the game before installing.");
+            if (!qualified) detail += Lang.T("\nVersion non qualifiée : proxy natif, menu Enhanced et DLSS indisponibles.", "\nUnqualified game build: native passthrough, Enhanced menu and DLSS unavailable.");
+            items.Add(new("gamepad", Lang.T("Jeu détecté", "Game found"), detail, running ? CheckState.Error : qualified ? CheckState.Ok : CheckState.Warning));
         }
+
+        if (GameLocator.RtssRunning())
+            items.Add(new("info", "RivaTuner (RTSS)", Lang.T("Conflit possible (1 FPS) : détection d'application sur None pour FarCry4.exe, puis redémarrer le jeu.", "Possible conflict (1 FPS): set Application Detection Level to None for FarCry4.exe, then restart the game."), CheckState.Warning));
 
         var mods = new List<string>();
         var modState = CheckState.Ok;
@@ -149,6 +156,8 @@ public sealed class Installer
         if (!Guid.TryParse(o.ProjectGuid, out var guid) || guid == Guid.Empty) throw new InvalidOperationException(Lang.T("ID de projet NGX invalide.", "Invalid NGX project ID."));
         if (ProxySlot(bin) == ProxyState.Foreign) throw new InvalidOperationException(Lang.T("Un autre d3d11.dll est présent dans le jeu.", "Another d3d11.dll is in the game folder."));
 
+        if (!GameLocator.QualifiedBuild(bin))
+            Step(Lang.T("ATTENTION : version du jeu non qualifiée, menu Enhanced et DLSS indisponibles.", "WARNING: unqualified game build, Enhanced menu and DLSS unavailable."), -1);
         Step(Lang.T("Préparation du dossier du mod", "Preparing the mod folder"), 0.05);
         if (ProxySlot(bin) == ProxyState.Ours && !RemoveProxy(bin)) throw new InvalidOperationException(Lang.T("Ancien proxy modifié : vérifier le dossier du jeu.", "Previous proxy was modified: check the game folder."));
         foreach (var d in new[] { paths.Runtime, paths.RuntimeNr, paths.RuntimeFrameGen }) DeleteDir(d);

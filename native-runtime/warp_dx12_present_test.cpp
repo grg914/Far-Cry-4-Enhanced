@@ -17,6 +17,8 @@ int curveChecks() {
        !dx12CompositionFallback(DXGI_ERROR_ACCESS_DENIED,false)||!dx12CompositionFallback(DXGI_ERROR_INVALID_CALL,false)||
        dx12CompositionFallback(DXGI_ERROR_DEVICE_REMOVED,false)||
        dx12CompositionFallback(E_INVALIDARG,false)||dx12CompositionFallback(S_OK,false))return 39;
+    if(!dx12FramePresented(S_OK)||dx12FramePresented(S_FALSE)||
+       dx12FramePresented(DXGI_STATUS_OCCLUDED)||dx12FramePresented(DXGI_ERROR_DEVICE_REMOVED))return 54;
     if(presenterFenceReached(UINT64_MAX,1)||presenterFenceReached(4,5)||
        !presenterFenceReached(5,5)||!presenterFenceReached(6,5))return 40;
     // Test exact producer stamp before any optional WARP interop skip.

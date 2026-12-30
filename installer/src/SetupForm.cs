@@ -680,10 +680,10 @@ public sealed class SetupForm : Form
         bool warn = checks.Any(c => c.State == CheckState.Warning);
         Skin.Box(g, summary, false, blocking ? Color.FromArgb(170, 70, 16, 10) : Color.FromArgb(170, 26, 54, 12));
         Skin.Draw(g, blocking ? "icon_info" : "icon_check_circle", 100, 560, 44);
-        Skin.Label(g, blocking ? Lang.T("Installation impossible pour l'instant", "Cannot install yet") : Lang.T("Tout est prêt pour l'installation", "Everything is ready to install"),
+        Skin.Label(g, blocking ? Lang.T("Installation impossible pour l'instant", "Cannot install yet") : warn ? Lang.T("Vérifiez les avertissements", "Review the warnings") : Lang.T("Tout est prêt pour l'installation", "Everything is ready to install"),
             new RectangleF(160, 554, 900, 30), 20, blocking ? Skin.Red : Skin.Green, FontStyle.Bold);
         Skin.Label(g, blocking ? Lang.T("Corrigez les points « Bloquant », puis « Vérifier à nouveau ».", "Fix the \"Blocking\" items, then \"Check again\".")
-                : warn ? Lang.T("Les options « À voir » sans leurs fichiers seront ignorées. Vous pouvez passer à l'étape suivante.", "Options marked \"Check\" without their files will be skipped. You can go to the next step.")
+                : warn ? Lang.T("Consultez les avertissements : certaines fonctions peuvent être indisponibles.", "Review the warnings: some features may be unavailable.")
                 : Lang.T("Votre configuration est compatible. Vous pouvez passer à l'étape suivante.", "Your setup is compatible. You can go to the next step."),
             new RectangleF(160, 584, 1000, 24), 13, Skin.Text);
     }
